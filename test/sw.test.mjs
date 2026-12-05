@@ -9,22 +9,27 @@ const VERSION = '1.2.3';
 const SOURCE = readFileSync(join(import.meta.dirname, '..', 'public', 'sw.js'), 'utf8');
 const OFFLINE = `${ORIGIN}/static/offline.html?v=${VERSION}`;
 
-/** A service worker environment: fake caches, a fake network, and the worker's own listeners. */
-function loadWorker({ network = async () => new Response('from the network'), version = VERSION } = {}) {
+/**
+ * A service worker environment: fake caches, a fake network, and the worker's
+ * own listeners. `refused` names the cache operations the browser rejects
+ * ('open', 'match', 'put'), as it does with storage switched off or over quota.
+ */
+function loadWorker({ network = async () => new Response('from the network'), version = VERSION, refused = [] } = {}) {
   const stores = new Map();
   const listeners = {};
   const absolute = request => (typeof request === 'string' ? new URL(request, ORIGIN).href : request.url);
+  const refuse = operation => { if (refused.includes(operation)) throw new Error(`the browser refused cache.${operation}`); };
   const openCache = name => {
     if (!stores.has(name)) stores.set(name, new Map());
     const store = stores.get(name);
     return {
-      match: async request => store.get(absolute(request))?.clone(),
-      put: async (request, response) => { store.set(absolute(request), response); },
+      match: async request => { refuse('match'); return store.get(absolute(request))?.clone(); },
+      put: async (request, response) => { refuse('put'); store.set(absolute(request), response); },
       addAll: async urls => { for (const url of urls) store.set(absolute(url), await network(absolute(url))); },
     };
   };
   const caches = {
-    open: async name => openCache(name),
+    open: async name => { refuse('open'); return openCache(name); },
     keys: async () => [...stores.keys()],
     delete: async name => stores.delete(name),
     match: async request => {
@@ -108,6 +113,17 @@ test('versioned static files are kept on first use and then served from the cach
   const failing = loadWorker({ network: async () => new Response('gone', { status: 500 }) });
   assert.equal((await (await failing.fetchEvent(path))).status, 500);
   assert.equal([...failing.stores.values()].reduce((n, s) => n + s.size, 0), 0, 'an error is not kept');
+});
+
+test('a cache the browser refuses does not cost the answer: the file still comes from the network', async () => {
+  for (const refused of [['put'], ['match'], ['open'], ['open', 'match', 'put']]) {
+    let calls = 0;
+    const worker = loadWorker({ refused, network: async () => { calls += 1; return new Response('the css'); } });
+    const path = `/static/app.css?v=${VERSION}`;
+    assert.equal(await (await worker.fetchEvent(path)).text(), 'the css', `${refused.join(', ')} refused`);
+    assert.equal(await (await worker.fetchEvent(path)).text(), 'the css', `${refused.join(', ')} refused, second request`);
+    assert.equal(calls, 2, `${refused.join(', ')} refused: nothing could be served from the cache, so the network answered twice`);
+  }
 });
 
 test('everything else is left to the browser: other versions, no version, the API, the manifest, other sites, other methods', async () => {

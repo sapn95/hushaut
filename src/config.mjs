@@ -39,12 +39,16 @@ export function loadConfig(env) {
   let publicOrigin = null;
   if (authMode === 'access') required(env, 'PUBLIC_ORIGIN');
   if (env.PUBLIC_ORIGIN) {
+    let url;
     try {
-      publicOrigin = new URL(env.PUBLIC_ORIGIN).origin;
+      url = new URL(env.PUBLIC_ORIGIN);
     } catch {
       throw new ConfigError('PUBLIC_ORIGIN must be a URL such as https://hushaut.example.com');
     }
-    if (publicOrigin === 'null') throw new ConfigError('PUBLIC_ORIGIN must be an http or https URL');
+    // wss: and ftp: URLs have an origin too, but no page is ever served from
+    // one, so every POST would be refused with nothing to say why.
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new ConfigError('PUBLIC_ORIGIN must be an http or https URL');
+    publicOrigin = url.origin;
   }
 
   let teamDomain = null;

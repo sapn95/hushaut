@@ -253,6 +253,14 @@ test('a POST from another site is refused, one from this site is not', () =>
     assert.equal(viaOriginOnly.status, 201, 'a client without Sec-Fetch-Site but with the right Origin');
   }));
 
+test('the origin a POST must come from is the configured one, whatever it is', () =>
+  withApp(async ({ call, members }) => {
+    const fromElsewhere = await call('/api/members', { method: 'POST', body: signUp(), headers: { origin: ORIGIN } });
+    assert.equal(fromElsewhere.status, 403, 'to this app the usual test origin is another site');
+    assert.equal(members.count(), 0);
+    assert.equal((await call('/api/members', { method: 'POST', body: signUp() })).status, 201, 'a call sends the origin the app was started with');
+  }, { origin: 'http://localhost:8080' }));
+
 test('without PUBLIC_ORIGIN (AUTH_MODE=none) the browser\'s own Sec-Fetch-Site decides', () =>
   withApp(async ({ call }) => {
     assert.equal((await call('/api/members', { method: 'POST', body: signUp(), site: null })).status, 403);

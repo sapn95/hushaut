@@ -66,6 +66,13 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   node should not read.
 - Texts live in `src/i18n/de.mjs` and `en.mjs` with the same keys and
   placeholders. A test compares them.
+- A colour that carries text is set in both themes in `public/app.css`. A
+  variable the dark theme leaves out keeps its light value.
+  `test/css.test.mjs` checks each one for a contrast of 4.5:1 on the page and
+  on the card, so add a new text colour to its list.
+- The browser may refuse the cache or the service worker at any step. The
+  worker then answers from the network (`versioned()` in `public/sw.js`), and
+  the reset button on the home page still reloads.
 - Tests use real servers on random ports and fakes in `test/fixtures/`, not
   mocks of internals. A new behaviour gets a test. A mutant of the change
   should fail one: break the line on purpose, run the test, put it back.
@@ -100,7 +107,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - `PRAGMA user_version` is the migration counter. A database newer than the
   program is refused, not downgraded.
 - `VACUUM INTO` needs a path that does not exist yet. The dump uses a fresh
-  directory from `mkdtemp`.
+  directory from `mkdtemp`. When that directory cannot be removed afterwards,
+  the log names it: the copy in it holds the whole database.
 - `npm run lint` is `eslint .`, so it also lints agent worktrees under
   `.claude/worktrees`. They are in the ignore list.
 - Calendar lines fold at 75 octets, counted in UTF-8 bytes, never inside a

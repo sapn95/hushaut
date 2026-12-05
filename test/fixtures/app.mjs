@@ -16,9 +16,9 @@ export const MARA = 'mara@example.com';
 
 /**
  * Runs `body` against a running app. `body` gets `call(path, options)`, the
- * log lines, the members store and the database. `options.token` is a JWT
- * (default: one for Luca), or null for none; `auth: 'none'` starts without
- * Access, as AUTH_MODE=none does.
+ * log lines, the members store and the database. `options.jwt` is the token
+ * a call sends (default: one for Luca), or null for none; `auth: 'none'`
+ * starts without Access, as AUTH_MODE=none does.
  */
 export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
@@ -47,7 +47,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   const call = (path, { method = 'GET', jwt = token(), headers = {}, body: sent, site = 'same-origin', language } = {}) => new Promise((resolve, reject) => {
     const sentHeaders = Object.fromEntries(Object.entries({
       ...(jwt ? { 'cf-access-jwt-assertion': jwt } : {}),
-      ...(method === 'POST' && site ? { 'sec-fetch-site': site, origin: ORIGIN, 'content-type': 'application/json' } : {}),
+      ...(method === 'POST' && site ? { 'sec-fetch-site': site, origin: origin ?? undefined, 'content-type': 'application/json' } : {}),
       ...(language ? { 'accept-language': language } : {}),
       ...headers,
     }).filter(([, value]) => value !== undefined));

@@ -44,7 +44,7 @@ Everything is an environment variable. A missing or invalid value prints
 | Name | Meaning |
 | --- | --- |
 | `AUTH_MODE` | `access` (default) or `none`. `none` is for a laptop only: nobody is asked who they are. |
-| `PUBLIC_ORIGIN` | Required with `access`, for the same-origin check, for example `https://hushaut.example.com`. |
+| `PUBLIC_ORIGIN` | Required with `access`, for the same-origin check: an `http` or `https` URL, for example `https://hushaut.example.com`. |
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Required with `access`. The team domain and the application audience tag. |
 | `ALLOWED_EMAILS` | Required with `access`. Comma separated, at least one. The app's own allow list. |
 | `DATA_DIR` | Default `/data`. The database is `DATA_DIR/hushaut.db`. |
@@ -111,11 +111,19 @@ The objects are named `hushaut/hushaut-<UTC time>.db`. A bucket rule that
 expires or locks objects can name that prefix.
 
 To restore with the example manifests, download the dump you want from the
-bucket, then scale the Deployment to 0 and start a one-off pod that mounts the
-claim:
+bucket. Then stop the app and wait until its pod is gone:
 
 ```sh
 kubectl -n hushaut scale deployment/hushaut --replicas=0
+kubectl -n hushaut wait --for=delete pod -l app.kubernetes.io/name=hushaut --timeout=120s
+```
+
+Go on only when the wait has ended without an error. After a timeout the app
+still has the database open, and a file replaced under it can be damaged. Then
+start a one-off pod that mounts the claim, put the dump in its place and start
+the app again:
+
+```sh
 kubectl -n hushaut apply -f - <<'EOF'
 apiVersion: v1
 kind: Pod
