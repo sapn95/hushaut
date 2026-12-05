@@ -3,8 +3,9 @@
 #
 # The kubelet's probe needs no rule. Kubernetes always admits a pod's own
 # node, whatever a policy says. That also holds for the internal port: no
-# policy keeps the node away from /dump, and with most network plugins a pod
-# on the node's host network counts as the node.
+# policy keeps the node away from it, and with most network plugins a pod on
+# the node's host network counts as the node. That is why /dump asks for a
+# token on top of the rules below.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -38,6 +38,13 @@ spec:
           env:
             - name: HOST
               value: 0.0.0.0
+            # What /dump asks for. The backup job reads the same secret.
+            # Without this setting the app has no /dump at all.
+            - name: DUMP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hushaut-dump-token
+                  key: token
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

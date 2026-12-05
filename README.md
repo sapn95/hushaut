@@ -7,7 +7,7 @@ it has no runtime dependency.
 
 ## State
 
-Version 0.1.0 is the skeleton. You can sign in, say who you are, and get
+The 0.1 releases are the skeleton. You can sign in, say who you are, and get
 greeted by name. The rest is planned in steps, each usable on its own:
 
 1. Expenses: capture, split, balance, settle up.
@@ -51,6 +51,7 @@ Everything is an environment variable. A missing or invalid value prints
 | `PORT`, `HOST` | Default 8080, and `0.0.0.0` (`127.0.0.1` with `AUTH_MODE=none`). The public server. `PORT=0` picks a free port. With `AUTH_MODE=none` any `HOST` other than `127.0.0.1`, `::1` or `localhost` is refused unless `INSECURE_NO_SIGN_IN=1` is set. |
 | `INSECURE_NO_SIGN_IN` | Only `1` counts. With `AUTH_MODE=none` it allows a `HOST` that other machines can reach. Then anybody who can reach the port is signed in as the same made-up member and can read and change everything. Leave it unset. |
 | `INTERNAL_PORT` | Default 8081. The internal server. `0` turns it off. |
+| `DUMP_TOKEN` | What `/dump` on the internal server asks for, from 0.1.1 on: 32 to 256 characters out of `A-Z a-z 0-9 . _ ~ + / -`, with `=` allowed at the end. `openssl rand -hex 32` makes one. When it is not set or empty there is no `/dump`. |
 | `DISPLAY_TIME_ZONE` | Default `Europe/Zurich`. Decides what "today" is in the test calendar. |
 | `HUSHAUT_COMMIT` | Set by the image build. Shown by `/version`. |
 
@@ -62,7 +63,7 @@ a valid Cloudflare Access token for an address on the allow list, except two:
 - `GET /healthz` answers `ok` without a token, because the kubelet probes it.
 - `/cal/test.ics` and everything else under `/cal/` need no sign-in.
   Calendar clients such as Google Calendar cannot sign in to Access, so a
-  subscription link has to work on its own. In 0.1.0 it serves a fixed test
+  subscription link has to work on its own. For now it serves a fixed test
   file with no personal data, to `GET` and `HEAD`. Every other path under
   `/cal/` answers 404. The server matches the raw request path exactly and
   never normalises it, so `/cal/./test.ics` and `/cal/test.ics/` are 404 as
@@ -70,11 +71,17 @@ a valid Cloudflare Access token for an address on the allow list, except two:
   log notes each fetch with its method and the name the client gives itself,
   and never the path.
 
-The internal server (`INTERNAL_PORT`) has no sign-in and no route to the
-internet. It answers `/version` and `/dump` and nothing else. The example's
-network policy admits the backup job and no other pod. A policy cannot keep
-out the node the pod runs on: Kubernetes always admits it. With most network
-plugins a pod on that node's host network counts as the node. Set
+The internal server (`INTERNAL_PORT`) has no route to the internet. It
+answers `/version` and `/dump` and nothing else. `/version` is open. `/dump`
+hands out the whole database, so it asks for the token in `DUMP_TOKEN`, sent
+as `Authorization: Bearer <token>`, and answers 401 without it. When
+`DUMP_TOKEN` is not set or empty there is no `/dump`: the path answers 404
+like any other.
+
+The example's network policy admits the backup job and no other pod. A policy
+cannot keep out the node the pod runs on: Kubernetes always admits it. With
+most network plugins a pod on that node's host network counts as the node.
+Those two reach the port, and the token is what they do not have. Set
 `INTERNAL_PORT=0` where nothing takes dumps.
 
 ## Deploy
@@ -89,6 +96,19 @@ Security `restricted`, one replica with the Recreate strategy (SQLite has one
 writer), a claim, a service, network policies and a backup CronJob. All values
 are placeholders. Copy the directory and replace them.
 
+The example expects two secrets that you make yourself:
+
+- `hushaut-dump-token` with the key `token`: what `/dump` asks for. The app
+  and the backup job both read it. Use 32 or more random characters, for
+  example the output of `openssl rand -hex 32`. A line break at the end of
+  the value stops the app at the start, with a message that names
+  `DUMP_TOKEN`.
+- `hushaut-dump` with the keys `access-key-id` and `secret-access-key`: the
+  bucket. Only the backup job reads it.
+
+The example needs 0.1.1 or newer. 0.1.0 does not know `DUMP_TOKEN` and gives
+`/dump` to anyone who reaches the internal port.
+
 Cloudflare side, in words: publish the service through a tunnel and put an
 Access application in front of the hostname with a policy for the people who
 live there. Add a second Access application for the path `/cal/*` (the
@@ -102,10 +122,17 @@ does not let anyone in.
 
 ## Backup and restore
 
-The CronJob in the example asks the internal server for `/dump`. The app
-writes a consistent copy with `VACUUM INTO`, streams it and deletes it. The job
-checks the SQLite header and uploads the file with rclone to an S3-compatible
-bucket. It does not mount the claim.
+The CronJob in the example asks the internal server for `/dump` and sends the
+token from the secret `hushaut-dump-token`. The app writes a consistent copy
+with `VACUUM INTO`, streams it and deletes it. The job checks the SQLite
+header and uploads the file with rclone to an S3-compatible bucket. It does
+not mount the claim.
+
+When the app refuses the token (401), or its `DUMP_TOKEN` is not set or empty
+(404), the job stops at once and its log says which of the two it was.
+Anything else is tried five times. To change the token, change the secret and
+restart the app: the app reads the value once, at the start, and the job reads
+it at every run.
 
 The objects are named `hushaut/hushaut-<UTC time>.db`. A bucket rule that
 expires or locks objects can name that prefix.
@@ -195,6 +222,13 @@ outside the public registry and personal commit identities.
 - The allow list in `ALLOWED_EMAILS` is the app's own. A valid token for an
   address that is not on it gets `403`.
 - Every state-changing request must be same-origin.
+- `/dump` on the internal port needs the token in `DUMP_TOKEN`. The app
+  compares SHA-256 digests in constant time and logs a refusal without what
+  was sent. It does not count failed tries. A token made with
+  `openssl rand -hex 32` has 256 bits.
+- The token and the dump cross the cluster in plain HTTP. The token stops a
+  caller that can only connect. Whoever can capture packets on the app's node
+  reads both.
 - The Content-Security-Policy allows no inline script or style.
 - Refusals are logged with method, path and reason. Never with a token or an
   e-mail address. Requests under `/cal/` are logged without the path, and so

@@ -1,11 +1,14 @@
 // The internal server: cluster-internal, never reached by the tunnel, and a
-// NetworkPolicy lets only the backup job in among the pods. It has no sign-in,
-// so it serves nothing but the two things the operator needs: which version
-// runs, and a consistent copy of the database.
+// NetworkPolicy lets only the backup job in among the pods. It serves the two
+// things the operator needs: which version runs, and a consistent copy of the
+// database.
 //
 // No policy keeps out the node the pod runs on: Kubernetes always admits it.
 // With most network plugins a pod on that node's host network counts as the
-// node. INTERNAL_PORT=0 turns this server off where nothing takes dumps.
+// node. So the copy is not handed to whoever arrives. /dump asks for the
+// token in DUMP_TOKEN, and without that setting there is no /dump at all.
+// /version has no sign-in: it says nothing that the image tag does not say.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createReadStream, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,13 +27,28 @@ const stamp = date => date.toISOString().replace(/[-:]|\.\d{3}/g, '');
 /** Removes a dump's directory and the copy in it. */
 const removeDir = dir => rmSync(dir, { recursive: true, force: true });
 
+/** SHA-256 of a text. Two digests are equally long, whatever the texts were. */
+const digest = text => createHash('sha256').update(text).digest();
+
+/**
+ * Whether the request carries the token as a bearer token. The digests are
+ * compared in constant time, so the time an answer takes says nothing about
+ * the token's length or about how much of a guess was right.
+ */
+function carriesToken(req, wanted) {
+  const given = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '';
+  return timingSafeEqual(digest(given), wanted);
+}
+
 /**
  * Builds the request handler. `deps`: db (the database module), version,
- * commit, log, tmpDir (where a dump is written for a moment), now, remove
- * (deletes a dump's directory).
+ * commit, dumpToken (what /dump asks for; without one there is no /dump),
+ * log, tmpDir (where a dump is written for a moment), now, remove (deletes a
+ * dump's directory).
  */
-export function createInternalApp({ db, version, commit, log = console.log, tmpDir = tmpdir(), now = () => new Date(), remove = removeDir }) {
+export function createInternalApp({ db, version, commit, dumpToken = null, log = console.log, tmpDir = tmpdir(), now = () => new Date(), remove = removeDir }) {
   let dumping = false;
+  const wanted = dumpToken ? digest(dumpToken) : null;
 
   /**
    * GET /dump: VACUUM INTO a fresh file, stream it, delete it. One at a time:
@@ -83,7 +101,14 @@ export function createInternalApp({ db, version, commit, log = console.log, tmpD
         plain(res, 200, `hushaut v${version} (commit ${commit})`);
         return;
       }
-      if (req.method === 'GET' && path === '/dump') {
+      // Without a token in the configuration /dump is no route at all: the
+      // answer is the 404 every other path gets.
+      if (req.method === 'GET' && path === '/dump' && wanted) {
+        if (!carriesToken(req, wanted)) {
+          log('dump refused: no valid token');
+          plain(res, 401, 'unauthorized', { 'www-authenticate': 'Bearer' });
+          return;
+        }
         await dump(res);
         return;
       }

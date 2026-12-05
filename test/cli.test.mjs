@@ -79,12 +79,14 @@ test('a missing or wrong setting names itself on stderr and exits 2', () => {
     [{ AUTH_MODE: 'maybe' }, 'AUTH_MODE must be "access" or "none"'],
     [{ AUTH_MODE: 'none', PORT: 'x' }, 'PORT must be a port number'],
     [{ AUTH_MODE: 'none', HOST: '0.0.0.0' }, 'HOST 0.0.0.0 is not a loopback address'],
+    [{ AUTH_MODE: 'none', DUMP_TOKEN: 'much-too-short' }, 'DUMP_TOKEN must be 32 to 256 characters'],
   ];
   for (const [env, message] of cases) {
     const result = run(env);
     assert.equal(result.status, 2, message);
     assert.ok(result.stderr.startsWith(message), `${message} / ${result.stderr}`);
     assert.equal(result.stdout, '');
+    assert.ok(!result.stderr.includes('much-too-short'), 'a refused token is not printed');
   }
 });
 
@@ -99,6 +101,8 @@ test('web serves both ports, starts clean, and on SIGTERM closes the database an
     assert.match(app.state.out, /auth none: every request is dev@example\.com/);
     assert.equal(await (await fetch(`http://127.0.0.1:${app.port}/healthz`)).text(), 'ok');
     assert.equal(await (await fetch(`http://127.0.0.1:${app.internal}/version`)).text(), `hushaut v${VERSION} (commit abc1234)`);
+    assert.match(app.state.out, /^\S+ internal: there is no \/dump, because DUMP_TOKEN is not set or empty$/m);
+    assert.equal((await fetch(`http://127.0.0.1:${app.internal}/dump`)).status, 404, 'no token set, no /dump');
     const created = await fetch(`http://127.0.0.1:${app.port}/api/members`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
@@ -119,6 +123,31 @@ test('web serves both ports, starts clean, and on SIGTERM closes the database an
   }
 });
 
+test('with DUMP_TOKEN the internal port gives the database to the token alone, and never prints it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hushaut-cli-'));
+  const dumpToken = 'cli-test-dump-token-'.repeat(2);
+  const { app } = await startOnFreePort({ AUTH_MODE: 'none', HOST: '127.0.0.1', PORT: '0', DATA_DIR: dir, DUMP_TOKEN: dumpToken });
+  try {
+    for (let i = 0; i < 500 && !/auth none: /.test(app.state.out); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(app.state.out, /^\S+ internal: \/dump asks for the token in DUMP_TOKEN$/m);
+    const url = `http://127.0.0.1:${app.internal}/dump`;
+    assert.equal((await fetch(url)).status, 401);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${dumpToken}x` } })).status, 401);
+    const res = await fetch(url, { headers: { authorization: `Bearer ${dumpToken}` } });
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 15).toString('latin1'), 'SQLite format 3');
+    for (let i = 0; i < 500 && !/dump: sent \d+ bytes/.test(app.state.out); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(app.state.out, /^\S+ dump refused: no valid token$/m);
+    assert.match(app.state.out, /^\S+ dump: sent \d+ bytes$/m);
+    assert.ok(!app.state.out.includes(dumpToken) && !app.state.err.includes(dumpToken), 'the token is in no line');
+    app.child.kill('SIGTERM');
+    assert.equal((await app.exited).code, 0);
+  } finally {
+    app.child.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('INTERNAL_PORT=0 turns the internal server off, and access mode without a token answers 403', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-cli-'));
   const app = await start({
@@ -129,9 +158,14 @@ test('INTERNAL_PORT=0 turns the internal server off, and access mode without a t
     assert.equal(app.internal, null);
     assert.equal((await fetch(`http://127.0.0.1:${app.port}/`)).status, 403);
     assert.equal((await fetch(`http://127.0.0.1:${app.port}/healthz`)).status, 200);
-    assert.ok(!/auth none: /.test(app.state.out));
     app.child.kill('SIGINT');
     assert.equal((await app.exited).code, 0);
+    // A line that must not be there can only be ruled out once the process
+    // has written everything: right after the listening line it may still be
+    // on its way.
+    if (!app.child.stdout.closed) await new Promise(resolve => app.child.stdout.once('close', resolve));
+    assert.ok(!/internal: /.test(app.state.out), 'no word about /dump where there is no internal server');
+    assert.ok(!/auth none: /.test(app.state.out));
   } finally {
     app.child.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });

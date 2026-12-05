@@ -79,16 +79,23 @@ jobs:
           load: true
       # Access mode with made-up settings, as the image runs in a cluster. The
       # keys are fetched on the first token, not at start, so this needs no
-      # network and no real Access team.
+      # network and no real Access team. The app gets a throwaway token for
+      # /dump, kept in a file for the next step, and a network of its own
+      # where it is called hushaut, as in the example manifests.
       - name: the image starts with a read-only root and answers
         run: |
           set -euo pipefail
           version=$(grep -m1 '"version"' package.json | cut -d'"' -f4)
-          docker run -d --name hushaut --read-only --tmpfs /tmp --tmpfs /data:rw,mode=1777 \
+          (umask 077 && openssl rand -hex 32 > "$RUNNER_TEMP/dump-token")
+          DUMP_TOKEN="$(cat "$RUNNER_TEMP/dump-token")"
+          export DUMP_TOKEN
+          docker network create ci >/dev/null
+          docker run -d --name hushaut --network ci --read-only --tmpfs /tmp --tmpfs /data:rw,mode=1777 \
             -e PUBLIC_ORIGIN=https://hushaut.example.com \
             -e CF_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com \
             -e CF_ACCESS_AUD=ci \
             -e ALLOWED_EMAILS=luca@example.com \
+            -e DUMP_TOKEN \
             -p 8080:8080 -p 8081:8081 hushaut:ci
           fail() {
             echo "smoke test failed: $1" >&2
@@ -108,6 +115,50 @@ jobs:
           [ "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:8080/cal/test.ics | cut -d';' -f1)" = "200 text/calendar" ] \
             || fail "/cal/test.ics is not 200 text/calendar"
           curl -s http://127.0.0.1:8081/version | grep -q "^hushaut v${version} " || fail "/version does not name ${version}"
+          code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/dump)"
+          [ "$code" = 401 ] || fail "/dump without the token answers ${code}, not 401"
+      # The example's backup job, as far as one machine can run it: the command
+      # of its fetch container, word for word from the manifest, in the image
+      # the manifest pins, with the limits the manifest sets. The unit tests
+      # run the same script with the runner's own sh and curl.
+      - name: the example job gets a dump from the image, and none with a wrong token
+        run: |
+          set -euo pipefail
+          DUMP_TOKEN="$(cat "$RUNNER_TEMP/dump-token")"
+          export DUMP_TOKEN
+          job=deploy/kubernetes/example/cronjob-dump.yaml
+          fetch='.spec.jobTemplate.spec.template.spec.initContainers[] | select(.name == "fetch")'
+          image="$(yq "${fetch} | .image" "$job")"
+          shell="$(yq "${fetch} | .command[0]" "$job")"
+          flags="$(yq "${fetch} | .command[1]" "$job")"
+          script="$(yq "${fetch} | .command[2]" "$job")"
+          for value in "$image" "$shell" "$flags" "$script"; do
+            if [ -z "$value" ] || [ "$value" = null ]; then
+              echo "the fetch container was not read from ${job}" >&2
+              exit 1
+            fi
+          done
+          fail() {
+            echo "example job: $1" >&2
+            docker logs hushaut >&2
+            exit 1
+          }
+          in_job() {
+            docker run --rm --network ci --read-only --user 1000:1000 --cap-drop ALL \
+              --security-opt no-new-privileges --tmpfs /work:rw,mode=1777 -e DUMP_TOKEN \
+              --entrypoint "$shell" "$image" "$flags" "$script"
+          }
+          in_job || fail "no dump with the token"
+          if (DUMP_TOKEN="${DUMP_TOKEN}x" && export DUMP_TOKEN && in_job); then
+            fail "a dump with a wrong token"
+          fi
+          # One dump for the job. Two refusals: curl in the step before, and
+          # the job with the wrong token.
+          logs="$(docker logs hushaut 2>&1)"
+          sent="$(grep -c 'dump: sent [0-9]* bytes$' <<<"$logs" || true)"
+          refused="$(grep -c 'dump refused: no valid token$' <<<"$logs" || true)"
+          [ "$sent" = 1 ] || fail "the app sent ${sent} dumps, not one"
+          [ "$refused" = 2 ] || fail "the app refused ${refused} requests, not two"
 
   workflows:
     name: lint workflows

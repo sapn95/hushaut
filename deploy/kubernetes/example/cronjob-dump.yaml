@@ -1,6 +1,8 @@
 # A nightly copy of the database to an S3-compatible bucket. The job does not
 # mount the claim: it asks the app for /dump, which writes a consistent copy,
-# so nothing else ever opens the live file.
+# so nothing else ever opens the live file. /dump asks for a token. The init
+# container fetch has it from the secret the app reads too. The container
+# upload, which holds the bucket's keys, never sees it.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -35,19 +37,48 @@ spec:
                 - sh
                 - -ec
                 - |
+                  # The token reaches curl on its standard input, as a line of
+                  # configuration. On the command line it would show in the
+                  # node's process list. The here-document ends at the left
+                  # margin of this script, so the function sits at top level.
+                  fetch() {
+                    curl -sS --max-time 120 -o /work/hushaut.db -w '%{http_code}' -K - http://hushaut:8081/dump <<EOF
+                  header = "Authorization: Bearer ${DUMP_TOKEN}"
+                  EOF
+                  }
                   for attempt in 1 2 3 4 5; do
-                    if curl -sf --max-time 120 -o /work/hushaut.db http://hushaut:8081/dump; then
-                      if [ "$(head -c 15 /work/hushaut.db)" = "SQLite format 3" ]; then
-                        exit 0
-                      fi
-                      echo "not an SQLite file" >&2
-                    fi
-                    echo "attempt ${attempt} failed" >&2
+                    code="$(fetch)" || code=000
+                    case "$code" in
+                      200)
+                        if [ "$(head -c 15 /work/hushaut.db)" = "SQLite format 3" ]; then
+                          exit 0
+                        fi
+                        echo "attempt ${attempt}: the answer is not an SQLite file" >&2
+                        ;;
+                      # Waiting does not mend these two, so the job stops at once.
+                      401)
+                        echo "the app refused the token: the job and the app must read the same secret" >&2
+                        exit 1
+                        ;;
+                      404)
+                        echo "the app has no /dump: DUMP_TOKEN is not set or empty there" >&2
+                        exit 1
+                        ;;
+                      *)
+                        echo "attempt ${attempt}: HTTP ${code}" >&2
+                        ;;
+                    esac
                     if [ "$attempt" -lt 5 ]; then
                       sleep $((attempt * 10))
                     fi
                   done
                   exit 1
+              env:
+                - name: DUMP_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: hushaut-dump-token
+                      key: token
               resources:
                 requests:
                   cpu: 10m

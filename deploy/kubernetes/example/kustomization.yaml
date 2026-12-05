@@ -1,6 +1,12 @@
 # An example, not a deployment: every value below is a placeholder. Copy the
-# directory, replace them and add the secret named hushaut-dump (keys
-# access-key-id and secret-access-key) by your own means. Do not commit it.
+# directory, replace them and add two secrets by your own means. Do not commit
+# them.
+#
+#   hushaut-dump-token  key token: what /dump asks for, 32 or more random
+#                       characters (see DUMP_TOKEN in the README). The app
+#                       and the backup job read it.
+#   hushaut-dump        keys access-key-id and secret-access-key: the bucket.
+#                       The backup job alone reads it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: hushaut

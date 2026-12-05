@@ -32,6 +32,7 @@ test('access mode with everything set: defaults, normalisation, and a frozen res
     port: 8080,
     host: '0.0.0.0',
     internalPort: 8081,
+    dumpToken: null,
     timeZone: 'Europe/Zurich',
     commit: 'unknown',
   });
@@ -83,6 +84,46 @@ test('ports: 0 for the public server picks one, 0 for the internal one turns it 
   assert.equal(config.port, 0);
   assert.equal(config.internalPort, 0);
   assert.equal(loadConfig({ ...ACCESS, PORT: '0', INTERNAL_PORT: '8081' }).internalPort, 8081);
+});
+
+test('DUMP_TOKEN: none by default, and one that is set has to be long and made of plain characters', () => {
+  assert.equal(loadConfig(ACCESS).dumpToken, null);
+  assert.equal(loadConfig({ ...ACCESS, DUMP_TOKEN: '' }).dumpToken, null, 'an empty value counts as not set');
+  assert.equal(loadConfig({ AUTH_MODE: 'none', DUMP_TOKEN: 'k'.repeat(40) }).dumpToken, 'k'.repeat(40), 'none mode takes one too');
+  const taken = ['a'.repeat(32), 'aB3._~+/-'.repeat(4), `${'b'.repeat(43)}=`, `${'c'.repeat(254)}==`, 'd'.repeat(256)];
+  for (const token of taken) assert.equal(loadConfig({ ...ACCESS, DUMP_TOKEN: token }).dumpToken, token, token);
+  const refused = [
+    'a'.repeat(31),
+    'a'.repeat(257),
+    `${'a'.repeat(40)} b`,
+    ` ${'a'.repeat(40)}`,
+    `${'a'.repeat(40)}"`,
+    `${'a'.repeat(40)}'`,
+    `${'a'.repeat(40)}\\`,
+    `${'a'.repeat(40)}$`,
+    `${'a'.repeat(40)}\n`,
+    `${'a'.repeat(40)}\u00e9`,
+    `${'a'.repeat(20)}=${'a'.repeat(20)}`,
+    '='.repeat(40),
+  ];
+  for (const token of refused) {
+    const message = refusal({ ...ACCESS, DUMP_TOKEN: token });
+    assert.equal(message, 'DUMP_TOKEN must be 32 to 256 characters out of A-Z a-z 0-9 . _ ~ + / - and may end in =', JSON.stringify(token));
+  }
+  // The refusal goes to the terminal and into a pod's log, so it must not carry what was set.
+  assert.ok(!refusal({ ...ACCESS, DUMP_TOKEN: 'secret-but-too-short' }).includes('secret-but-too-short'));
+});
+
+test('DUMP_TOKEN takes the characters of a bearer token and no other, tried one by one', () => {
+  const allowed = new Set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~+/-');
+  const pad = 'a'.repeat(20);
+  for (let code = 0; code < 256; code += 1) {
+    const char = String.fromCharCode(code);
+    const token = `${pad}${char}${pad}`;
+    const name = `U+${code.toString(16).padStart(4, '0')}`;
+    if (allowed.has(char)) assert.equal(loadConfig({ ...ACCESS, DUMP_TOKEN: token }).dumpToken, token, name);
+    else assert.match(refusal({ ...ACCESS, DUMP_TOKEN: token }), /^DUMP_TOKEN must be /, `${name} in the middle`);
+  }
 });
 
 test('none mode needs nothing, and the only address is the development one', () => {
