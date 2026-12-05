@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="hushaut">
+  <!-- A till receipt with a zigzag lower edge, held to the fridge by an amber
+       magnet. src/web/icon.mjs draws the PNG icons from the same numbers. -->
+  <rect width="32" height="32" rx="6" fill="#14213d"/>
+  <polygon fill="#ffffff" points="9,5 23,5 23,27 21.6,25 20.2,27 18.8,25 17.4,27 16,25 14.6,27 13.2,25 11.8,27 10.4,25 9,27"/>
+  <g fill="#c9c4b6">
+    <rect x="12" y="11" width="8" height="1.4"/>
+    <rect x="12" y="15" width="8" height="1.4"/>
+    <rect x="12" y="19" width="5" height="1.4"/>
+  </g>
+  <circle cx="16" cy="5" r="2.4" fill="#c97a00"/>
+</svg>

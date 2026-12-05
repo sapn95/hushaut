@@ -1,0 +1,112 @@
+# Working on hushaut
+
+`README.md` says what hushaut is and how to run it. Read it first. This file
+is for an agent changing the code: how a change gets in, the conventions the
+code keeps, and the traps that have already been stepped in.
+
+## How a change gets in
+
+1. A branch, never `main`. Commits carry the owner's GitHub noreply address
+   (`sapn95@users.noreply.github.com`) and no co-author trailer.
+2. `npm run gate`: lint, `scripts/hygiene.mjs`, and the tests with coverage
+   (90 % lines and functions, 80 % branches). Hygiene reads tracked files, so
+   `git add` a new file before the gate, or CI finds what the gate did not.
+   The hygiene script and its tests need `git`.
+3. A pull request with a plain-English body: what changed, why, and how it
+   was checked. CI runs the gate on Node 22, 24 and 26, builds the image,
+   checks the example manifests, lints the workflows and scans for secrets.
+4. Review: the CodeRabbit CLI once on the final branch
+   (`coderabbit review --agent --base main`). When it is rate limited, review
+   the diff by hand and say so on the pull request.
+5. `gh pr merge --rebase`.
+
+A release is a commit of its own, last on the pull request it ships with:
+`npm version <minor|patch> --no-git-tag-version`, committed as
+`Release x.y.z`. After the merge, tag that commit on `main`
+(`git tag -a vx.y.z -m vx.y.z`) and push the tag. `release.yml` builds the
+image for amd64 and arm64, pushes it with a provenance attestation and makes
+the GitHub release.
+
+Dependency updates come from Dependabot: one grouped pull request per
+ecosystem per week, which merges itself once the checks are green
+(`.github/workflows/dependabot-auto-merge.yml`, the same file in every
+repository of the owner; do not edit it here). The label `no-automerge` holds
+one. `renovate.json` switches Renovate off here, so that the two never open
+the same pull request. Neither reads `deploy/kubernetes/example/`: the images
+pinned in `cronjob-dump.yaml` are bumped by hand.
+
+## Conventions
+
+- No runtime dependency, no framework, no build step. Node's own modules do
+  the work: `node:http`, `node:crypto` for the Access token, `node:zlib` for
+  the icons, `node:sqlite` for storage.
+- Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
+- Everything that goes into a page goes through `esc()` in
+  `src/web/pages.mjs`. Browser scripts set text with `textContent`. The CSP
+  allows no inline script or style, so a page's behaviour is a file in
+  `public/`, listed in `STATIC` in `src/web/server.mjs`.
+- Every POST from the browser is same-origin only. Everything but `/healthz`
+  and `/cal/` is behind Access, which the server checks again.
+- Nothing but calendar feeds lives under `/cal/`. A route there has no sign-in
+  at all: Access lets `/cal/*` through unchecked and unlogged. Match the raw
+  path exactly and never normalise it (no `startsWith`, no decoding, no
+  `new URL`). `test/calendar-path.test.mjs` pins it with raw targets.
+- `AUTH_MODE=none` listens on loopback by default. Any other `HOST` needs
+  `INSECURE_NO_SIGN_IN=1`, because every request is then the same made-up
+  member.
+- The log never holds a token, an e-mail address or a URL under `/cal/`. A
+  calendar fetch is logged with its method and the client's name, in printable
+  ASCII and cut to 120 characters. A refused path that only looks like a
+  calendar link (`/CAL/...`, `/cal%2f...`) is not printed either
+  (`shownPath()` in `src/web/server.mjs`): a mistyped link can carry a feed's
+  secret.
+- The internal port has no sign-in. A NetworkPolicy keeps other pods away
+  from it, but never the pod's own node, and with most network plugins not a
+  pod on that node's host network either. Do not add anything there that the
+  node should not read.
+- Texts live in `src/i18n/de.mjs` and `en.mjs` with the same keys and
+  placeholders. A test compares them.
+- Tests use real servers on random ports and fakes in `test/fixtures/`, not
+  mocks of internals. A new behaviour gets a test. A mutant of the change
+  should fail one: break the line on purpose, run the test, put it back.
+- Comments say why, in full sentences. Fixtures and examples use reserved
+  names (`example.com`, `Example_*`). The repository is public and hygiene
+  refuses personal data.
+
+## Map
+
+| Path | What |
+| --- | --- |
+| `bin/hushaut.mjs` | The command. `web` starts both servers. |
+| `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
+| `src/web/` | Public server, pages, Access check (`auth.mjs`), icons, internal server |
+| `src/store/` | The one SQLite module, migrations, members |
+| `src/cal/` | iCalendar writer, zone arithmetic, the test feed |
+| `src/i18n/` | German and English texts |
+| `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
+| `deploy/kubernetes/example/` | Example manifests with placeholder values |
+| `docs/adr/` | Decision records |
+
+## Traps that happened
+
+- gitleaks scans each commit of a pull request, not the result. Fold a fix
+  into the commit that added the finding.
+- Hygiene takes `user:password@host` for an e-mail address. Build such a URL
+  from parts in a test.
+- The service worker must never answer a page load from its cache. An expired
+  Access session has to reach the network to be renewed.
+- Access answers an expired session to an `XMLHttpRequest` with 401 and to
+  anything else with a redirect. API calls send `X-Requested-With`.
+- `PRAGMA user_version` is the migration counter. A database newer than the
+  program is refused, not downgraded.
+- `VACUUM INTO` needs a path that does not exist yet. The dump uses a fresh
+  directory from `mkdtemp`.
+- `npm run lint` is `eslint .`, so it also lints agent worktrees under
+  `.claude/worktrees`. They are in the ignore list.
+- Calendar lines fold at 75 octets, counted in UTF-8 bytes, never inside a
+  character.
+- A `content-length` that promises more than is sent leaves the client
+  waiting for ever. The test helper in `test/fixtures/app.mjs` gives up after
+  ten seconds, so such a test fails instead of hanging the run.
+- Zone arithmetic goes through `Intl`. A wall-clock time is converted with the
+  offset looked up twice, so the hours around a clock change come out right.

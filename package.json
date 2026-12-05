@@ -1,0 +1,32 @@
+{
+  "name": "hushaut",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A small household app for two: shared expenses, shopping list, fixed costs, chores and a calendar, behind Cloudflare Access.",
+  "type": "module",
+  "bin": {
+    "hushaut": "bin/hushaut.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "web": "AUTH_MODE=none DATA_DIR=.data node --disable-warning=ExperimentalWarning bin/hushaut.mjs web",
+    "lint": "eslint .",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 'test/*.test.mjs'",
+    "coverage": "c8 --reporter=text --reporter=text-summary --include='src/**' --check-coverage --lines 90 --functions 90 --branches 80 node --disable-warning=ExperimentalWarning --test --test-concurrency=1 'test/*.test.mjs'",
+    "hygiene": "node scripts/hygiene.mjs",
+    "gate": "npm run lint && npm run hygiene && npm run coverage"
+  },
+  "license": "MIT",
+  "author": "sapn95",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sapn95/hushaut.git"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "c8": "^12.0.0",
+    "eslint": "^10.15.0"
+  }
+}

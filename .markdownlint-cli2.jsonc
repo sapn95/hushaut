@@ -1,0 +1,13 @@
+{
+  "config": {
+    // Prose here is hard-wrapped for the diff, not for a column counter.
+    "MD013": false,
+    // Headings repeat across sections that describe one thing each.
+    "MD024": { "siblings_only": true },
+    // The README may need a little HTML, which Markdown has no way to avoid.
+    "MD033": false,
+    "MD041": false
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["node_modules", "coverage", ".claude"]
+}

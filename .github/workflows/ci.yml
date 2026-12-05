@@ -1,0 +1,141 @@
+# Each check runs as its own step so that a red one names itself in the
+# checks list.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor package.json claims, the release before, and the release
+        # the image ships.
+        node: ["22", "24", "26"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: install
+        run: npm ci --ignore-scripts
+      - name: lint
+        run: npm run lint
+      - name: hygiene
+        run: npm run hygiene
+      - name: tests, with a coverage floor under them
+        run: npm run coverage
+
+  manifests:
+    name: kubernetes manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: kubeconform
+        run: |
+          set -euo pipefail
+          curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          kubectl kustomize deploy/kubernetes/example \
+            | ./kubeconform -strict -summary -
+
+  image:
+    name: image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      # amd64 only on a pull request: it proves the Dockerfile. Both
+      # architectures are built for a release.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          tags: hushaut:ci
+          load: true
+      # Access mode with made-up settings, as the image runs in a cluster. The
+      # keys are fetched on the first token, not at start, so this needs no
+      # network and no real Access team.
+      - name: the image starts with a read-only root and answers
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '"version"' package.json | cut -d'"' -f4)
+          docker run -d --name hushaut --read-only --tmpfs /tmp --tmpfs /data:rw,mode=1777 \
+            -e PUBLIC_ORIGIN=https://hushaut.example.com \
+            -e CF_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com \
+            -e CF_ACCESS_AUD=ci \
+            -e ALLOWED_EMAILS=luca@example.com \
+            -p 8080:8080 -p 8081:8081 hushaut:ci
+          fail() {
+            echo "smoke test failed: $1" >&2
+            docker logs hushaut >&2
+            exit 1
+          }
+          up=no
+          for _ in $(seq 1 30); do
+            if [ "$(curl -s http://127.0.0.1:8080/healthz || true)" = ok ]; then
+              up=yes
+              break
+            fi
+            sleep 1
+          done
+          [ "$up" = yes ] || fail "/healthz did not answer ok"
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = 403 ] || fail "/ without a token is not 403"
+          [ "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:8080/cal/test.ics | cut -d';' -f1)" = "200 text/calendar" ] \
+            || fail "/cal/test.ics is not 200 text/calendar"
+          curl -s http://127.0.0.1:8081/version | grep -q "^hushaut v${version} " || fail "/version does not name ${version}"
+
+  workflows:
+    name: lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: actionlint
+        uses: raven-actions/actionlint@v2.2.0
+        env:
+          SHELLCHECK_OPTS: --severity=warning
+      - name: yamllint
+        run: pipx run yamllint .
+      - name: markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@v25
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
