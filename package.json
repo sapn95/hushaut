@@ -1,6 +1,6 @@
 {
   "name": "hushaut",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A small household app for two: shared expenses, shopping list, fixed costs, chores and a calendar, behind Cloudflare Access.",
   "type": "module",
