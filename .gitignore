@@ -1,0 +1,9 @@
+node_modules/
+coverage/
+.data/
+.claude/
+.DS_Store
+*.log
+*.db
+*.db-wal
+*.db-shm

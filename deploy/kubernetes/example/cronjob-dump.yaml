@@ -1,0 +1,129 @@
+# A nightly copy of the database to an S3-compatible bucket. The job does not
+# mount the claim: it asks the app for /dump, which writes a consistent copy,
+# so nothing else ever opens the live file.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hushaut-dump
+spec:
+  schedule: "17 2 * * *"
+  timeZone: Europe/Zurich
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: hushaut-dump
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: fetch
+              image: docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+              command:
+                - sh
+                - -ec
+                - |
+                  for attempt in 1 2 3 4 5; do
+                    if curl -sf --max-time 120 -o /work/hushaut.db http://hushaut:8081/dump; then
+                      if [ "$(head -c 15 /work/hushaut.db)" = "SQLite format 3" ]; then
+                        exit 0
+                      fi
+                      echo "not an SQLite file" >&2
+                    fi
+                    echo "attempt ${attempt} failed" >&2
+                    if [ "$attempt" -lt 5 ]; then
+                      sleep $((attempt * 10))
+                    fi
+                  done
+                  exit 1
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+          containers:
+            - name: upload
+              image: docker.io/rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5
+              command:
+                - sh
+                - -ec
+                - |
+                  # The key is hushaut/hushaut-<UTC time to the second>.db. The
+                  # prefix lets a bucket rule that expires or locks objects name
+                  # it. A run must never write over an earlier dump, so rclone
+                  # refuses to replace an object that exists (--immutable).
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  rclone copyto --immutable /work/hushaut.db "r2:${BUCKET}/hushaut/hushaut-${stamp}.db"
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: Cloudflare
+                # The bucket exists already; skip the check that would try to create it.
+                - name: RCLONE_CONFIG_R2_NO_CHECK_BUCKET
+                  value: "true"
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: hushaut-config
+                      key: DUMP_ENDPOINT
+                - name: BUCKET
+                  valueFrom:
+                    configMapKeyRef:
+                      name: hushaut-config
+                      key: DUMP_BUCKET
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: hushaut-dump
+                      key: access-key-id
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: hushaut-dump
+                      key: secret-access-key
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: work
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}

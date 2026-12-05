@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ConfigError, DEV_EMAIL, loadConfig } from '../src/config.mjs';
+
+const ACCESS = {
+  PUBLIC_ORIGIN: 'https://hushaut.example.com',
+  CF_ACCESS_TEAM_DOMAIN: 'example-team.cloudflareaccess.com',
+  CF_ACCESS_AUD: 'aud-tag',
+  ALLOWED_EMAILS: 'Luca@Example.com, mara@example.com ,',
+};
+
+/** The message loadConfig refuses with. */
+function refusal(env) {
+  try {
+    loadConfig(env);
+  } catch (err) {
+    assert.ok(err instanceof ConfigError);
+    return err.message;
+  }
+  assert.fail('expected a ConfigError');
+}
+
+test('access mode with everything set: defaults, normalisation, and a frozen result', () => {
+  const config = loadConfig(ACCESS);
+  assert.deepEqual({ ...config, allowedEmails: [...config.allowedEmails] }, {
+    authMode: 'access',
+    publicOrigin: 'https://hushaut.example.com',
+    teamDomain: 'example-team.cloudflareaccess.com',
+    audience: 'aud-tag',
+    allowedEmails: ['luca@example.com', 'mara@example.com'],
+    dataDir: '/data',
+    port: 8080,
+    host: '0.0.0.0',
+    internalPort: 8081,
+    timeZone: 'Europe/Zurich',
+    commit: 'unknown',
+  });
+  assert.ok(Object.isFrozen(config));
+  assert.ok(Object.isFrozen(config.allowedEmails));
+});
+
+test('each setting access mode needs is named when it is missing', () => {
+  for (const name of Object.keys(ACCESS)) {
+    assert.equal(refusal({ ...ACCESS, [name]: undefined }), `${name} must be set`);
+    assert.equal(refusal({ ...ACCESS, [name]: '' }), `${name} must be set`, 'empty counts as missing');
+  }
+  assert.equal(refusal({}), 'PUBLIC_ORIGIN must be set');
+  assert.equal(refusal({ ...ACCESS, ALLOWED_EMAILS: ' , ,' }), 'ALLOWED_EMAILS must list at least one address');
+});
+
+test('the app refuses to start with access and no audience tag', () => {
+  assert.equal(refusal({ ...ACCESS, CF_ACCESS_AUD: undefined }), 'CF_ACCESS_AUD must be set');
+});
+
+test('values are normalised: origin without path, team domain without scheme', () => {
+  const config = loadConfig({ ...ACCESS, PUBLIC_ORIGIN: 'https://hushaut.example.com/some/path/', CF_ACCESS_TEAM_DOMAIN: 'https://example-team.cloudflareaccess.com/' });
+  assert.equal(config.publicOrigin, 'https://hushaut.example.com');
+  assert.equal(config.teamDomain, 'example-team.cloudflareaccess.com');
+});
+
+test('wrong values are refused with the name in the message', () => {
+  assert.equal(refusal({ ...ACCESS, AUTH_MODE: 'open' }), 'AUTH_MODE must be "access" or "none"');
+  assert.match(refusal({ ...ACCESS, PUBLIC_ORIGIN: 'not a url' }), /^PUBLIC_ORIGIN must be a URL/);
+  assert.match(refusal({ ...ACCESS, PUBLIC_ORIGIN: 'data:text/plain,x' }), /^PUBLIC_ORIGIN must be an http or https URL/);
+  assert.match(refusal({ ...ACCESS, DISPLAY_TIME_ZONE: 'Mars/Olympus' }), /^DISPLAY_TIME_ZONE must be an IANA zone/);
+  for (const bad of ['abc', '-1', '65536', '8080.5', '1e3', ' 80']) {
+    assert.match(refusal({ ...ACCESS, PORT: bad }), /^PORT must be a port number/, bad);
+    assert.match(refusal({ ...ACCESS, INTERNAL_PORT: bad }), /^INTERNAL_PORT must be a port number/, bad);
+  }
+  assert.equal(refusal({ ...ACCESS, PORT: '9000', INTERNAL_PORT: '9000' }), 'INTERNAL_PORT must differ from PORT');
+  assert.match(refusal({ ...ACCESS, HUSHAUT_COMMIT: 'a b\nc' }), /^HUSHAUT_COMMIT must be/);
+  assert.match(refusal({ ...ACCESS, HUSHAUT_COMMIT: 'x'.repeat(65) }), /^HUSHAUT_COMMIT must be/);
+});
+
+test('ports: 0 for the public server picks one, 0 for the internal one turns it off', () => {
+  const config = loadConfig({ ...ACCESS, PORT: '0', INTERNAL_PORT: '0' });
+  assert.equal(config.port, 0);
+  assert.equal(config.internalPort, 0);
+  assert.equal(loadConfig({ ...ACCESS, PORT: '0', INTERNAL_PORT: '8081' }).internalPort, 8081);
+});
+
+test('none mode needs nothing, and the only address is the development one', () => {
+  const config = loadConfig({ AUTH_MODE: 'none' });
+  assert.equal(config.authMode, 'none');
+  assert.deepEqual([...config.allowedEmails], [DEV_EMAIL]);
+  assert.equal(config.publicOrigin, null);
+  assert.equal(config.teamDomain, null);
+  assert.equal(loadConfig({ AUTH_MODE: 'none', PUBLIC_ORIGIN: 'http://localhost:8080' }).publicOrigin, 'http://localhost:8080');
+  assert.equal(loadConfig({ AUTH_MODE: 'none', DATA_DIR: '/x', HOST: '127.0.0.1', HUSHAUT_COMMIT: 'abc123' }).commit, 'abc123');
+});
+
+test('none mode listens on loopback by default, and refuses any other HOST unless told otherwise', () => {
+  assert.equal(loadConfig({ AUTH_MODE: 'none' }).host, '127.0.0.1');
+  assert.equal(loadConfig(ACCESS).host, '0.0.0.0', 'access mode keeps its default');
+  for (const host of ['127.0.0.1', '::1', 'localhost']) assert.equal(loadConfig({ AUTH_MODE: 'none', HOST: host }).host, host);
+  for (const host of ['0.0.0.0', '::', '192.0.2.5', '127.0.0.2', 'LOCALHOST', 'example.com']) {
+    const message = refusal({ AUTH_MODE: 'none', HOST: host });
+    assert.ok(message.startsWith(`HOST ${host} is not a loopback address`), message);
+    assert.match(message, /every request is the same made-up member/);
+    assert.match(message, /INSECURE_NO_SIGN_IN=1/);
+  }
+  assert.equal(loadConfig({ AUTH_MODE: 'none', HOST: '0.0.0.0', INSECURE_NO_SIGN_IN: '1' }).host, '0.0.0.0');
+  for (const flag of ['true', '0', 'yes', '', '11']) {
+    assert.match(refusal({ AUTH_MODE: 'none', HOST: '0.0.0.0', INSECURE_NO_SIGN_IN: flag }), /^HOST 0\.0\.0\.0 is not/, `flag ${flag}`);
+  }
+});
+
+test('access mode takes any HOST, and INSECURE_NO_SIGN_IN changes nothing there', () => {
+  assert.equal(loadConfig({ ...ACCESS, HOST: '192.0.2.5' }).host, '192.0.2.5');
+  assert.equal(loadConfig({ ...ACCESS, HOST: '0.0.0.0', INSECURE_NO_SIGN_IN: '1' }).host, '0.0.0.0');
+});

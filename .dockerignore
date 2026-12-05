@@ -1,0 +1,11 @@
+node_modules
+coverage
+.git
+.github
+.claude
+.data
+test
+deploy
+docs
+scripts
+*.md
