@@ -35,6 +35,16 @@ test('the runtime has no dependency, and package.json names the command, the eng
   assert.equal(statSync(join(ROOT, pkg.bin.hushaut)).mode & 0o111, 0o111, 'the entry point is executable');
 });
 
+test('the example runs the version in package.json', () => {
+  const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const tag = version.replaceAll('.', '\\.');
+  const example = join(ROOT, 'deploy', 'kubernetes', 'example');
+  // An example one release behind looks the same and is not: 0.1.0 does not
+  // know DUMP_TOKEN and gives /dump to anybody who reaches the port.
+  assert.match(readFileSync(join(example, 'deployment.yaml'), 'utf8'), new RegExp(`\\n {10}image: ghcr\\.io/sapn95/hushaut:${tag}\\n`));
+  assert.match(readFileSync(join(example, 'kustomization.yaml'), 'utf8'), new RegExp(`\\n {2}- name: ghcr\\.io/sapn95/hushaut\\n {4}newTag: ${tag}\\n`));
+});
+
 test('the lockfile resolves from the public registry only', () => {
   const lock = readFileSync(join(ROOT, 'package-lock.json'), 'utf8');
   const urls = [...lock.matchAll(/"resolved":\s*"([^"]+)"/g)].map(m => m[1]);

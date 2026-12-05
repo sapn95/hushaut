@@ -82,6 +82,16 @@ export function loadConfig(env) {
     throw new ConfigError(`HOST ${host} is not a loopback address, and with AUTH_MODE=none every request is the same made-up member; use 127.0.0.1, or set INSECURE_NO_SIGN_IN=1 if that is really meant`);
   }
 
+  // The token /dump asks for. It is all that stands between the database and
+  // whoever reaches the internal port, so a short one is refused. The
+  // characters are the ones RFC 6750 gives a bearer token: no quote, no
+  // backslash and no space, so a shell script or a curl config line carries
+  // it without escaping. The message never repeats the value.
+  const dumpToken = env.DUMP_TOKEN || null;
+  if (dumpToken !== null && !(dumpToken.length >= 32 && dumpToken.length <= 256 && /^[A-Za-z0-9._~+/-]+=*$/.test(dumpToken))) {
+    throw new ConfigError('DUMP_TOKEN must be 32 to 256 characters out of A-Z a-z 0-9 . _ ~ + / - and may end in =');
+  }
+
   // The commit goes into /version, so it is kept to what a commit id looks like.
   const commit = env.HUSHAUT_COMMIT || 'unknown';
   if (!/^[0-9A-Za-z._-]{1,64}$/.test(commit)) throw new ConfigError('HUSHAUT_COMMIT must be a short commit id');
@@ -96,6 +106,7 @@ export function loadConfig(env) {
     port: listenPort,
     host,
     internalPort,
+    dumpToken,
     timeZone,
     commit,
   });

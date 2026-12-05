@@ -21,7 +21,9 @@ code keeps, and the traps that have already been stepped in.
 5. `gh pr merge --rebase`.
 
 A release is a commit of its own, last on the pull request it ships with:
-`npm version <minor|patch> --no-git-tag-version`, committed as
+`npm version <minor|patch> --no-git-tag-version`, then the same number as the
+image tag in `deploy/kubernetes/example/` (`deployment.yaml` and
+`kustomization.yaml`, a test compares them), committed as
 `Release x.y.z`. After the merge, tag that commit on `main`
 (`git tag -a vx.y.z -m vx.y.z`) and push the tag. `release.yml` builds the
 image for amd64 and arm64, pushes it with a provenance attestation and makes
@@ -60,10 +62,14 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   calendar link (`/CAL/...`, `/cal%2f...`) is not printed either
   (`shownPath()` in `src/web/server.mjs`): a mistyped link can carry a feed's
   secret.
-- The internal port has no sign-in. A NetworkPolicy keeps other pods away
-  from it, but never the pod's own node, and with most network plugins not a
-  pod on that node's host network either. Do not add anything there that the
-  node should not read.
+- A NetworkPolicy keeps other pods away from the internal port, but never the
+  pod's own node, and with most network plugins not a pod on that node's host
+  network either. So `/dump` asks for the bearer token in `DUMP_TOKEN` and
+  does not exist without it (`carriesToken()` in `src/web/internal.mjs`).
+  `/version` stays open. Anything new on that port that the node should not
+  read goes behind the same check. The token is in no log line, no error
+  message and no command line: the example job hands it to curl on standard
+  input, and `test/example-job.test.mjs` runs that script.
 - Texts live in `src/i18n/de.mjs` and `en.mjs` with the same keys and
   placeholders. A test compares them.
 - A colour that carries text is set in both themes in `public/app.css`. A
@@ -106,6 +112,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   anything else with a redirect. API calls send `X-Requested-With`.
 - `PRAGMA user_version` is the migration counter. A database newer than the
   program is refused, not downgraded.
+- A here-document in a YAML block scalar ends at the scalar's own left
+  margin. In `cronjob-dump.yaml` the function that calls curl therefore sits
+  at the top level of the script, where that margin is.
 - `VACUUM INTO` needs a path that does not exist yet. The dump uses a fresh
   directory from `mkdtemp`. When that directory cannot be removed afterwards,
   the log names it: the copy in it holds the whole database.

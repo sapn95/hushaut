@@ -8,8 +8,17 @@ import { openDatabase } from '../src/store/db.mjs';
 import { createMembers } from '../src/store/members.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
 
-/** The internal server on a port of its own, with a database and a temp directory it may write dumps to. */
-async function withInternal(body, { db: dbOverride, remove } = {}) {
+/** What the server under test asks for at /dump. Made up, and long enough for the configuration to take it. */
+const TOKEN = 'test-dump-token-'.repeat(3);
+const BEARER = { authorization: `Bearer ${TOKEN}` };
+
+/**
+ * The internal server on a port of its own, with a database and a temp
+ * directory it may write dumps to. `dumpToken: null` starts it the way it
+ * runs without DUMP_TOKEN. `call` and `open` send the token unless they are
+ * given other headers.
+ */
+async function withInternal(body, { db: dbOverride, remove, dumpToken = TOKEN } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hushaut-internal-'));
   const db = openDatabase(join(root, 'data'));
   const lines = [];
@@ -19,6 +28,7 @@ async function withInternal(body, { db: dbOverride, remove } = {}) {
     db: dbOverride ? dbOverride(db) : db,
     version: '9.9.9',
     commit: 'abc1234',
+    dumpToken,
     log: line => lines.push(line),
     tmpDir: tmp,
     now: () => new Date('2026-12-05T14:05:09Z'),
@@ -26,14 +36,14 @@ async function withInternal(body, { db: dbOverride, remove } = {}) {
   }, { port: 0, host: '127.0.0.1' });
   const { port } = server.address();
   /** Starts a request; resolves with the response object once its headers are in. */
-  const open = (path, method = 'GET') => new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, method }, resolve);
+  const open = (path, method = 'GET', headers = BEARER) => new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, method, headers }, resolve);
     req.on('error', reject);
     req.end();
   });
   /** A whole response. */
-  const call = async (path, method) => {
-    const res = await open(path, method);
+  const call = async (path, method, headers) => {
+    const res = await open(path, method, headers);
     const parts = [];
     for await (const chunk of res) parts.push(chunk);
     return { status: res.statusCode, headers: res.headers, raw: Buffer.concat(parts), body: Buffer.concat(parts).toString('utf8') };
@@ -47,12 +57,79 @@ async function withInternal(body, { db: dbOverride, remove } = {}) {
   }
 }
 
-test('/version names the version and the commit', () => withInternal(async ({ call }) => {
-  const res = await call('/version');
+test('/version names the version and the commit, and asks for no token', () => withInternal(async ({ call, lines }) => {
+  const res = await call('/version', 'GET', {});
   assert.equal(res.status, 200);
   assert.equal(res.body, 'hushaut v9.9.9 (commit abc1234)');
-  assert.equal((await call('/version?x=1')).status, 200);
+  assert.equal((await call('/version?x=1', 'GET', {})).status, 200);
+  assert.deepEqual(lines, []);
 }));
+
+test('/dump without the token is 401, says so in the log without the guess, and writes no copy', () => withInternal(async ({ call, lines, tmp }) => {
+  const guesses = [
+    {},
+    { authorization: '' },
+    { authorization: 'Bearer' },
+    { authorization: 'Bearer ' },
+    { authorization: TOKEN },
+    { authorization: `Basic ${TOKEN}` },
+    { authorization: `Bearer ${TOKEN.slice(0, -1)}` },
+    { authorization: `Bearer ${TOKEN}x` },
+    { authorization: `Bearer ${TOKEN.slice(0, -1)}X` },
+    { authorization: `Bearer ${TOKEN} ${TOKEN}` },
+    { authorization: `Bearer x ${TOKEN}` },
+    { authorization: `Token ${TOKEN}` },
+    { authorization: `NotBearer ${TOKEN}` },
+    { authorization: `Bearer\t${TOKEN}` },
+    { 'x-dump-token': TOKEN },
+  ];
+  for (const headers of guesses) {
+    const res = await call('/dump', 'GET', headers);
+    assert.equal(res.status, 401, JSON.stringify(headers));
+    assert.equal(res.body, 'unauthorized');
+    assert.equal(res.headers['www-authenticate'], 'Bearer');
+    assert.equal(res.headers['cache-control'], 'no-store');
+  }
+  assert.deepEqual(lines, guesses.map(() => 'dump refused: no valid token'), 'one line per refusal, and no guess in it');
+  assert.deepEqual(readdirSync(tmp), [], 'nothing was copied for a caller without the token');
+  // The token in the query is not the token in the header.
+  assert.equal((await call(`/dump?token=${TOKEN}`, 'GET', {})).status, 401);
+}));
+
+test('/dump takes the token whatever the case of the word Bearer', () => withInternal(async ({ call, tmp }) => {
+  for (const scheme of ['Bearer', 'bearer', 'BEARER']) {
+    assert.equal((await call('/dump', 'GET', { authorization: `${scheme} ${TOKEN}` })).status, 200, scheme);
+    // The server opens the gate when it has removed its copy, a moment after
+    // the last byte. A request sent before that is a second dump, and gets 409.
+    await emptied(tmp);
+  }
+  assert.equal((await call('/dump', 'GET', { authorization: `Bearer   ${TOKEN}` })).status, 200, 'more than one space');
+  await emptied(tmp);
+}));
+
+test('a refused caller does not hold up or free the gate: a running dump stays the only one', () => withInternal(async ({ call, open, db, tmp }) => {
+  db.exec('CREATE TABLE filler (data BLOB)');
+  db.run('INSERT INTO filler VALUES (zeroblob(?))', 24_000_000);
+  const first = await open('/dump');
+  first.pause();
+  assert.equal((await call('/dump', 'GET', {})).status, 401, 'no token: refused before the gate is looked at');
+  assert.equal((await call('/dump')).status, 409, 'with the token: the gate');
+  first.resume();
+  await new Promise(resolve => first.on('end', resolve));
+  await emptied(tmp);
+}));
+
+test('without a token in the configuration there is no /dump: 404 for everybody, and nothing in the log', () => withInternal(async ({ call, lines, tmp }) => {
+  for (const headers of [{}, BEARER, { authorization: 'Bearer ' }]) {
+    const res = await call('/dump', 'GET', headers);
+    assert.equal(res.status, 404, JSON.stringify(headers));
+    assert.equal(res.body, 'not found');
+    assert.equal(res.headers['www-authenticate'], undefined);
+  }
+  assert.deepEqual(lines, []);
+  assert.deepEqual(readdirSync(tmp), []);
+  assert.equal((await call('/version', 'GET', {})).status, 200, '/version is there all the same');
+}, { dumpToken: null }));
 
 test('everything else is 404, including other methods on the two routes', () => withInternal(async ({ call }) => {
   for (const [path, method] of [['/', 'GET'], ['/healthz', 'GET'], ['/dump/', 'GET'], ['/dump', 'POST'], ['/version', 'POST'], ['/DUMP', 'GET'], ['/static/app.css', 'GET'], ['/cal/test.ics', 'GET']]) {

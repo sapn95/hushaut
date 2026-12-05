@@ -49,7 +49,7 @@ async function web() {
       log,
     }, { port: config.port, host: config.host });
     internal = config.internalPort
-      ? await startInternalServer({ db, version, commit: config.commit, log }, { port: config.internalPort, host: config.host })
+      ? await startInternalServer({ db, version, commit: config.commit, dumpToken: config.dumpToken, log }, { port: config.internalPort, host: config.host })
       : null;
   } catch (err) {
     console.error(`hushaut: ${String(err.message).split('\n')[0]}`);
@@ -61,6 +61,7 @@ async function web() {
 
   const where = s => `${s.address().address}:${s.address().port}`;
   log(`hushaut ${version} listening on ${where(server)}, internal ${internal ? where(internal) : 'off'}, auth ${config.authMode}`);
+  if (internal) log(config.dumpToken ? 'internal: /dump asks for the token in DUMP_TOKEN' : 'internal: there is no /dump, because DUMP_TOKEN is not set or empty');
   if (config.authMode === 'none') log(`auth none: every request is ${config.allowedEmails[0]}; for a laptop only`);
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');
 
