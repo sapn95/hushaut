@@ -20,7 +20,7 @@ const GIT_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null'
  * the hygiene script in it and passes `{ code, out }` to `check`. `commit`
  * is the author address of a commit to make first, if any.
  */
-function inRepo(files, check, { commit, denyList, stage = true, afterStage } = {}) {
+function inRepo(files, check, { commit, denyList, stage = true, afterStage, defaultDenyList = false, homeSuffix = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-hygiene-'));
   let denyDir;
   try {
@@ -44,8 +44,16 @@ function inRepo(files, check, { commit, denyList, stage = true, afterStage } = {
       denyDir = mkdtempSync(join(tmpdir(), 'hushaut-deny-'));
       writeFileSync(join(denyDir, 'denylist.txt'), denyList);
     }
-    const run = spawnSync('node', [SCRIPT], { cwd: dir, env: { ...process.env, ...GIT_ENV, HYGIENE_DENY_LIST: denyDir ? join(denyDir, 'denylist.txt') : join(dir, 'no-such-file') }, encoding: 'utf8' });
-    check({ code: run.status, out: run.stdout });
+    const env = { ...process.env, ...GIT_ENV, HYGIENE_DENY_LIST: denyDir ? join(denyDir, 'denylist.txt') : join(dir, 'no-such-file') };
+    // The list's default place, in a home directory that has none: the
+    // repository itself stands in for the home.
+    if (defaultDenyList) {
+      delete env.HYGIENE_DENY_LIST;
+      env.HOME = dir + homeSuffix;
+      env.USERPROFILE = dir + homeSuffix;
+    }
+    const run = spawnSync('node', [SCRIPT], { cwd: dir, env, encoding: 'utf8' });
+    check({ code: run.status, out: run.stdout, dir });
   } finally {
     rmSync(dir, { recursive: true, force: true });
     if (denyDir) rmSync(denyDir, { recursive: true, force: true });
@@ -79,7 +87,9 @@ test('every reserved name is accepted in an address, and a look-alike is not', (
 test('a real address wearing an allowed domain as a suffix still fails', () => {
   inRepo({ 'doc.md': `${at(`${at('person', 'acme.corp')}`, 'example.com')}\n`, 'b.md': `${at('x', 'example.net.corp')}\n` }, ({ code, out }) => {
     assert.equal(code, 1);
-    assert.match(out, /email address/);
+    // Each file on its own: one of them passing must not hide behind the other.
+    assert.match(out, /FAIL {2}doc\.md \(index, working tree\): email address at @acme\.corp/);
+    assert.match(out, /FAIL {2}b\.md \(index, working tree\): email address at @example\.net\.corp/);
   });
 });
 
@@ -145,6 +155,32 @@ test('a secret that was staged and then removed from the working tree is still f
     assert.equal(code, 0);
     assert.match(out, /0 tracked files clean/);
   }, { stage: false });
+});
+
+test('a staged copy that cannot be read fails, even when the copy on disk is clean', () => {
+  inRepo({ 'a.txt': 'nothing to see\n', 'b.txt': 'nor here\n' }, ({ code, out }) => {
+    assert.equal(code, 1);
+    assert.match(out, /FAIL {2}a\.txt: the staged copy could not be read, it was not scanned/);
+    assert.doesNotMatch(out, /b\.txt/, 'the file whose staged copy is there is clean');
+    assert.match(out, /\n1 problem\(s\)\n$/);
+  }, {
+    // The object the index names goes missing, as in a damaged checkout.
+    afterStage: dir => {
+      const [, sha] = execFileSync('git', ['ls-files', '-s', 'a.txt'], { cwd: dir, env: { ...process.env, ...GIT_ENV }, encoding: 'utf8' }).split(/\s+/);
+      rmSync(join(dir, '.git', 'objects', sha.slice(0, 2), sha.slice(2)));
+    },
+  });
+});
+
+test('the note about a missing deny list shows the home directory as ~, not by its path', () => {
+  // HOME is also written with a slash at its end.
+  for (const homeSuffix of ['', '/']) {
+    inRepo({ 'a.txt': 'nothing\n' }, ({ code, out, dir }) => {
+      assert.equal(code, 0, out);
+      assert.match(out, /^note {2}no deny list at ~[/\\]\.config[/\\]mcp-hygiene[/\\]denylist\.txt, name check skipped$/m);
+      assert.ok(!out.includes(dir), 'the home directory is not printed');
+    }, { defaultDenyList: true, homeSuffix });
+  }
 });
 
 test('a commit under a personal address fails, one under the noreply address does not', () => {

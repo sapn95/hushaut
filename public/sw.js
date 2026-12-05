@@ -24,6 +24,26 @@ self.addEventListener('activate', event => {
     .then(() => self.clients.claim()));
 });
 
+/**
+ * A versioned static file: from the cache when it is there, else from the
+ * network, and kept for the next time. The cache is a convenience. A browser
+ * can refuse it at any step, with storage switched off or a full quota, and
+ * the answer the network gives must still go out.
+ */
+async function versioned(request) {
+  let cache = null;
+  try {
+    cache = await caches.open(CACHE);
+    const kept = await cache.match(request);
+    if (kept) return kept;
+  } catch {
+    // Nothing to read from: the network answers.
+  }
+  const fresh = await fetch(request);
+  if (cache && fresh.ok) await cache.put(request, fresh.clone()).catch(() => {});
+  return fresh;
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
@@ -36,12 +56,6 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.pathname.startsWith('/static/') && url.searchParams.get('v') === VERSION) {
-    event.respondWith(caches.open(CACHE).then(async cache => {
-      const kept = await cache.match(request);
-      if (kept) return kept;
-      const fresh = await fetch(request);
-      if (fresh.ok) await cache.put(request, fresh.clone());
-      return fresh;
-    }));
+    event.respondWith(versioned(request));
   }
 });

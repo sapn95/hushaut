@@ -11,7 +11,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 const SECRETS = [
   [/AKIA[0-9A-Z]{16}/, 'AWS access key'],
@@ -126,7 +126,14 @@ for (const e of files) {
   const versions = new Map();
   const note = (body, where) => versions.set(body, versions.has(body) ? `${versions.get(body)}, ${where}` : where);
   if (e.sha) {
-    try { note(execFileSync('git', ['cat-file', 'blob', e.sha], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }), 'index'); } catch { /* object gone */ }
+    try {
+      note(execFileSync('git', ['cat-file', 'blob', e.sha], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }), 'index');
+    } catch {
+      // The index names this copy and it cannot be read: an object that is
+      // gone, or one too large for the buffer. A commit would still hold it,
+      // so a clean working tree copy must not stand in for it.
+      console.log(`FAIL  ${e.name}: the staged copy could not be read, it was not scanned`); bad++;
+    }
   }
   try { note(readFileSync(e.path, 'utf8'), 'working tree'); } catch { /* deleted from disk */ }
   // A tracked path with no readable copy is a failure, not a clean file.
@@ -183,6 +190,11 @@ try {
   }
 } catch { /* no history to inspect, e.g. an export rather than a clone */ }
 
-if (!denyList) console.log(`note  no deny list at ${DENY_LIST_PATH}, name check skipped`);
+// The path is shown with ~ for the home directory: this line lands in CI logs
+// and in pasted terminal output, and a home directory names its owner.
+// HOME may end in a slash, which join() has dropped from the path above.
+const home = homedir().replace(/[\\/]+$/, '');
+const shownDenyList = DENY_LIST_PATH.startsWith(home + sep) ? `~${DENY_LIST_PATH.slice(home.length)}` : DENY_LIST_PATH;
+if (!denyList) console.log(`note  no deny list at ${shownDenyList}, name check skipped`);
 console.log(bad ? `\n${bad} problem(s)` : `ok    ${files.length} tracked files clean`);
 process.exit(bad ? 1 : 0);

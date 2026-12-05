@@ -49,9 +49,17 @@ form?.addEventListener('submit', async event => {
     sessionExpired();
     return;
   }
+  let answer = null;
   try {
-    say((await res.json()).error ?? form.dataset.network);
+    answer = await res.json();
   } catch {
-    say(form.dataset.network);
+    // Not JSON: an error page from something in front of the app.
   }
+  // The member exists already: an earlier try went through and its answer was
+  // lost on the way. The home page is where this form leads anyway.
+  if (res.status === 409 && answer?.field === 'email') {
+    location.assign('/');
+    return;
+  }
+  say(answer?.error ?? form.dataset.network);
 });

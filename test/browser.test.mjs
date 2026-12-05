@@ -122,19 +122,45 @@ test('welcome.js shows the server\'s own error text, and the network text when t
   assert.deepEqual(offline.location.assigned, []);
 });
 
-/** The home page's world: the reset button, registrations, caches, location. */
-function home({ registrations, cacheNames, serviceWorker = true, cacheStorage = true }) {
+test('welcome.js goes to the home page when the member exists already, as after an answer that got lost', async () => {
+  const exists = welcome({ answer: () => ({ status: 409, json: async () => ({ error: 'You are registered already.', field: 'email' }) }) });
+  await exists.submit();
+  assert.deepEqual(exists.location.assigned, ['/']);
+  assert.equal(exists.status.textContent, '', 'no error is shown on the way');
+
+  const shortTaken = welcome({ answer: () => ({ status: 409, json: async () => ({ error: 'This short code is taken.', field: 'short' }) }) });
+  await shortTaken.submit();
+  assert.equal(shortTaken.status.textContent, 'This short code is taken.');
+  assert.deepEqual(shortTaken.location.assigned, [], 'a taken short code stays on the form');
+
+  const invalid = welcome({ answer: () => ({ status: 400, json: async () => ({ error: 'Not valid.', field: 'email' }) }) });
+  await invalid.submit();
+  assert.equal(invalid.status.textContent, 'Not valid.');
+  assert.deepEqual(invalid.location.assigned, [], 'only a conflict says that the member exists');
+});
+
+/**
+ * The home page's world: the reset button, registrations, caches, location.
+ * `refused` names the steps the browser rejects: 'registrations',
+ * 'unregister', 'keys', 'delete'.
+ */
+function home({ registrations, cacheNames, serviceWorker = true, cacheStorage = true, refused = [] }) {
   const events = [];
   const button = element();
   let reloaded;
   const done = new Promise(resolve => { reloaded = resolve; });
+  const refuse = step => { if (refused.includes(step)) throw new Error(`the browser refused ${step}`); };
   const caches = {
-    keys: async () => cacheNames,
-    delete: async name => { events.push(`delete ${name}`); return true; },
+    keys: async () => { refuse('keys'); return cacheNames; },
+    delete: async name => { refuse('delete'); events.push(`delete ${name}`); return true; },
+  };
+  const getRegistrations = async () => {
+    refuse('registrations');
+    return registrations.map(name => ({ unregister: async () => { refuse('unregister'); events.push(`unregister ${name}`); } }));
   };
   const calls = run(read('home.js'), {
     document: { getElementById: id => (id === 'reset' ? button : null) },
-    navigator: serviceWorker ? { serviceWorker: { getRegistrations: async () => registrations.map(name => ({ unregister: async () => { events.push(`unregister ${name}`); } })) } } : {},
+    navigator: serviceWorker ? { serviceWorker: { getRegistrations } } : {},
     window: cacheStorage ? { caches } : {},
     ...(cacheStorage ? { caches } : {}),
     location: { reload: () => { events.push('reload'); reloaded(); } },
@@ -157,6 +183,22 @@ test('the reset button still reloads in a browser without service workers or cac
   page.click();
   await within(page.done, 'the reload');
   assert.deepEqual(page.events, ['reload']);
+});
+
+test('the reset button reloads even when the browser refuses a step, and still does the steps it can', async () => {
+  const cases = [
+    [['keys'], ['unregister one', 'reload']],
+    [['delete'], ['unregister one', 'reload']],
+    [['registrations'], ['delete a', 'reload']],
+    [['unregister'], ['delete a', 'reload']],
+    [['registrations', 'keys'], ['reload']],
+  ];
+  for (const [refused, expected] of cases) {
+    const page = home({ registrations: ['one'], cacheNames: ['a'], refused });
+    page.click();
+    await within(page.done, `the reload with ${refused.join(' and ')} refused`);
+    assert.deepEqual(page.events, expected, `${refused.join(' and ')} refused`);
+  }
 });
 
 test('home.js does not fail on a page without the button', () => {

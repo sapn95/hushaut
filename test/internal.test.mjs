@@ -9,7 +9,7 @@ import { createMembers } from '../src/store/members.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
 
 /** The internal server on a port of its own, with a database and a temp directory it may write dumps to. */
-async function withInternal(body, { db: dbOverride } = {}) {
+async function withInternal(body, { db: dbOverride, remove } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hushaut-internal-'));
   const db = openDatabase(join(root, 'data'));
   const lines = [];
@@ -22,6 +22,7 @@ async function withInternal(body, { db: dbOverride } = {}) {
     log: line => lines.push(line),
     tmpDir: tmp,
     now: () => new Date('2026-12-05T14:05:09Z'),
+    ...(remove ? { remove } : {}),
   }, { port: 0, host: '127.0.0.1' });
   const { port } = server.address();
   /** Starts a request; resolves with the response object once its headers are in. */
@@ -129,6 +130,24 @@ test('a failed dump is 500 with the reason in the log only, and the next one is 
     assert.equal((await call('/dump')).status, 200);
   }, {
     db: db => ({ ...db, vacuumInto(file) { if (fail) throw new Error('disk full'); db.vacuumInto(file); } }),
+  });
+});
+
+test('a copy that cannot be removed is named in the log, and the next dump is served all the same', () => {
+  let stuck = true;
+  return withInternal(async ({ call, lines, tmp }) => {
+    assert.equal((await call('/dump')).status, 200, 'the dump itself went out');
+    // The server tidies up just after the last byte, so the line may come a moment later.
+    const left = () => lines.find(l => l.startsWith('dump: the copy in '));
+    for (let i = 0; i < 250 && !left(); i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+    const [copy] = readdirSync(tmp);
+    assert.equal(left(), `dump: the copy in ${join(tmp, copy)} could not be removed: device busy`);
+    stuck = false;
+    assert.equal((await call('/dump')).status, 200, 'the gate is open again');
+    for (let i = 0; i < 250 && readdirSync(tmp).length > 1; i += 1) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(readdirSync(tmp), [copy], 'the second copy is gone, the first is where the log said');
+  }, {
+    remove: dir => { if (stuck) throw new Error('device busy'); rmSync(dir, { recursive: true, force: true }); },
   });
 });
 

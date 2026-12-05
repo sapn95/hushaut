@@ -10,9 +10,23 @@ registerServiceWorker();
  * the app from loading, without clearing the whole browser.
  */
 async function resetSession() {
-  const registrations = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistrations() : [];
-  await Promise.all(registrations.map(r => r.unregister()));
-  if ('caches' in window) await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+  // A browser can have the interface and still refuse its use. Each step is
+  // tried on its own, and the page loads again whatever was refused: the
+  // reload is the part that always helps.
+  const attempt = async step => {
+    try {
+      await step();
+    } catch {
+      // Refused: go on with the next step.
+    }
+  };
+  await attempt(async () => {
+    const registrations = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistrations() : [];
+    await Promise.all(registrations.map(r => r.unregister()));
+  });
+  await attempt(async () => {
+    if ('caches' in window) await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+  });
   location.reload();
 }
 

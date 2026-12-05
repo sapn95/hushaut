@@ -21,11 +21,15 @@ function plain(res, status, text, extra = {}) {
 /** `20261205T140500Z`, for the name of a dump. */
 const stamp = date => date.toISOString().replace(/[-:]|\.\d{3}/g, '');
 
+/** Removes a dump's directory and the copy in it. */
+const removeDir = dir => rmSync(dir, { recursive: true, force: true });
+
 /**
  * Builds the request handler. `deps`: db (the database module), version,
- * commit, log, tmpDir (where a dump is written for a moment), now.
+ * commit, log, tmpDir (where a dump is written for a moment), now, remove
+ * (deletes a dump's directory).
  */
-export function createInternalApp({ db, version, commit, log = console.log, tmpDir = tmpdir(), now = () => new Date() }) {
+export function createInternalApp({ db, version, commit, log = console.log, tmpDir = tmpdir(), now = () => new Date(), remove = removeDir }) {
   let dumping = false;
 
   /**
@@ -57,9 +61,17 @@ export function createInternalApp({ db, version, commit, log = console.log, tmpD
       if (res.headersSent) res.destroy();
       else plain(res, 500, 'dump failed; see the log');
     } finally {
-      // Whatever happened, the copy goes: it holds everything the database does.
-      if (dir) rmSync(dir, { recursive: true, force: true });
-      dumping = false;
+      // Whatever happened, the copy goes: it holds everything the database
+      // does. The gate opens even when the removal fails, or one bad moment
+      // on the disk would refuse every later dump. The log names the
+      // directory, because a copy that stays is a copy of everything.
+      try {
+        if (dir) remove(dir);
+      } catch (err) {
+        log(`dump: the copy in ${dir} could not be removed: ${err.message}`);
+      } finally {
+        dumping = false;
+      }
     }
   }
 

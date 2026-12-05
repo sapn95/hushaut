@@ -62,6 +62,12 @@ test('wrong values are refused with the name in the message', () => {
   assert.equal(refusal({ ...ACCESS, AUTH_MODE: 'open' }), 'AUTH_MODE must be "access" or "none"');
   assert.match(refusal({ ...ACCESS, PUBLIC_ORIGIN: 'not a url' }), /^PUBLIC_ORIGIN must be a URL/);
   assert.match(refusal({ ...ACCESS, PUBLIC_ORIGIN: 'data:text/plain,x' }), /^PUBLIC_ORIGIN must be an http or https URL/);
+  // These have an origin of their own, unlike data:, but no page is served from one.
+  for (const other of ['wss://hushaut.example.com', 'ws://hushaut.example.com', 'ftp://hushaut.example.com']) {
+    assert.match(refusal({ ...ACCESS, PUBLIC_ORIGIN: other }), /^PUBLIC_ORIGIN must be an http or https URL/, other);
+  }
+  assert.equal(loadConfig({ ...ACCESS, PUBLIC_ORIGIN: 'HTTPS://Hushaut.Example.com:443' }).publicOrigin, 'https://hushaut.example.com');
+  assert.equal(loadConfig({ ...ACCESS, PUBLIC_ORIGIN: 'http://hushaut.example.com:8080' }).publicOrigin, 'http://hushaut.example.com:8080');
   assert.match(refusal({ ...ACCESS, DISPLAY_TIME_ZONE: 'Mars/Olympus' }), /^DISPLAY_TIME_ZONE must be an IANA zone/);
   for (const bad of ['abc', '-1', '65536', '8080.5', '1e3', ' 80']) {
     assert.match(refusal({ ...ACCESS, PORT: bad }), /^PORT must be a port number/, bad);

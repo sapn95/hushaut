@@ -43,6 +43,22 @@ test('the lockfile resolves from the public registry only', () => {
   assert.equal(readFileSync(join(ROOT, '.npmrc'), 'utf8').trim(), 'registry=https://registry.npmjs.org/');
 });
 
+test('the restore recipe waits until the app\'s pod is gone, by the label the example Deployment gives it', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  const scale = readme.indexOf('scale deployment/hushaut --replicas=0');
+  const wait = readme.indexOf('wait --for=delete pod -l app.kubernetes.io/name=hushaut ');
+  const restore = readme.indexOf('name: hushaut-restore');
+  assert.ok(scale > 0, 'the recipe scales the Deployment to 0');
+  assert.ok(scale < wait && wait < restore, 'then it waits, and only then comes the pod that opens the claim');
+  // Two blocks, so that pasting the first one cannot run on into the restore after a failed wait.
+  assert.ok(readme.slice(wait, restore).includes('\n```\n'), 'the wait ends a block of its own');
+  // A wait for a label no pod carries returns at once and protects nothing.
+  const deployment = readFileSync(join(ROOT, 'deploy', 'kubernetes', 'example', 'deployment.yaml'), 'utf8');
+  assert.ok(deployment.includes('\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/name: hushaut\n'), 'the pod template carries the label');
+  const job = readFileSync(join(ROOT, 'deploy', 'kubernetes', 'example', 'cronjob-dump.yaml'), 'utf8');
+  assert.doesNotMatch(job, /app\.kubernetes\.io\/name: hushaut\n/, 'the backup job has a label of its own, so a finished job pod does not hold the wait up');
+});
+
 test('no prose of ours carries an en dash or an em dash', () => {
   const files = [...sources('src'), ...sources('public'), 'README.md', 'AGENTS.md', ...readdirSync(join(ROOT, 'docs', 'adr')).map(f => join('docs', 'adr', f))];
   for (const file of files) assert.doesNotMatch(readFileSync(join(ROOT, file), 'utf8'), /[\u2013\u2014]/, file);

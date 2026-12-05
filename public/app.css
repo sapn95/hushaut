@@ -50,6 +50,8 @@
     --accent: #fca311;
     --accent-hover: #fca311;
     --positive: #5cc48d;
+    /* The light theme's red has a contrast of 2.4:1 on the navy card. This one has 7:1. */
+    --negative: #ff8a80;
     --on-ink: #0d1424;
     color-scheme: dark;
   }
