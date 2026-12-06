@@ -181,7 +181,7 @@ test('a second dump while one is still being sent gets 409, and one after it is 
   assert.equal(size, Number(first.headers['content-length']));
   await emptied(tmp);
   assert.equal((await call('/dump')).status, 200);
-  assert.ok(lines.some(l => /^dump: sent \d+ bytes$/.test(l)));
+  assert.ok(lines.some(l => /^dump: sent \d+ bytes/.test(l)));
 }));
 
 test('a reader that goes away mid-dump costs nothing: the copy is removed and the next dump works', () => withInternal(async ({ call, open, db, tmp, lines }) => {
@@ -289,12 +289,12 @@ async function dumpInto(res) {
   }
 }
 
-test('a reader that hangs up with the whole dump in hand got its dump: the log says sent, not failed', async () => {
+test('a reader that hangs up with the whole dump in hand is not a failed dump: the log says sent, and that nobody confirmed it', async () => {
   // curl closes as soon as it has content-length bytes. Now and then that is
   // before the answer is finished on this side, and the log said "failed".
   const lines = await dumpInto(hangingUp());
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^dump: sent [1-9][0-9]* bytes$/);
+  assert.match(lines[0], /^dump: sent [1-9][0-9]* bytes, unconfirmed: the reader closed first$/);
 });
 
 test('a reader that hangs up before the last byte did not get it', async () => {

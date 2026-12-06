@@ -82,10 +82,13 @@ export function createInternalApp({ db, version, commit, dumpToken = null, log =
       log(`dump: sent ${size} bytes`);
     } catch (err) {
       // A reader that has the whole body may hang up before the answer counts
-      // as finished here. That dump arrived, and the log must not call it
-      // failed: whoever watches the backups would chase a copy that is fine.
+      // as finished here: curl does, now and then. The socket then took every
+      // byte, which is as much as this side can know: its count includes
+      // bytes not yet on the wire. So the line says sent, and says that the
+      // reader did not wait. The reader is the judge: curl fails on a body
+      // shorter than content-length.
       if (err.code === 'ERR_STREAM_PREMATURE_CLOSE' && size !== undefined && handed() >= size) {
-        log(`dump: sent ${size} bytes`);
+        log(`dump: sent ${size} bytes, unconfirmed: the reader closed first`);
         return;
       }
       log(`dump failed: ${err.message}`);
