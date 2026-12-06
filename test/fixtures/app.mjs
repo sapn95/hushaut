@@ -18,9 +18,10 @@ export const MARA = 'mara@example.com';
  * Runs `body` against a running app. `body` gets `call(path, options)`, the
  * log lines, the members store and the database. `options.jwt` is the token
  * a call sends (default: one for Luca), or null for none; `auth: 'none'`
- * starts without Access, as AUTH_MODE=none does.
+ * starts without Access, as AUTH_MODE=none does. `routes` replaces the route
+ * table, for a test that needs a handler of its own.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test' } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
   const members = createMembers(db);
@@ -34,7 +35,8 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   });
   const server = await startServer({
     verify,
-    members,
+    stores: { members },
+    ...(routes ? { routes } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',
@@ -43,14 +45,25 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   }, { port: 0, host: '127.0.0.1' });
   const { port } = server.address();
 
-  /** One request. `headers` are added; same-origin headers are sent for a POST unless `site` says otherwise. */
-  const call = (path, { method = 'GET', jwt = token(), headers = {}, body: sent, site = 'same-origin', language } = {}) => new Promise((resolve, reject) => {
+  /**
+   * One request. `headers` are added. A method that is not GET or HEAD sends
+   * the same-origin headers and `x-requested-with` unless `site` says
+   * otherwise (`site: null` sends none of the three) or `xhr: false` leaves
+   * out the last one.
+   */
+  const call = (path, { method = 'GET', jwt = token(), headers = {}, body: sent, site = 'same-origin', xhr = true, language } = {}) => new Promise((resolve, reject) => {
+    const writes = method !== 'GET' && method !== 'HEAD';
     const sentHeaders = Object.fromEntries(Object.entries({
       ...(jwt ? { 'cf-access-jwt-assertion': jwt } : {}),
-      ...(method === 'POST' && site ? { 'sec-fetch-site': site, origin: origin ?? undefined, 'content-type': 'application/json' } : {}),
+      ...(writes && site ? { 'sec-fetch-site': site, origin: origin ?? undefined, 'content-type': 'application/json' } : {}),
+      ...(writes && site && xhr ? { 'x-requested-with': 'XMLHttpRequest' } : {}),
       ...(language ? { 'accept-language': language } : {}),
       ...headers,
     }).filter(([, value]) => value !== undefined));
+    const payload = typeof sent === 'string' || Buffer.isBuffer(sent) ? sent : sent === undefined ? undefined : JSON.stringify(sent);
+    // Node frames a body only for the methods it expects one on. A DELETE or
+    // OPTIONS with a body would arrive unframed, as the start of the next request.
+    if (payload !== undefined && !('content-length' in sentHeaders)) sentHeaders['content-length'] = Buffer.byteLength(payload);
     const req = request({ host: '127.0.0.1', port, path, method, headers: sentHeaders }, res => {
       const parts = [];
       res.on('data', c => parts.push(c));
@@ -61,10 +74,10 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     // An answer that never ends, such as one whose length header promises
     // more than was sent, fails the test instead of hanging the run.
     req.setTimeout(10_000, () => req.destroy(new Error(`no complete answer to ${method} ${path} within 10 s`)));
-    req.end(typeof sent === 'string' || Buffer.isBuffer(sent) ? sent : sent === undefined ? undefined : JSON.stringify(sent));
+    req.end(payload);
   });
   try {
-    await body({ call, lines, members, db, port });
+    await body({ call, lines, members, db, port, stores: { members } });
   } finally {
     await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     await certs.close();

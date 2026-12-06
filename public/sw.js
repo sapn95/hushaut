@@ -4,18 +4,22 @@
 //
 // It keeps as little as it can. Pages and everything under /api/ hold personal
 // data and are sent no-store, so it never caches them. What it keeps is the
-// versioned static files, which never change under their URL, and one small
-// page to show when a page cannot be fetched.
+// files under /static/<VERSION>/, which never change under their URL, and one
+// small page to show when a page cannot be fetched.
 //
 // It must never answer a page load from the cache. Once the Access session
 // has expired, a page served from the cache would mean no request reaches
 // Access, and nobody could sign in again.
 
 const CACHE = `hushaut-${VERSION}`;
-const OFFLINE = `/static/offline.html?v=${VERSION}`;
+// The server writes the version into a URL with encodeURIComponent, so the
+// worker does the same, or a version with a character a URL does not allow
+// would never match.
+const BASE = `/static/${encodeURIComponent(VERSION)}/`;
+const OFFLINE = `${BASE}offline.html`;
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([OFFLINE, `/static/app.css?v=${VERSION}`])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([OFFLINE, `${BASE}app.css`])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -55,7 +59,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(request).catch(() => caches.match(OFFLINE).then(page => page ?? Response.error())));
     return;
   }
-  if (url.pathname.startsWith('/static/') && url.searchParams.get('v') === VERSION) {
+  if (url.pathname.startsWith(BASE)) {
     event.respondWith(versioned(request));
   }
 });

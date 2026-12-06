@@ -42,7 +42,7 @@ async function web() {
     });
     server = await startServer({
       verify,
-      members: createMembers(db),
+      stores: { members: createMembers(db) },
       allowedOrigin: config.publicOrigin,
       version,
       timeZone: config.timeZone,

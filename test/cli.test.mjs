@@ -105,7 +105,7 @@ test('web serves both ports, starts clean, and on SIGTERM closes the database an
     assert.equal((await fetch(`http://127.0.0.1:${app.internal}/dump`)).status, 404, 'no token set, no /dump');
     const created = await fetch(`http://127.0.0.1:${app.port}/api/members`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+      headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'x-requested-with': 'XMLHttpRequest' },
       body: JSON.stringify({ name: 'Luca', short: 'lu', language: 'en' }),
     });
     assert.equal(created.status, 201);
