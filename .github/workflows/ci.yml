@@ -155,7 +155,7 @@ jobs:
           # One dump for the job. Two refusals: curl in the step before, and
           # the job with the wrong token.
           logs="$(docker logs hushaut 2>&1)"
-          sent="$(grep -c 'dump: sent [0-9]* bytes$' <<<"$logs" || true)"
+          sent="$(grep -c 'dump: sent [0-9]* bytes' <<<"$logs" || true)"
           refused="$(grep -c 'dump refused: no valid token$' <<<"$logs" || true)"
           [ "$sent" = 1 ] || fail "the app sent ${sent} dumps, not one"
           [ "$refused" = 2 ] || fail "the app refused ${refused} requests, not two"

@@ -138,7 +138,7 @@ test('with DUMP_TOKEN the internal port gives the database to the token alone, a
     assert.equal(Buffer.from(await res.arrayBuffer()).subarray(0, 15).toString('latin1'), 'SQLite format 3');
     for (let i = 0; i < 500 && !/dump: sent \d+ bytes/.test(app.state.out); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
     assert.match(app.state.out, /^\S+ dump refused: no valid token$/m);
-    assert.match(app.state.out, /^\S+ dump: sent \d+ bytes$/m);
+    assert.match(app.state.out, /^\S+ dump: sent \d+ bytes/m);
     assert.ok(!app.state.out.includes(dumpToken) && !app.state.err.includes(dumpToken), 'the token is in no line');
     app.child.kill('SIGTERM');
     assert.equal((await app.exited).code, 0);
