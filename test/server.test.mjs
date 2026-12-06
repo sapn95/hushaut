@@ -287,7 +287,7 @@ test('static files: only the allow list is served, and nothing can climb out of 
         assert.deepEqual(res.raw, readFileSync(join(PUBLIC, name)), name);
       }
     }
-    assert.deepEqual(served.sort(), readdirSync(PUBLIC, { recursive: true }).filter(n => !['sw.js', 'fonts'].includes(n)).sort(), 'every file of public/ but the worker');
+    assert.deepEqual(served.sort(), readdirSync(PUBLIC, { recursive: true }).filter(n => !['sw.js', 'fonts'].includes(n) && n !== 'lib' && !n.startsWith('lib/')).sort(), 'every file of public/ but the worker and the shared modules (the dispatcher of 0.2.0 serves lib/)');
     assert.equal((await call('/static/sw.js')).status, 404, 'the worker is served at /sw.js, with its version');
     for (const path of ['/static/../package.json', '/static/%2e%2e/package.json', '/static/..%2fpackage.json', '/static/fonts/../../package.json', '/static/icons/../app.css', '/static/icons/%2e%2e/app.css', '/static/constructor', '/static/__proto__', '/static/toString', '/static/', '/static/fonts/', '/static/app.css/', '/static/fonts/nope.woff2', '/static/icons/nope.png', '/static/icons/constructor']) {
       assert.equal((await call(path)).status, 404, path);

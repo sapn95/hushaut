@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { ERROR_KEYS, ConflictError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
+
+const ROOT = join(import.meta.dirname, '..');
+
+test('the four errors carry what the web layer answers with', () => {
+  const validation = new ValidationError('amount', 'error.expense.amount');
+  assert.deepEqual([validation.field, validation.key, validation instanceof Error], ['amount', 'error.expense.amount', true]);
+  const conflict = new ConflictError('member', 'error.member.has_bookings');
+  assert.deepEqual([conflict.field, conflict.key], ['member', 'error.member.has_bookings']);
+  const stale = new StaleError(7);
+  assert.deepEqual([stale.field, stale.key, stale.current], ['version', 'error.version.stale', 7]);
+  assert.ok(new NotFoundError() instanceof Error);
+  // Messages say what, never the value: a message can end up in a log.
+  for (const err of [validation, conflict, stale, new NotFoundError()]) assert.doesNotMatch(err.message, /Example|@/);
+});
+
+test('ERROR_KEYS is the list of keys the store and the split module write, no more and no fewer', () => {
+  const files = [
+    ...readdirSync(join(ROOT, 'src', 'store')).filter(f => f.endsWith('.mjs')).map(f => join('src', 'store', f)),
+    join('public', 'lib', 'split.js'),
+  ];
+  const written = new Set();
+  for (const file of files) {
+    for (const [, key] of readFileSync(join(ROOT, file), 'utf8').matchAll(/['"`](error\.[a-z_]+(?:\.[a-z_]+)?)['"`]/g)) written.add(key);
+  }
+  assert.deepEqual([...written].sort(), [...ERROR_KEYS].sort());
+  assert.equal(new Set(ERROR_KEYS).size, ERROR_KEYS.length, 'no key twice');
+  for (const key of ERROR_KEYS) assert.match(key, /^error\.[a-z_]+(\.[a-z_]+)?$/, key);
+});
+
+test('the keys of the existing screens are kept, and the body key stays with the web layer', () => {
+  for (const key of ['error.name', 'error.short', 'error.language', 'error.short_taken', 'error.member_exists']) assert.ok(ERROR_KEYS.includes(key), key);
+  assert.ok(!ERROR_KEYS.includes('error.body'), 'the body check belongs to the web layer');
+});

@@ -1,0 +1,94 @@
+// What a store function refuses with. The store holds no texts: each error
+// carries an i18n key under `error.`, and the web layer picks the status and
+// the text. The classes are the table in the build plan, section 5.3.
+import { SPLIT_ERROR_KEYS } from '../../public/lib/split.js';
+
+/** A value is wrong whatever the state of the data. The web layer answers 400. */
+export class ValidationError extends Error {
+  constructor(field, key) {
+    super(`${field} is invalid`);
+    this.field = field;
+    this.key = key;
+  }
+}
+
+// 0.1.1 passed only the field, and the web layer picked the text. The two
+// keys it stood for are kept as the defaults, so `new ConflictError('short')`
+// still means what it did.
+const DEFAULT_CONFLICT_KEYS = { email: 'error.member_exists', short: 'error.short_taken' };
+
+/** The data is in a state that refuses this write. The web layer answers 409. */
+export class ConflictError extends Error {
+  constructor(field, key = DEFAULT_CONFLICT_KEYS[field]) {
+    // A conflict without a key would reach a person as no text at all.
+    if (!key) throw new TypeError(`ConflictError(${field}) needs an i18n key`);
+    super(`${field} is taken`);
+    this.field = field;
+    this.key = key;
+  }
+}
+
+/** The version the caller edited is not the stored one any more. 409 with `current`. */
+export class StaleError extends Error {
+  constructor(current) {
+    super('version is stale');
+    this.field = 'version';
+    this.key = 'error.version.stale';
+    this.current = current;
+  }
+}
+
+/** There is no such row, or no such active member. 404. */
+export class NotFoundError extends Error {
+  constructor() {
+    super('not found');
+  }
+}
+
+/**
+ * Every i18n key the store (and the shared split module) can answer with.
+ * A test compares this list with the keys written in the sources, and the
+ * text files of the web layer are tested against it for completeness.
+ */
+export const ERROR_KEYS = [...new Set([
+  ...SPLIT_ERROR_KEYS,
+  // members
+  'error.name',
+  'error.short',
+  'error.language',
+  'error.member.email',
+  'error.member_exists',
+  'error.short_taken',
+  'error.member.has_bookings',
+  // every write that takes a version
+  'error.version.missing',
+  'error.version.stale',
+  // expenses and settlements
+  'error.booking.client_id',
+  'error.expense.purpose',
+  'error.settlement.amount',
+  'error.day.invalid',
+  'error.day.closed',
+  'error.day.future',
+  'error.expense.category',
+  'error.expense.deleted',
+  'error.expense.not_deleted',
+  'error.expense.locked',
+  'error.split.member',
+  'error.settlement.from_member',
+  'error.settlement.to_member',
+  'error.settlement.way',
+  'error.settlement.same_member',
+  'error.settlement.deleted',
+  'error.settlement.not_deleted',
+  'error.settlement.locked',
+  // start balance
+  'error.start.month',
+  'error.start.balances',
+  'error.start.sum',
+  'error.start.locked',
+  'error.start.future',
+  'error.start.after_booking',
+  // reads
+  'error.ledger.month',
+])];

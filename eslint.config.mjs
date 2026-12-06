@@ -41,6 +41,24 @@ export default [
     },
   },
   {
+    // The two modules the browser and the server share. They must run in both
+    // places unchanged, so they get no Node global, no DOM global and no
+    // import from node:. The globals of the blocks above are switched off here
+    // and not left to no-undef alone, because the block for public/ scripts
+    // hands out the DOM names. Intl and the language's own objects stay.
+    files: ['public/lib/money.js', 'public/lib/split.js'],
+    languageOptions: {
+      globals: Object.fromEntries([
+        'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'structuredClone',
+        'AbortSignal', 'ReadableStream', 'TextEncoder', 'setImmediate', 'document', 'location', 'window', 'navigator', 'caches',
+      ].map(name => [name, 'off'])),
+    },
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['node:*'], message: 'This file also runs in the browser.' }] }],
+      'no-restricted-globals': ['error', ...['document', 'window', 'location', 'navigator', 'self', 'localStorage', 'sessionStorage', 'process', 'Buffer'].map(name => ({ name, message: 'This file also runs in the browser and on the server.' }))],
+    },
+  },
+  {
     // Fakes implement async interfaces without needing to await anything.
     files: ['test/**/*.mjs'],
     rules: { 'require-await': 'off' },
