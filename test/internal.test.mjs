@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../src/store/db.mjs';
 import { createMembers } from '../src/store/members.mjs';
-import { startInternalServer } from '../src/web/internal.mjs';
+import { Writable } from 'node:stream';
+import { createInternalApp, startInternalServer } from '../src/web/internal.mjs';
 
 /** What the server under test asks for at /dump. Made up, and long enough for the configuration to take it. */
 const TOKEN = 'test-dump-token-'.repeat(3);
@@ -247,3 +248,55 @@ async function emptied(dir) {
 function existsSyncOne(dir) {
   return existsSync(dir) && readdirSync(dir).length === 1 && readdirSync(join(dir, readdirSync(dir)[0])).length === 1 && readFileSync(join(dir, readdirSync(dir)[0], 'dump.db')).length > 0;
 }
+
+/**
+ * An answer whose reader hangs up while the last chunk is being written, so
+ * the stream closes before it is finished. `kept` is how many bytes the
+ * socket says it took, as a share of what was written.
+ */
+function hangingUp(kept = 1) {
+  let expected = Infinity;
+  let seen = 0;
+  const res = new Writable({
+    write(chunk, _encoding, done) {
+      seen += chunk.length;
+      res.socket.bytesWritten += Math.floor(chunk.length * kept);
+      // The last chunk is never acknowledged: the close comes first.
+      if (seen >= expected) setImmediate(() => res.destroy());
+      else done();
+    },
+  });
+  res.socket = { bytesWritten: 0 };
+  res.headersSent = false;
+  res.writeHead = (_status, headers) => {
+    res.headersSent = true;
+    expected = headers['content-length'];
+  };
+  return res;
+}
+
+async function dumpInto(res) {
+  const root = mkdtempSync(join(tmpdir(), 'hushaut-internal-'));
+  const db = openDatabase(join(root, 'data'));
+  const lines = [];
+  try {
+    const app = createInternalApp({ db, version: '9.9.9', commit: 'abc1234', dumpToken: TOKEN, log: line => lines.push(line), tmpDir: root });
+    await app.handle({ method: 'GET', url: '/dump', headers: BEARER }, res);
+    return lines;
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('a reader that hangs up with the whole dump in hand got its dump: the log says sent, not failed', async () => {
+  // curl closes as soon as it has content-length bytes. Now and then that is
+  // before the answer is finished on this side, and the log said "failed".
+  const lines = await dumpInto(hangingUp());
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^dump: sent [1-9][0-9]* bytes$/);
+});
+
+test('a reader that hangs up before the last byte did not get it', async () => {
+  assert.deepEqual(await dumpInto(hangingUp(0.5)), ['dump failed: Premature close']);
+});
