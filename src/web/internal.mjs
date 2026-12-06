@@ -60,11 +60,17 @@ export function createInternalApp({ db, version, commit, dumpToken = null, log =
     if (dumping) return plain(res, 409, 'a dump is already running');
     dumping = true;
     let dir;
+    let size;
+    // The bytes given to the socket for this answer. The socket may serve
+    // several requests, so the count starts where this one starts.
+    const socket = res.socket;
+    const before = socket?.bytesWritten ?? 0;
+    const handed = () => (socket?.bytesWritten ?? 0) - before;
     try {
       dir = mkdtempSync(join(tmpDir, 'hushaut-dump-'));
       const file = join(dir, 'dump.db');
       db.vacuumInto(file);
-      const { size } = statSync(file);
+      ({ size } = statSync(file));
       res.writeHead(200, {
         'content-type': 'application/vnd.sqlite3',
         'content-length': size,
@@ -75,6 +81,13 @@ export function createInternalApp({ db, version, commit, dumpToken = null, log =
       await pipeline(createReadStream(file), res);
       log(`dump: sent ${size} bytes`);
     } catch (err) {
+      // A reader that has the whole body may hang up before the answer counts
+      // as finished here. That dump arrived, and the log must not call it
+      // failed: whoever watches the backups would chase a copy that is fine.
+      if (err.code === 'ERR_STREAM_PREMATURE_CLOSE' && size !== undefined && handed() >= size) {
+        log(`dump: sent ${size} bytes`);
+        return;
+      }
       log(`dump failed: ${err.message}`);
       if (res.headersSent) res.destroy();
       else plain(res, 500, 'dump failed; see the log');
