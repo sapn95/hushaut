@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { DB_FILE, openDatabase } from '../src/store/db.mjs';
 import { MIGRATIONS } from '../src/store/migrations.mjs';
 
+/** The version a migration added by a test gets: one above the program's own. */
+const NEXT = MIGRATIONS.at(-1).version + 1;
+
 /** Runs `body` with a fresh data directory, removed afterwards. */
 async function withDir(body) {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-db-'));
@@ -21,7 +24,11 @@ test('a fresh database gets the schema, the version and the pragmas', () => with
   try {
     assert.equal(db.path, join(dir, 'nested', 'data', DB_FILE), 'the data directory is created');
     assert.equal(db.version(), MIGRATIONS.at(-1).version);
-    assert.deepEqual(db.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map(r => r.name), ['member', 'member_email']);
+    assert.deepEqual(db.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map(r => r.name), [
+      'carry', 'expense', 'household', 'member', 'member_email', 'op', 'settlement', 'share',
+      // AUTOINCREMENT on op makes SQLite keep its counter here.
+      'sqlite_sequence',
+    ]);
     assert.equal(db.get('PRAGMA journal_mode').journal_mode, 'wal');
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1);
     assert.equal(db.get('PRAGMA busy_timeout').timeout, 5000);
@@ -40,6 +47,7 @@ test('the member table is as specified, constraints included', () => withDir(dir
       ['language', 'TEXT', 1, null, 0],
       ['active', 'INTEGER', 1, '1', 0],
       ['created_at', 'TEXT', 1, null, 0],
+      ['version', 'INTEGER', 1, '1', 0],
     ]);
     assert.deepEqual(db.all('PRAGMA table_info(member_email)').map(c => [c.name, c.type, c.notnull, c.pk]), [['email', 'TEXT', 1, 1], ['member_id', 'INTEGER', 1, 0]]);
     const insert = (short, language = 'de', active = 1) => db.run('INSERT INTO member (name, short, language, active, created_at) VALUES (?, ?, ?, ?, ?)', 'N', short, language, active, 'now');
@@ -67,20 +75,20 @@ test('opening again changes nothing, and the rows stay', () => withDir(dir => {
 }));
 
 test('only migrations above user_version run, each in a transaction of its own', () => withDir(dir => {
-  const two = { version: 2, sql: 'CREATE TABLE extra (id INTEGER PRIMARY KEY);' };
+  const two = { version: NEXT, sql: 'CREATE TABLE extra (id INTEGER PRIMARY KEY);' };
   const old = openDatabase(dir);
-  assert.equal(old.version(), 1);
+  assert.equal(old.version(), NEXT - 1);
   old.close();
   const upgraded = openDatabase(dir, [...MIGRATIONS, two]);
-  assert.equal(upgraded.version(), 2);
+  assert.equal(upgraded.version(), NEXT);
   assert.ok(upgraded.get("SELECT 1 AS found FROM sqlite_master WHERE name = 'extra'"));
   upgraded.close();
   // A migration that fails halfway leaves neither its first statement nor its version behind.
-  const broken = { version: 3, sql: 'CREATE TABLE half (id INTEGER); CREATE TABLE half (id INTEGER);' };
+  const broken = { version: NEXT + 1, sql: 'CREATE TABLE half (id INTEGER); CREATE TABLE half (id INTEGER);' };
   assert.throws(() => openDatabase(dir, [...MIGRATIONS, two, broken]), /already exists/);
   const after = openDatabase(dir, [...MIGRATIONS, two]);
   try {
-    assert.equal(after.version(), 2);
+    assert.equal(after.version(), NEXT);
     assert.equal(after.get("SELECT 1 AS found FROM sqlite_master WHERE name = 'half'"), undefined);
   } finally {
     after.close();
@@ -88,7 +96,7 @@ test('only migrations above user_version run, each in a transaction of its own',
 }));
 
 test('a migration that fails closes the connection: the log is folded back and the file can be opened again', () => withDir(dir => {
-  const broken = { version: 2, sql: 'CREATE TABLE half (id INTEGER); CREATE TABLE half (id INTEGER);' };
+  const broken = { version: NEXT, sql: 'CREATE TABLE half (id INTEGER); CREATE TABLE half (id INTEGER);' };
   assert.throws(() => openDatabase(dir, [...MIGRATIONS, broken]), /already exists/);
   // A connection that was left open keeps its write-ahead log next to the file.
   assert.ok(!existsSync(join(dir, `${DB_FILE}-wal`)), 'closed on failure');
@@ -101,8 +109,8 @@ test('a migration that fails closes the connection: the log is folded back and t
 }));
 
 test('a database newer than the program is refused, not downgraded', () => withDir(dir => {
-  openDatabase(dir, [...MIGRATIONS, { version: 2, sql: 'SELECT 1;' }]).close();
-  assert.throws(() => openDatabase(dir), /database is at version 2, newer than this program \(1\)/);
+  openDatabase(dir, [...MIGRATIONS, { version: NEXT, sql: 'SELECT 1;' }]).close();
+  assert.throws(() => openDatabase(dir), new RegExp(`database is at version ${NEXT}, newer than this program \\(${NEXT - 1}\\)`));
 }));
 
 test('a transaction commits when it returns and rolls back when it throws', () => withDir(dir => {

@@ -1,0 +1,128 @@
+// Settlements: one person paid another to bring a balance towards zero. The
+// direction always comes from the caller. The store never derives it from a
+// balance, because the balance can change while a form is open.
+import { MAX_AMOUNT } from '../../public/lib/money.js';
+import { ValidationError, NotFoundError } from './errors.mjs';
+import {
+  checkContext, checkDay, guardStored, isActiveMember, parseOp, requireHousehold, requireId, requireVersion, writeOp,
+} from './shared.mjs';
+
+/** Checked in code, not in the schema: the list grows with the releases. */
+export const WAYS = ['twint', 'bank', 'cash'];
+
+const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+const KEYS = { deleted: 'error.settlement.deleted', not_deleted: 'error.settlement.not_deleted', locked: 'error.settlement.locked' };
+
+// `client_id` stays inside the store, as it does for expenses.
+const COLUMNS = 'id, from_member, to_member, amount, day, way, version, created_by, created_at, deleted_at';
+
+export function createSettlements(db, { timeZone }) {
+  /** The settlement, deleted or not, or undefined. */
+  const load = id => db.get(`SELECT ${COLUMNS} FROM settlement WHERE id = ?`, id);
+
+  /** The settlement, deleted ones included, or NotFoundError. */
+  function get(id) {
+    const settlement = load(requireId(id));
+    if (!settlement) throw new NotFoundError();
+    return settlement;
+  }
+
+  /**
+   * Checks the fields of a settlement. `stored` is the row an update
+   * changes: a member who is inactive now is accepted when the stored row
+   * already named them.
+   */
+  function checkFields(input, ctx, stored) {
+    const fields = typeof input === 'object' && input !== null ? input : {};
+    const { amount, from_member: from, to_member: to } = fields;
+    if (!isActiveMember(db, from) && !(stored && stored.from_member === from)) throw new ValidationError('from_member', 'error.settlement.from_member');
+    if (!isActiveMember(db, to) && !(stored && stored.to_member === to)) throw new ValidationError('to_member', 'error.settlement.to_member');
+    if (from === to) throw new ValidationError('to_member', 'error.settlement.same_member');
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) throw new ValidationError('amount', 'error.settlement.amount');
+    const day = checkDay(fields.day, { openMonth: requireHousehold(db).open_month, now: ctx.now, timeZone });
+    if (!WAYS.includes(fields.way)) throw new ValidationError('way', 'error.settlement.way');
+    return { from_member: from, to_member: to, amount, day, way: fields.way };
+  }
+
+  /**
+   * Books a settlement: `{ client_id, from_member, to_member, amount, day,
+   * way }`, `from_member` having paid `to_member`. Returns
+   * `{ settlement, created }`, and a repeat of the same `client_id` by the
+   * same member returns the stored one with `created: false`.
+   */
+  function create(input, ctx) {
+    checkContext(ctx, db);
+    const clientId = input?.client_id;
+    if (typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) throw new ValidationError('client_id', 'error.booking.client_id');
+    return db.transaction(() => {
+      const again = db.get('SELECT id FROM settlement WHERE created_by IS ? AND client_id = ?', ctx.by, clientId);
+      if (again) return { settlement: load(again.id), created: false };
+      const f = checkFields(input, ctx, null);
+      const { lastInsertRowid } = db.run(
+        `INSERT INTO settlement (from_member, to_member, amount, day, way, client_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        f.from_member, f.to_member, f.amount, f.day, f.way, clientId, ctx.by, ctx.now.toISOString(),
+      );
+      const settlement = load(Number(lastInsertRowid));
+      writeOp(db, ctx, { entity: 'settlement', entityId: settlement.id, action: 'create', after: settlement });
+      return { settlement, created: true };
+    });
+  }
+
+  /** Changes a settlement. `input` is the fields of a create without `client_id`, plus `version`. Returns the settlement. */
+  function update(id, input, ctx) {
+    checkContext(ctx, db);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = load(id);
+      guardStored({ stored, keys: KEYS, openMonth: requireHousehold(db).open_month, version, wantDeleted: false });
+      const f = checkFields(input, ctx, stored);
+      db.run(
+        `UPDATE settlement SET from_member = ?, to_member = ?, amount = ?, day = ?, way = ?, version = version + 1
+          WHERE id = ? AND version = ?`,
+        f.from_member, f.to_member, f.amount, f.day, f.way, id, version,
+      );
+      const settlement = load(id);
+      writeOp(db, ctx, { entity: 'settlement', entityId: id, action: 'update', before: stored, after: settlement });
+      return settlement;
+    });
+  }
+
+  /** Sets `deleted_at` or clears it, and writes the history row. */
+  function toggle(id, input, ctx, { restoring }) {
+    checkContext(ctx, db);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = load(id);
+      guardStored({ stored, keys: KEYS, openMonth: requireHousehold(db).open_month, version, wantDeleted: restoring });
+      // A restore is a booking again: it meets the rules of a create.
+      if (restoring) checkFields(stored, ctx, null);
+      db.run('UPDATE settlement SET deleted_at = ?, version = version + 1 WHERE id = ?', restoring ? null : ctx.now.toISOString(), id);
+      const settlement = load(id);
+      writeOp(db, ctx, { entity: 'settlement', entityId: id, action: restoring ? 'restore' : 'remove', before: stored, after: settlement });
+      return settlement;
+    });
+  }
+
+  /** Deletes a settlement softly. */
+  const remove = (id, input, ctx) => toggle(id, input, ctx, { restoring: false });
+
+  /** Brings a deleted settlement back, under the same checks as a create. */
+  const restore = (id, input, ctx) => toggle(id, input, ctx, { restoring: true });
+
+  /** The history rows of a settlement, oldest first, parsed. */
+  function history(id) {
+    get(id);
+    return db.all("SELECT * FROM op WHERE entity = 'settlement' AND entity_id = ? ORDER BY id", id).map(parseOp);
+  }
+
+  /** The live settlements, newest day first and then newest id. */
+  function list() {
+    return db.all(`SELECT ${COLUMNS} FROM settlement WHERE deleted_at IS NULL ORDER BY day DESC, id DESC`);
+  }
+
+  return { create, update, remove, restore, get, history, list };
+}
