@@ -7,7 +7,8 @@ import { runInNewContext } from 'node:vm';
 const ORIGIN = 'https://hushaut.example.com';
 const VERSION = '1.2.3';
 const SOURCE = readFileSync(join(import.meta.dirname, '..', 'public', 'sw.js'), 'utf8');
-const OFFLINE = `${ORIGIN}/static/offline.html?v=${VERSION}`;
+const BASE = `/static/${VERSION}/`;
+const OFFLINE = `${ORIGIN}${BASE}offline.html`;
 
 /**
  * A service worker environment: fake caches, a fake network, and the worker's
@@ -66,7 +67,7 @@ test('install keeps the offline page and the stylesheet under this version, and 
   const worker = loadWorker();
   await worker.dispatch('install', {});
   assert.deepEqual([...worker.stores.keys()], [`hushaut-${VERSION}`]);
-  assert.deepEqual([...worker.stores.get(`hushaut-${VERSION}`).keys()], [OFFLINE, `${ORIGIN}/static/app.css?v=${VERSION}`]);
+  assert.deepEqual([...worker.stores.get(`hushaut-${VERSION}`).keys()], [OFFLINE, `${ORIGIN}${BASE}app.css`]);
   assert.ok(worker.fetched.includes('skipWaiting'));
 });
 
@@ -106,7 +107,7 @@ test('a page load that cannot reach the network shows the offline page, or fails
 test('versioned static files are kept on first use and then served from the cache', async () => {
   let calls = 0;
   const worker = loadWorker({ network: async () => { calls += 1; return new Response('the css'); } });
-  const path = `/static/app.css?v=${VERSION}`;
+  const path = `${BASE}app.css`;
   assert.equal(await (await (await worker.fetchEvent(path))).text(), 'the css');
   assert.equal(await (await (await worker.fetchEvent(path))).text(), 'the css');
   assert.equal(calls, 1, 'the second answer came from the cache');
@@ -115,11 +116,19 @@ test('versioned static files are kept on first use and then served from the cach
   assert.equal([...failing.stores.values()].reduce((n, s) => n + s.size, 0), 0, 'an error is not kept');
 });
 
+test('a version with characters a URL does not allow is matched as the server writes it, percent-encoded', async () => {
+  const worker = loadWorker({ version: 'a+b/c' });
+  await worker.dispatch('install', {});
+  assert.deepEqual([...worker.stores.get('hushaut-a+b/c').keys()], [`${ORIGIN}/static/a%2Bb%2Fc/offline.html`, `${ORIGIN}/static/a%2Bb%2Fc/app.css`]);
+  assert.equal(await (await worker.fetchEvent('/static/a%2Bb%2Fc/app.css')).text(), 'from the network');
+  assert.equal(await worker.fetchEvent('/static/a+b/c/app.css'), undefined, 'the raw version is another path');
+});
+
 test('a cache the browser refuses does not cost the answer: the file still comes from the network', async () => {
   for (const refused of [['put'], ['match'], ['open'], ['open', 'match', 'put']]) {
     let calls = 0;
     const worker = loadWorker({ refused, network: async () => { calls += 1; return new Response('the css'); } });
-    const path = `/static/app.css?v=${VERSION}`;
+    const path = `${BASE}app.css`;
     assert.equal(await (await worker.fetchEvent(path)).text(), 'the css', `${refused.join(', ')} refused`);
     assert.equal(await (await worker.fetchEvent(path)).text(), 'the css', `${refused.join(', ')} refused, second request`);
     assert.equal(calls, 2, `${refused.join(', ')} refused: nothing could be served from the cache, so the network answered twice`);
@@ -129,9 +138,10 @@ test('a cache the browser refuses does not cost the answer: the file still comes
 test('everything else is left to the browser: other versions, no version, the API, the manifest, other sites, other methods', async () => {
   const worker = loadWorker();
   for (const [path, options] of [
-    ['/static/app.css?v=0.0.1', {}], ['/static/app.css', {}], ['/api/members', {}], ['/api/members', { method: 'POST' }],
-    ['/manifest.webmanifest', {}], ['/sw.js', {}], ['/cal/test.ics', {}], ['/static/app.css?v=' + VERSION, { method: 'POST' }],
-    ['/static/app.css?v=' + VERSION, { origin: 'https://other.example.com' }], ['/api/x', { mode: 'navigate' }],
+    ['/static/0.0.1/app.css', {}], ['/static/app.css', {}], ['/static/app.css?v=' + VERSION, {}], ['/static/1.2.30/app.css', {}],
+    ['/api/members', {}], ['/api/members', { method: 'POST' }],
+    ['/manifest.webmanifest', {}], ['/sw.js', {}], ['/cal/test.ics', {}], [`${BASE}app.css`, { method: 'POST' }],
+    [`${BASE}app.css`, { origin: 'https://other.example.com' }], ['/api/x', { mode: 'navigate' }],
   ]) {
     assert.equal(await worker.fetchEvent(path, options), undefined, `${options.method ?? 'GET'} ${path}`);
   }
@@ -139,7 +149,7 @@ test('everything else is left to the browser: other versions, no version, the AP
 });
 
 test('the worker file never answers a page load from the cache: its only cache lookup for one is the offline page', () => {
-  const navigate = SOURCE.slice(SOURCE.indexOf("request.mode === 'navigate'"), SOURCE.indexOf("if (url.pathname.startsWith('/static/')"));
+  const navigate = SOURCE.slice(SOURCE.indexOf("request.mode === 'navigate'"), SOURCE.indexOf('if (url.pathname.startsWith(BASE))'));
   assert.match(navigate, /caches\.match\(OFFLINE\)/);
   assert.equal([...navigate.matchAll(/caches\.match\(/g)].length, 1);
   assert.doesNotMatch(navigate, /match\(request\)/);

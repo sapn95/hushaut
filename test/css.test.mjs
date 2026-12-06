@@ -35,7 +35,7 @@ test('the stylesheet has a light theme and a dark theme that sets its own colour
   assert.equal(blocks.length, 2, 'two :root blocks');
   const [light, dark] = blocks;
   assert.ok(CSS.indexOf('@media (prefers-color-scheme: dark)') > CSS.indexOf(':root'), 'the dark block comes second');
-  for (const name of ['--bg', '--card', '--ink', '--muted', '--positive', '--negative', '--on-ink']) {
+  for (const name of ['--bg', '--card', '--ink', '--muted', '--accent', '--accent-hover', '--positive', '--negative', '--on-ink', '--on-accent', '--on-danger', '--danger-fill', '--focus', '--control', '--info-bg', '--error-bg', '--undo-bg']) {
     assert.ok(light[name], `the light theme sets ${name}`);
     assert.ok(dark[name], `the dark theme sets ${name}`);
   }
@@ -56,4 +56,79 @@ test('every text colour has a contrast of at least 4.5:1 on the page and on the 
     const filled = contrast(theme['--on-ink'], theme['--ink']);
     assert.ok(filled >= 4.5, `${name} theme: --on-ink on --ink is ${filled.toFixed(2)}:1`);
   }
+});
+
+test('text on a coloured ground has a contrast of at least 4.5:1, in both themes', () => {
+  const [light, changes] = blocks;
+  const themes = { light, dark: { ...light, ...changes } };
+  // [text, ground]: the round button, the filled danger button, the text of
+  // each banner, and the red of a danger button when it is hovered.
+  const pairs = [
+    ['--on-accent', '--accent'], ['--on-danger', '--danger-fill'], ['--on-ink', '--ink'],
+    ['--ink', '--info-bg'], ['--ink', '--error-bg'], ['--ink', '--undo-bg'], ['--negative', '--error-bg'],
+  ];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const [text, ground] of pairs) {
+      const ratio = contrast(theme[text], theme[ground]);
+      assert.ok(ratio >= 4.5, `${name} theme: ${text} on ${ground} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test('the focus ring and the border of a control have a contrast of at least 3:1 on the page and on the card, in both themes', () => {
+  const [light, changes] = blocks;
+  const themes = { light, dark: { ...light, ...changes } };
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const mark of ['--focus', '--control']) {
+      for (const ground of ['--bg', '--card']) {
+        const ratio = contrast(theme[mark], theme[ground]);
+        assert.ok(ratio >= 3, `${name} theme: ${mark} on ${ground} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  }
+});
+
+test('every colour variable the stylesheet uses is set, and the dark theme only changes variables the light one has', () => {
+  const [light, changes] = blocks;
+  const used = new Set([...CSS.matchAll(/var\((--[a-z-]+)\)/g)].map(m => m[1]));
+  // Not a colour: set once, in the light block, as a font stack or a shadow.
+  const others = new Set(['--mono', '--shade']);
+  for (const name of used) assert.ok(light[name] || others.has(name) || CSS.includes(`${name}:`), `${name} is used and never set`);
+  for (const name of Object.keys(changes)) assert.ok(light[name], `${name} is changed in the dark theme but not set in the light one`);
+});
+
+test('the stylesheet names no pixel width for a screen: the frame changes at 48rem and 64rem, the list table at 54rem of its own width', () => {
+  const widths = new Set([...CSS.matchAll(/@media[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]));
+  assert.deepEqual([...widths].sort(), ['47.99rem', '48rem', '64rem']);
+  const containers = [...CSS.matchAll(/@container[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]);
+  assert.deepEqual(containers, ['54rem']);
+  assert.match(CSS, /\.rows \{ container-type: inline-size;/, 'the list is the container its table form asks');
+});
+
+test('the stylesheet reaches its fonts by a relative path, so they carry the version of the stylesheet', () => {
+  const urls = [...CSS.matchAll(/url\("([^"]+)"\)/g)].map(m => m[1]);
+  assert.equal(urls.length, 3);
+  for (const url of urls) assert.match(url, /^\.\/fonts\//);
+});
+
+test('on the wide rail the "new expense" button shows its words, and a link in a row is not given the padding of a link in a sentence', () => {
+  // The rule that hides the label of the round button is more specific than the one that shows labels on the wide rail, so the wide rail names it again.
+  const wide = CSS.slice(CSS.indexOf('@media (min-width: 64rem)'));
+  assert.match(wide, /\.nav-new \.nav-label \{ position: static;/);
+  assert.match(CSS, /\.card p a:not\(\.btn\) \{/);
+  assert.ok(!/\.card a:not\(\.btn\)/.test(CSS), 'a menu row or a chip inside a card keeps its own layout');
+});
+
+test('the current-page rules of the nav leave the round "new expense" button alone: it keeps its amber on its own page', () => {
+  // `.nav-item[aria-current]` is as specific as `.nav-new[aria-current]` would be and a bare `.nav-new` is less, so a rule that sets a colour for the current item would turn the button page-coloured, and in the dark theme put light ink on amber.
+  const rules = [...CSS.matchAll(/([^{}]*\.nav-item[^{}]*\[aria-current\][^{}]*)\{([^}]*)\}/g)]
+    .map(m => ({ selector: m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(), body: m[2] }))
+    .filter(rule => /(^|[\s;])(color|background):/.test(rule.body));
+  assert.ok(rules.length >= 2, 'the colour rule and the rail rule were found');
+  for (const rule of rules) assert.match(rule.selector, /:not\(\.nav-new\)/, `${rule.selector} would also colour the round button`);
+});
+
+test('the list keeps room for the purpose on a phone, and a dialog spaces what is in it', () => {
+  assert.match(CSS, /\.row-link, \.row-static \{[^}]*grid-template-columns: minmax\(8rem, 1fr\) auto 1rem;/);
+  assert.match(CSS, /\.dialog\[open\], \.dialog form \{ display: flex; flex-direction: column; gap: 12px; \}/);
 });

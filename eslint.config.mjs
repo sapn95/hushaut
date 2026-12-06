@@ -28,7 +28,10 @@ export default [
     files: ['public/**/*.js'],
     languageOptions: {
       sourceType: 'module',
-      globals: { document: 'readonly', location: 'readonly', window: 'readonly', fetch: 'readonly', navigator: 'readonly', caches: 'readonly' },
+      globals: {
+        document: 'readonly', location: 'readonly', window: 'readonly', fetch: 'readonly', navigator: 'readonly', caches: 'readonly',
+        AbortController: 'readonly', crypto: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
+      },
     },
   },
   {

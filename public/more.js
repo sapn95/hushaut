@@ -1,8 +1,5 @@
-// The home page: registers the service worker, and wires the button that
-// throws away everything the browser keeps for this app.
-import { registerServiceWorker } from './install.js';
-
-registerServiceWorker();
+// The "more" page: wires the button that throws away everything the browser
+// keeps for this app. The service worker itself is registered by frame.js.
 
 /**
  * "Reset session": unregisters the service worker, deletes its caches and

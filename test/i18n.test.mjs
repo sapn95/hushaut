@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import de from '../src/i18n/de.mjs';
 import en from '../src/i18n/en.mjs';
 import { LANGUAGES, pickLanguage, t } from '../src/i18n/index.mjs';
+import { loadTexts, mergeTexts } from '../src/i18n/merge.mjs';
 
 /** The {placeholders} of a text, sorted. */
 const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
@@ -15,7 +18,38 @@ test('both language files have exactly the same keys and placeholders', () => {
     assert.deepEqual(placeholders(de[key]), placeholders(en[key]), key);
     assert.ok(de[key].trim() && en[key].trim(), `${key} is not empty`);
   }
-  assert.ok(Object.keys(de).length > 20);
+  assert.ok(Object.keys(de).length > 60);
+});
+
+test('both languages have the same feature files, and each file has the same keys in both', async () => {
+  const dir = lang => join(import.meta.dirname, '..', 'src', 'i18n', lang);
+  const files = readdirSync(dir('de')).sort();
+  assert.deepEqual(files, readdirSync(dir('en')).sort());
+  assert.ok(files.length >= 6);
+  for (const file of files) {
+    const [a, b] = await Promise.all(['de', 'en'].map(async lang => (await import(join(dir(lang), file))).default));
+    assert.deepEqual(Object.keys(a).sort(), Object.keys(b).sort(), file);
+  }
+});
+
+test('the same key in two files throws, and names the key and both files', () => {
+  assert.deepEqual(mergeTexts([['a.mjs', { 'x.one': '1' }], ['b.mjs', { 'x.two': '2' }]]), { 'x.one': '1', 'x.two': '2' });
+  assert.throws(() => mergeTexts([['a.mjs', { 'x.one': '1' }], ['b.mjs', { 'x.one': '2' }]]), /"x\.one".*a\.mjs.*b\.mjs/);
+});
+
+test('loadTexts merges the .mjs files of a folder in name order, and ignores the rest', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hushaut-i18n-'));
+  try {
+    writeFileSync(join(dir, 'b.mjs'), "export default { 'b.key': 'B' };\n");
+    writeFileSync(join(dir, 'a.mjs'), "export default { 'a.key': 'A' };\n");
+    writeFileSync(join(dir, 'notes.txt'), 'not a text file');
+    const texts = await loadTexts(pathToFileURL(`${dir}/`));
+    assert.deepEqual(Object.keys(texts), ['a.key', 'b.key']);
+    writeFileSync(join(dir, 'c.mjs'), "export default { 'a.key': 'again' };\n");
+    await assert.rejects(loadTexts(pathToFileURL(`${dir}/`)), /"a\.key"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('no text carries a dash, and the German ones address the person as du', () => {
@@ -30,7 +64,9 @@ test('every key the code uses exists', () => {
   const dir = join(import.meta.dirname, '..', 'src');
   for (const file of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.mjs'))) {
     const source = readFileSync(join(dir, file), 'utf8');
-    for (const m of source.matchAll(/['"`]((?:home|install|session|welcome|error|offline)\.[a-z_]+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
+    for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline)\.[a-z_]+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
+    // The error pages build their keys from their kind: page.<kind>_title and _text.
+    for (const m of source.matchAll(/`(page)\.\$\{kind\}_(title|text)`/g)) for (const kind of ['forbidden', 'not_found', 'method', 'server']) used.add(`${m[1]}.${kind}_${m[2]}`);
   }
   for (const key of used) assert.ok(Object.hasOwn(de, key), `${key} is used but has no text`);
   for (const key of Object.keys(de)) assert.ok(used.has(key), `${key} has a text but nothing uses it`);
