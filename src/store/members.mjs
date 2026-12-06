@@ -60,6 +60,23 @@ export function createMembers(db) {
   }
 
   /**
+   * The id for a new member: one above every id a member has or ever had.
+   * SQLite hands the highest id out again once its row is deleted, and a
+   * removed person stays in the history by their id. A new person with that
+   * id would inherit what the removed one did. Called inside the transaction
+   * that inserts.
+   */
+  function nextId() {
+    return db.get(
+      `SELECT 1 + MAX(
+         COALESCE((SELECT MAX(id) FROM member), 0),
+         COALESCE((SELECT MAX(entity_id) FROM op WHERE entity = 'member'), 0),
+         COALESCE((SELECT MAX(member_id) FROM op), 0)
+       ) AS id`,
+    ).id;
+  }
+
+  /**
    * Creates a member for `email`, the "I am new" path. The check and the writes
    * share one transaction, so two requests at once cannot both pass the check.
    * Throws ConflictError for an address that has a member or a taken short code.
@@ -69,8 +86,8 @@ export function createMembers(db) {
       if (findByEmail(email)) throw new ConflictError('email');
       if (db.get('SELECT 1 AS taken FROM member WHERE short = ?', short)) throw new ConflictError('short');
       const { lastInsertRowid } = db.run(
-        'INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)',
-        name, short, language, now.toISOString(),
+        'INSERT INTO member (id, name, short, language, created_at) VALUES (?, ?, ?, ?, ?)',
+        nextId(), name, short, language, now.toISOString(),
       );
       db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', key(email), lastInsertRowid);
       // A person who signs themselves up is their own actor.
@@ -100,8 +117,8 @@ export function createMembers(db) {
     return db.transaction(() => {
       if (db.get('SELECT 1 AS taken FROM member WHERE short = ?', value.short)) throw new ConflictError('short');
       const { lastInsertRowid } = db.run(
-        'INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)',
-        value.name, value.short, value.language, ctx.now.toISOString(),
+        'INSERT INTO member (id, name, short, language, created_at) VALUES (?, ?, ?, ?, ?)',
+        nextId(), value.name, value.short, value.language, ctx.now.toISOString(),
       );
       const id = Number(lastInsertRowid);
       writeOp(db, ctx, { entity: 'member', entityId: id, action: 'add', after: snapshot({ ...value, active: 1 }) });

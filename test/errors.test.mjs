@@ -25,7 +25,12 @@ test('ERROR_KEYS is the list of keys the store and the split module write, no mo
   ];
   const written = new Set();
   for (const file of files) {
-    for (const [, key] of readFileSync(join(ROOT, file), 'utf8').matchAll(/['"`](error\.[a-z_]+(?:\.[a-z_]+)?)['"`]/g)) written.add(key);
+    // The list itself is no use of a key: counted, a key nothing throws would
+    // pass. What stands before the list in errors.mjs, the classes with their
+    // default keys, still counts.
+    const whole = readFileSync(join(ROOT, file), 'utf8');
+    const source = file.endsWith('errors.mjs') ? whole.slice(0, whole.indexOf('export const ERROR_KEYS')) : whole;
+    for (const [, key] of source.matchAll(/['"`](error\.[a-z_]+(?:\.[a-z_]+)?)['"`]/g)) written.add(key);
   }
   assert.deepEqual([...written].sort(), [...ERROR_KEYS].sort());
   assert.equal(new Set(ERROR_KEYS).size, ERROR_KEYS.length, 'no key twice');

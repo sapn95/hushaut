@@ -251,3 +251,16 @@ test('the person who signs up is their own actor in the history', () => withLedg
   assert.deepEqual(created, { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1 }, 'findByEmail keeps its shape');
   assert.ok(ctxOf(1));
 }));
+
+test('a new person never gets the id of a removed one, on either way in', () => withLedger(({ stores, db, ctx }) => {
+  // Without this SQLite hands the highest id out again, and the history rows
+  // of the removed person would read as the new person's.
+  const { id: first } = stores.members.add(person(), ctx(1));
+  stores.members.remove(first, ctx(1));
+  const { id: second } = stores.members.add(person({ name: 'Nora', short: 'nr' }), ctx(1));
+  assert.ok(second > first, `${second} must be above ${first}`);
+  stores.members.remove(second, ctx(1));
+  const signedUp = stores.members.create({ email: 'nora@example.com', name: 'Nora', short: 'NR', language: 'de' }, NOW);
+  assert.ok(signedUp.id > second, `${signedUp.id} must be above ${second}`);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM op WHERE entity = 'member' AND entity_id = ?", signedUp.id).n, 1, 'only its own creation');
+}));
