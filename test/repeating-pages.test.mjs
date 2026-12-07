@@ -345,3 +345,27 @@ test('every route of repeating entries is for members only, and a write needs th
     assert.equal(noHeader.status, 403);
     assert.ok(bare);
   }));
+
+test('a fixed split with a period goes through the real server: the shares are the typed amounts and the month cuts add up to each share', () =>
+  withHome(async ({ call, members, stores }) => {
+    people(members);
+    const made = await send(call, 'POST', '/api/expenses', {
+      client_id: 'Example_fixed_00000001', amount: 77700, purpose: 'Example_Internet', day: '2026-12-04', category: 'fixed', paid_by: 1,
+      split: { mode: 'fixed', members: [1, 2], fixed: { 1: 10000 }, rest: 2 }, period: { from: '2026-04-05', to: '2027-04-04' },
+    });
+    assert.equal(made.status, 201);
+    const expense = data(made);
+    assert.deepEqual(expense.period, { from: '2026-04-05', to: '2027-04-04' });
+    assert.deepEqual(expense.shares.map(s => [s.member, s.amount]), [[1, 10000], [2, 67700]]);
+    assert.equal(expense.shares.some(s => 'days' in s && s.days !== null), false, 'a fixed share has no days');
+    const stored = stores.forHousehold(1).expenses.get(expense.id);
+    assert.deepEqual(stored.shares.map(s => [s.member, s.amount]), [[1, 10000], [2, 67700]]);
+    // Every month of the period, and the months around it: the cuts add up to the amounts to the Rappen.
+    const ledger = stores.forHousehold(1).ledger;
+    const months = [];
+    for (let m = 3; m <= 16; m += 1) months.push(`${2026 + Math.floor((m - 1) / 12)}-${String(((m - 1) % 12) + 1).padStart(2, '0')}`);
+    const owed = [0, 0];
+    for (const month of months) for (const row of ledger.monthOwed(month)) owed[row.member - 1] += row.amount;
+    assert.deepEqual(owed, [10000, 67700]);
+    assert.equal(months.reduce((sum, month) => sum + ledger.monthTotals(month).total, 0), 77700);
+  }));

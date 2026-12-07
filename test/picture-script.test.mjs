@@ -16,7 +16,7 @@ const blobOf = (type, bytes) => ({ type, size: bytes.length, arrayBuffer: async 
  * records its drawing and answers `toBlob` from `encode(type)`, and an image
  * decoder that gives the size of the chosen file.
  */
-function world({ encode = type => blobOf(type, [1, 2, 3, 250]), size = { width: 400, height: 300 }, decode, answer = () => ({ status: 200, data: {} }), removable = true } = {}) {
+function world({ encode = type => blobOf(type, [1, 2, 3, 250]), size = { width: 400, height: 300 }, decode, answer = () => ({ status: 200, data: {} }), removable = true, bitmap } = {}) {
   const sent = [];
   const went = [];
   const drawn = [];
@@ -36,7 +36,7 @@ function world({ encode = type => blobOf(type, [1, 2, 3, 250]), size = { width: 
   const remove = control();
   const ids = { 'picture-form': page.form, 'picture-file': input, 'picture-canvas': canvas, 'picture-preview': preview, ...(removable ? { 'picture-remove': remove } : {}) };
   const document = { getElementById: id => ids[id] ?? page.document.getElementById(id) ?? null, createElement: page.document.createElement };
-  const createImageBitmap = async () => { if (decode) throw new Error('not an image'); return { ...size, close() {} }; };
+  const createImageBitmap = async file => { if (decode) throw new Error('not an image'); return bitmap ? bitmap(file) : { ...size, close() {} }; };
   const btoa = text => Buffer.from(text, 'latin1').toString('base64');
   run(FILES, { document, call, go, createImageBitmap, btoa });
   const choose = async file => {
@@ -44,11 +44,16 @@ function world({ encode = type => blobOf(type, [1, 2, 3, 250]), size = { width: 
     await input.listeners.change();
     await settle();
   };
+  // Starts a choice and does not wait for it, so that a second one can overtake.
+  const begin = file => {
+    input.files = file ? [file] : [];
+    return input.listeners.change();
+  };
   const save = async () => {
     await page.form.listeners.submit({ preventDefault() {} });
     await settle();
   };
-  return { ...page, input, canvas, preview, remove, sent, went, drawn, asked, choose, save };
+  return { ...page, input, canvas, preview, remove, sent, went, drawn, asked, choose, begin, save };
 }
 
 test('a chosen file is cropped to its centre square, drawn at 256 pixels as WebP, and shown as the preview', async () => {
@@ -61,6 +66,39 @@ test('a chosen file is cropped to its centre square, drawn at 256 pixels as WebP
   await w.save();
   assert.deepEqual(plain(w.sent), [{ method: 'PUT', path: '/api/picture', body: { image: Buffer.from([1, 2, 3, 250]).toString('base64') } }]);
   assert.deepEqual(w.went, ['/more/profile?saved=1']);
+});
+
+test('a newer choice wins over an older file that is still being scaled, and clearing the field drops it', async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const w = world({
+    // The first file takes long to decode; the second is at once ready.
+    bitmap: async file => (file.name === 'slow.jpg' ? slow : { width: 300, height: 300, close() {} }),
+    encode: type => blobOf(type, [1, 2, 3, 250]),
+  });
+  const older = w.begin({ name: 'slow.jpg' });
+  await w.choose({ name: 'fast.jpg' });
+  assert.equal(w.drawn.length, 1);
+  release({ width: 100, height: 100, close() {} });
+  await older;
+  await settle();
+  assert.equal(w.drawn.length, 1, 'the older file never draws on the canvas of the newer one');
+  assert.equal(w.slots['file-error'].textContent ?? '', '');
+  await w.save();
+  assert.equal(w.sent.length, 1);
+  // The same when the field is cleared while a file is scaling: nothing is ready afterwards.
+  let again;
+  const late = new Promise(resolve => { again = resolve; });
+  const cleared = world({ bitmap: async () => late });
+  const pending = cleared.begin({ name: 'slow.jpg' });
+  await cleared.choose(null);
+  again({ width: 100, height: 100, close() {} });
+  await pending;
+  await settle();
+  assert.equal(cleared.drawn.length, 0);
+  assert.equal(cleared.preview.hidden, true);
+  await cleared.save();
+  assert.deepEqual(cleared.sent, [], 'a cleared field sends nothing');
 });
 
 test('a browser that cannot write WebP is asked for JPEG', async () => {

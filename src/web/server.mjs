@@ -83,8 +83,9 @@ function send(res, status, type, body, extra = {}) {
   res.writeHead(status, {
     'content-type': type.startsWith('font/') || type.startsWith('image/') ? type : `${type}; charset=utf-8`,
     // Named for every answer, so that HEAD and GET carry the same fields and
-    // a client can tell a cut-off body from a whole one.
-    'content-length': Buffer.byteLength(payload),
+    // a client can tell a cut-off body from a whole one. A 304 has no body
+    // and a length of 0 would claim the picture is empty, so it names none.
+    ...(status === 304 ? {} : { 'content-length': Buffer.byteLength(payload) }),
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
@@ -109,6 +110,9 @@ function deliver(res, answer, extra = {}) {
     case 'image': return send(res, answer.status, answer.type, answer.bytes, {
       etag: `"${answer.etag}"`,
       'cache-control': answer.immutable ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+      // An <img> ignores both of these. They matter when somebody opens the address itself: the file is saved, not shown as a page, and if a browser showed it anyway it could run nothing.
+      'content-disposition': 'attachment; filename="picture"',
+      'content-security-policy': "default-src 'none'; sandbox",
     });
     default: return send(res, 200, answer.type, answer.body, { 'content-disposition': `attachment; filename="${answer.name}"` });
   }

@@ -20,6 +20,14 @@ const canvas = document.getElementById('picture-canvas');
 /** The base64 text of the scaled picture, or null while none is chosen. */
 let ready = null;
 
+/**
+ * The number of the latest choice. Scaling takes several asynchronous steps on
+ * one shared canvas, so a slow older file could otherwise finish after a newer
+ * one and be shown or sent in its place. Every step checks that its own number
+ * is still the latest, and clearing the field counts as a choice too.
+ */
+let generation = 0;
+
 const toBlob = (type, quality) => new Promise(resolve => canvas.toBlob(resolve, type, quality));
 
 /** The bytes of a blob as base64, in pieces so that a long list of arguments does not break. */
@@ -30,9 +38,17 @@ async function base64Of(blob) {
   return btoa(text);
 }
 
-/** Draws the centre square of `file` on the canvas and returns it as a blob of at most MAX_BYTES, or null. */
-async function scale(file) {
+/**
+ * Draws the centre square of `file` on the canvas and returns it as a blob of
+ * at most MAX_BYTES, or null. Returns undefined when a newer choice has taken
+ * over: the canvas then belongs to that one and this call must leave it alone.
+ */
+async function scale(file, mine) {
   const bitmap = await createImageBitmap(file);
+  if (mine !== generation) {
+    bitmap.close?.();
+    return undefined;
+  }
   const side = Math.min(bitmap.width, bitmap.height);
   canvas.width = SIZE;
   canvas.height = SIZE;
@@ -40,27 +56,36 @@ async function scale(file) {
   bitmap.close?.();
   // A browser that cannot write WebP answers with a PNG for that request, and then JPEG is asked for.
   let blob = await toBlob('image/webp', 0.85);
-  if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg', 0.88);
+  if (mine !== generation) return undefined;
+  if (!blob || blob.type !== 'image/webp') {
+    blob = await toBlob('image/jpeg', 0.88);
+    if (mine !== generation) return undefined;
+  }
   return blob && blob.size <= MAX_BYTES ? blob : null;
 }
 
 async function choose() {
+  generation += 1;
+  const mine = generation;
   clearErrors(form);
   ready = null;
   document.getElementById('picture-preview').hidden = true;
   const [file] = input.files;
   if (!file) return;
   try {
-    const blob = await scale(file);
+    const blob = await scale(file, mine);
+    if (blob === undefined) return;
     if (!blob) {
       fieldError(form, 'file', form.dataset.msgBig);
       return;
     }
-    ready = await base64Of(blob);
+    const text = await base64Of(blob);
+    if (mine !== generation) return;
+    ready = text;
     document.getElementById('picture-preview').hidden = false;
   } catch {
-    // A file the browser cannot read as an image, or a canvas it refuses.
-    fieldError(form, 'file', form.dataset.msgUnreadable);
+    // A file the browser cannot read as an image, or a canvas it refuses. An older choice stays silent.
+    if (mine === generation) fieldError(form, 'file', form.dataset.msgUnreadable);
   }
 }
 
