@@ -23,13 +23,14 @@ export const SETTINGS = Object.freeze([
 ].map(Object.freeze));
 
 /**
- * The pages that plan ahead: the repeating entries and the year view. They
+ * The pages that plan ahead: the repeating entries, the year view and the budgets. They
  * are a card of their own on the More page, and the same rule applies: a link
  * shows only when the route table has the path.
  */
 export const PLANNING = Object.freeze([
   { key: 'repeating', href: '/repeating', label: 'more.link_repeating' },
   { key: 'year', href: '/year', label: 'more.link_year' },
+  { key: 'budgets', href: '/budgets', label: 'more.link_budgets' },
 ].map(Object.freeze));
 
 /** The items of PLANNING whose path is one of `paths`. */

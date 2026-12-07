@@ -60,7 +60,8 @@ export function membersPage({ member, language, version, nav, members, base = ''
 function pictureCard({ member, language, base }) {
   const text = key => t(language, key);
   const has = Boolean(member.picture);
-  const remove = has ? `\n${button({ label: text('picture.remove'), kind: 'danger', id: 'picture-remove' })}` : '';
+  // Only an upload of their own can be removed here: the sign-in picture is switched off in its own card.
+  const remove = member.picture_source === 'own' ? `\n${button({ label: text('picture.remove'), kind: 'danger', id: 'picture-remove' })}` : '';
   return card({
     title: text('picture.title'),
     body: `<div class="picture-now"><span class="avatar avatar-large">${avatarFace({ member, language, base })}</span><p class="hint">${esc(text(has ? 'picture.have' : 'picture.none'))}</p></div>
@@ -76,8 +77,28 @@ ${button({ label: text('picture.save'), type: 'submit' })}${remove}
   });
 }
 
+/**
+ * The card of the sign-in picture, shown only while the option is on
+ * (`SIGNIN_PICTURE`). It says what leaves the server, what is shown now, and
+ * has the switch the person uses for themselves.
+ */
+function signInCard({ member, language }) {
+  const text = key => t(language, key);
+  const status = member.picture_source === 'sign_in' ? 'picture.signin_active' : member.picture_source === 'own' && member.signin_picture ? 'picture.signin_waiting' : null;
+  return card({
+    title: text('picture.signin_title'),
+    body: `<p>${esc(text('picture.signin_intro'))}</p>
+${status ? `<p class="hint">${esc(text(status))}</p>\n` : ''}<form id="signin-picture-form"${attrsFor(language)}>
+<div class="field"><div class="check"><input type="checkbox" id="signin-picture" name="enabled"${member.signin_picture ? ' checked' : ''}><label for="signin-picture">${esc(text('picture.signin_use'))}</label></div>
+<p class="field-error" id="signin-picture-error" aria-live="polite" hidden></p></div>
+${bannerSlot()}
+${button({ label: text('picture.signin_save'), type: 'submit' })}
+</form>`,
+  });
+}
+
 /** The profile of the person looking: their details and their picture. `saved` shows the notice after a save. */
-export function profilePage({ member, language, version, nav, saved = false, base = '' }) {
+export function profilePage({ member, language, version, nav, saved = false, signInPicture = false, base = '' }) {
   const text = (key, values) => t(language, key, values);
   const form = card({
     title: text('profile.form_title'),
@@ -93,8 +114,8 @@ ${button({ label: text('profile.save'), type: 'submit' })}
   return below({
     member, language, version, nav,
     title: text('profile.title'),
-    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n<div class="col">\n${pictureCard({ member, language, base })}\n</div>\n</div>`,
-    script: ['profile.js', 'picture.js'],
+    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n<div class="col">\n${pictureCard({ member, language, base })}${signInPicture ? `\n${signInCard({ member, language })}` : ''}\n</div>\n</div>`,
+    script: signInPicture ? ['profile.js', 'picture.js', 'signin-picture.js'] : ['profile.js', 'picture.js'],
   });
 }
 

@@ -7,7 +7,8 @@ it has no runtime dependency.
 
 ## State
 
-0.6.0 polishes the calendar and adds member pictures, rent paid ahead and a weekend rule, 0.5.0 adds the expense period, repeating entries
+0.7.0 adds budgets per category and, as an option that is off by default, the
+picture of the account a person signs in with. 0.6.0 polishes the calendar and adds member pictures, rent paid ahead and a weekend rule, 0.5.0 adds the expense period, repeating entries
 and the year view, 0.4.0 the calendar and 0.3.0 households and user administration. The app works in a phone
 browser, as an installed app, and in a desktop browser.
 
@@ -48,6 +49,24 @@ browser, as an installed app, and in a desktop browser.
   database and only for JPEG, PNG and WebP, and the picture replaces the
   initials everywhere. An administrator can remove anybody's picture but not
   set one. The export says whether a person has a picture and does not hold it.
+- Budgets (0.7.0, More, Budgets): a monthly amount in CHF per category, set
+  by any member, for the categories that need one. A budget holds from a month
+  on, until it is changed, so a raise in March does not rewrite January. The
+  overview ("This month") shows each category with what is spent, the budget
+  and what is left, with a bar that changes state at 80 percent and past 100.
+  The state is in words as well ("CHF 20.00 left", "CHF 10.00 over"), never
+  only in colour. What counts against a budget is the cost of the month by the
+  same rule the month view and the year view use, so a period expense counts by
+  the days of each month. The page that sets the budgets shows the month's
+  spending and the average of the last three months (only months since the
+  household started) as a hint. A change shows in the recent changes, and the
+  JSON export holds the budgets as `budgets`. The year view has no budget
+  lines: it is a table per person, and a second table per category would not
+  fit its layout. The category "Drinks" is new; the categories of stored
+  expenses are unchanged.
+- Sign-in picture (0.7.0, off by default, see "The picture of the sign-in
+  account"): the picture of the account a person signs in with, below their own
+  upload, which always wins.
 - Calendar (0.6.0): an evening (from 12:00) that ends before 06:00 the next day is one chip
   on its start day, with the range and a "+1" in the lists. Chips show the
   start time, all-day events and events over several days are bars, and each
@@ -135,6 +154,7 @@ Everything is an environment variable. A missing or invalid value prints
 | `INSECURE_NO_SIGN_IN` | Only `1` counts. With `AUTH_MODE=none` it allows a `HOST` that other machines can reach. Then anybody who can reach the port is signed in as the same made-up member and can read and change everything. Leave it unset. |
 | `INTERNAL_PORT` | Default 8081. The internal server. `0` turns it off. |
 | `DUMP_TOKEN` | What `/dump` on the internal server asks for, from 0.1.1 on: 32 to 256 characters out of `A-Z a-z 0-9 . _ ~ + / -`, with `=` allowed at the end. `openssl rand -hex 32` makes one. When it is not set or empty there is no `/dump`. |
+| `SIGNIN_PICTURE` | Only `1` turns it on, `0` or unset is off (the default), anything else is refused. Fetches the picture of the sign-in account once a day per member. Needs `AUTH_MODE=access`. Read "The picture of the sign-in account" before you set it. |
 | `DISPLAY_TIME_ZONE` | Default `Europe/Zurich`. Decides what "today" is in the test calendar. |
 | `HUSHAUT_COMMIT` | Set by the image build. Shown by `/version`. |
 
@@ -319,6 +339,62 @@ outside the public registry and personal commit identities.
 `AGENTS.md` has the conventions and a map of the code. Decisions are in
 `docs/adr/`.
 
+## The picture of the sign-in account
+
+With `SIGNIN_PICTURE=1` a member can have the picture of the account they sign
+in with, next to the picture they upload on their profile page. **The default is
+off.** With it off the server makes no request but the one for Cloudflare's
+public keys, and the profile page does not mention the option.
+
+What leaves the pod when it is on, at most once a day per member, after that
+member opened a page of the app (it runs in the background, and nothing waits
+for it):
+
+1. One request to `https://<CF_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/get-identity`
+   with the member's own `CF_Authorization` cookie, which the browser already
+   sent to the app. The cookie goes to this address and to no other, and the
+   address comes from the configuration, never from a token.
+2. If the identity provider passed a picture along, one request to the picture
+   host, with no cookie, no credential and no other header than `Accept`. The
+   host must be `lh3.googleusercontent.com` (Google) or
+   `avatars.githubusercontent.com` (GitHub), over https, without a port or
+   credentials. For Google the request asks for `=s256-c`, a small size.
+
+Nothing else leaves: no name, no address and no household data go to the picture
+host, and the identity answer is not kept. The picture is stored in its own
+table, so the member's own upload wins, and removing the upload brings the
+sign-in picture back. A member can switch it off on their profile page, which
+also deletes what is kept. The export says whether a member has a picture, as
+before, and does not hold it.
+
+What the identity holds depends on the identity provider's setup in Cloudflare
+Zero Trust. For Google the provider must be set up as OpenID Connect with the
+`picture` claim passed on; the app then finds it under `oidc_fields` or
+`custom` (it reads both, and tolerates every other shape). GitHub passes no
+picture claim: when the identity names a numeric GitHub account id, the public
+avatar `https://avatars.githubusercontent.com/u/<id>` is used, and without one
+there is no picture. Whatever is not found is no error: the member keeps the
+initials.
+
+This is a request from the server to an address that comes out of a token, so
+it is kept narrow. The host is one of two fixed names, and the address that is
+fetched is built again from its path. That is why the resolved address is not
+checked for being private or loopback: nobody who can write a claim can make
+`lh3.googleusercontent.com` or `avatars.githubusercontent.com` resolve to one,
+and a check after the lookup would only leave a gap between the lookup and the
+connection. A redirect is followed to the same host only, twice at most. Each
+answer is read with a limit that is applied while reading (64 KiB for the
+identity, 100 KiB for the picture) under a timeout of five seconds. The picture
+goes through the checks of an upload: JPEG, PNG or WebP by its first bytes and
+at most 100 KiB. The server does not decode an image, so a bigger picture is
+refused, not scaled. The example NetworkPolicy already keeps the pod from
+private addresses.
+
+Any failing step is silent for the person and one line in the log with a fixed
+label (`sign-in picture: picture size failed`), never an address, a query, a
+name or a cookie. The day's try counts also when it failed, so a broken identity
+provider is asked once a day and not on every page.
+
 ## Security model
 
 - Cloudflare Access signs the user in. The app verifies the RS256 token itself
@@ -348,6 +424,8 @@ outside the public registry and personal commit identities.
   caller that can only connect. Whoever can capture packets on the app's node
   reads both.
 - The Content-Security-Policy allows no inline script or style.
+- Budgets are the household's, as the bookings are: any member reads and sets
+  them, and a stale version is refused (409), per category.
 - Refusals are logged with method, path and reason. Never with a token or an
   e-mail address. Requests under `/cal/` are logged without the path, and so
   is a refused path that looks like a calendar link (`/CAL/...`,
@@ -357,9 +435,10 @@ outside the public registry and personal commit identities.
 
 There is no telemetry and no third-party request from the browser: fonts are
 served from the app. The server fetches Cloudflare's public keys and nothing
-else. Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
+else, unless the option `SIGNIN_PICTURE=1` is on (see "The picture of the
+sign-in account"). Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
 that household's sign-in addresses and nobody else's. The example backup job copies it
-every night to the bucket you name, and nothing else leaves the pod.
+every night to the bucket you name, and nothing else leaves the pod, with that option off.
 
 ## Licence
 

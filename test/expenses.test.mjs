@@ -23,7 +23,7 @@ const counts = db => ({
 });
 
 test('categories are a list in code', () => {
-  assert.deepEqual(CATEGORIES, ['groceries', 'household', 'fixed', 'going_out', 'other']);
+  assert.deepEqual(CATEGORIES, ['groceries', 'drinks', 'household', 'fixed', 'going_out', 'other']);
 });
 
 test('create books an expense with its shares, the split as stored, and one history row', () => withLedger(ctx => {

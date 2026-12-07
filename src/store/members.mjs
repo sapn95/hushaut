@@ -6,6 +6,7 @@
 
 import { isDay } from '../../public/lib/period.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
+import { shownEtagSql } from './pictures.mjs';
 import { checkContext, checkVersion, nextMemberId, requireAdmin, requireId, requireVersion, writeOp } from './shared.mjs';
 
 /** Checked in code, not in the schema: the list may grow. */
@@ -89,7 +90,7 @@ export function checkedEmail(email) {
 
 const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.role, m.version, m.moved_in, m.moved_out,
                               (SELECT COUNT(*) FROM member_email e WHERE e.member_id = m.id) AS addresses,
-                              (SELECT p.etag FROM member_picture p WHERE p.member_id = m.id AND p.household_id = m.household_id) AS picture
+                              ${shownEtagSql('m')} AS picture
                          FROM member m WHERE m.household_id = ?`;
 
 /** Member access on top of the database module, bound to one household. */
@@ -98,7 +99,7 @@ export function createMembers(db, { householdId }) {
   function findByEmail(email) {
     return db.get(
       `SELECT m.id, m.name, m.short, m.language, m.active, m.role,
-              (SELECT p.etag FROM member_picture p WHERE p.member_id = m.id AND p.household_id = m.household_id) AS picture
+              ${shownEtagSql('m')} AS picture
          FROM member m JOIN member_email e ON e.member_id = m.id
         WHERE e.household_id = ? AND m.household_id = ? AND e.email = ?`,
       householdId, householdId, key(email),
@@ -357,6 +358,7 @@ export function createMembers(db, { householdId }) {
       // history rows about it (entity `feed`) are no booking either.
       db.run('DELETE FROM cal_feed WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member_picture WHERE member_id = ? AND household_id = ?', id, householdId);
+      db.run('DELETE FROM member_signin_picture WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member WHERE id = ? AND household_id = ?', id, householdId);
       writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'remove', before: snapshot(before) });
       return { id };

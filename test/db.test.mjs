@@ -28,7 +28,7 @@ test('a fresh database gets the schema, the version and the pragmas', () => with
     assert.equal(db.path, join(dir, 'nested', 'data', DB_FILE), 'the data directory is created');
     assert.equal(db.version(), MIGRATIONS.at(-1).version);
     assert.deepEqual(db.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map(r => r.name), [
-      'cal_feed', 'carry', 'event', 'event_member', 'expense', 'household', 'member', 'member_email', 'member_picture', 'op', 'repeating', 'settlement', 'share',
+      'budget', 'cal_feed', 'carry', 'event', 'event_member', 'expense', 'household', 'member', 'member_email', 'member_picture', 'member_signin_picture', 'op', 'repeating', 'settlement', 'share',
       // AUTOINCREMENT on op makes SQLite keep its counter here.
       'sqlite_sequence',
     ]);
@@ -55,6 +55,7 @@ test('the member table is as specified, constraints included', () => withDir(dir
       ['created_at', 'TEXT', 1, null, 0],
       ['moved_in', 'TEXT', 0, null, 0],
       ['moved_out', 'TEXT', 0, null, 0],
+      ['signin_picture', 'INTEGER', 1, '1', 0],
     ]);
     assert.deepEqual(db.all('PRAGMA table_info(member_email)').map(c => [c.name, c.type, c.notnull, c.pk]), [
       ['id', 'INTEGER', 0, 1], ['household_id', 'INTEGER', 1, 0], ['email', 'TEXT', 1, 0], ['member_id', 'INTEGER', 1, 0],

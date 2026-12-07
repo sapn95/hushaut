@@ -19,7 +19,11 @@ export const routes = [
     method: 'GET',
     path: '/more/profile',
     // The member of the request has no version; the form needs the stored one.
-    handler: ctx => page(profilePage({ ...ctx, member: ctx.stores.members.get(ctx.member.id), saved: ctx.query.get('saved') === '1' })),
+    handler: ctx => page(profilePage({
+      ...ctx,
+      member: { ...ctx.stores.members.get(ctx.member.id), picture_source: ctx.stores.pictures.source(ctx.member.id), signin_picture: ctx.stores.pictures.signInState(ctx.member.id).enabled },
+      saved: ctx.query.get('saved') === '1',
+    })),
   },
   {
     method: 'GET',

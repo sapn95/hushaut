@@ -110,6 +110,7 @@ export const ERROR_KEYS = [...new Set([
   'error.picture.empty',
   'error.picture.size',
   'error.picture.type',
+  'error.picture.switch',
   // events
   'error.event.title',
   'error.event.place',
@@ -139,6 +140,11 @@ export const ERROR_KEYS = [...new Set([
   'error.repeat.paused',
   'error.repeat.not_paused',
   'error.repeat.booked',
+  // budgets
+  'error.budget.month',
+  'error.budget.items',
+  'error.budget.category',
+  'error.budget.amount',
   // reads
   'error.ledger.month',
   'error.ledger.year',

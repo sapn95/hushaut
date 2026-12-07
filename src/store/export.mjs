@@ -2,16 +2,17 @@
 // and the two CSV files are built from this. Every column is named here, so
 // a column added to a table later does not leave with it by accident. There
 // is no address and no client id in it.
+import { shownEtagSql } from './pictures.mjs';
 
 export function createExporter(db, { householdId, household }) {
   /**
-   * `{ household, members, start, expenses, settlements, repeating, events }`, oldest booking first.
+   * `{ household, members, start, expenses, settlements, repeating, budgets, events }`, oldest booking first.
    * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
    * returns, and every expense carries its shares and its parsed split.
    * An expense carries `period_from`, `period_to` (null when it has no period),
    * `repeating_id` and `due_day` (null unless a repeating entry booked it), and
    * its shares carry `days` with a period. A settlement carries the last two as
-   * well. `repeating` is the entries, without the retry key. Deleted bookings are left out unless `includeDeleted` is true; they then
+   * well. `repeating` is the entries, without the retry key. `budgets` is every budget change, `[{ category, from_month, amount, set_by, set_at }]`: the budget of a month is the latest row not after it. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
    * plus `members`: the ids it concerns, empty for everybody. No feed and no
    * token hash leave the store.
@@ -40,7 +41,7 @@ export function createExporter(db, { householdId, household }) {
       // Whether a member has a picture, never the picture: it is personal data and bulky. The dump has it, being the database.
       members: db.all(
         `SELECT id, name, short, moved_in, moved_out,
-                EXISTS (SELECT 1 FROM member_picture p WHERE p.member_id = member.id AND p.household_id = member.household_id) AS has_picture
+                ${shownEtagSql('member')} IS NOT NULL AS has_picture
            FROM member WHERE household_id = ? ORDER BY id`, householdId,
       ).map(row => ({ ...row, has_picture: row.has_picture === 1 })),
       start: household.start(),
@@ -54,6 +55,9 @@ export function createExporter(db, { householdId, household }) {
         `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months, weekend, period_of,
                 paused, skip_before, ended_at, version, created_by, created_at FROM repeating WHERE household_id = ? ORDER BY id`, householdId,
       ).map(row => ({ ...row, split: row.split === null ? null : JSON.parse(row.split) })),
+      budgets: db.all(
+        'SELECT category, from_month, amount, set_by, set_at FROM budget WHERE household_id = ? ORDER BY category, from_month', householdId,
+      ),
       events: db.all(
         `SELECT id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, version, created_by, created_at, deleted_at
            FROM event WHERE household_id = ? ${live} ORDER BY start_day, id`, householdId,

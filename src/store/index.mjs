@@ -10,6 +10,7 @@
 import { createAccess } from './access.mjs';
 import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
+import { createBudgets } from './budgets.mjs';
 import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
 import { createFeedLookup, createFeeds } from './feeds.mjs';
@@ -44,6 +45,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
     if (cached) return cached;
     if (!db.get('SELECT 1 AS found FROM household WHERE id = ?', id)) throw new NotFoundError();
     const household = createHousehold(db, { householdId: id, timeZone });
+    const ledger = createLedger(db, { householdId: id, timeZone });
     const set = {
       id,
       members: createMembers(db, { householdId: id }),
@@ -52,7 +54,8 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       expenses: createExpenses(db, { householdId: id, timeZone }),
       settlements: createSettlements(db, { householdId: id, timeZone }),
       repeating: createRepeating(db, { householdId: id, timeZone }),
-      ledger: createLedger(db, { householdId: id, timeZone }),
+      ledger,
+      budgets: createBudgets(db, { householdId: id, timeZone, ledger }),
       events: createEvents(db, { householdId: id }),
       feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
       exporter: createExporter(db, { householdId: id, household }),

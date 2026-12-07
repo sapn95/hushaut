@@ -23,4 +23,5 @@ export default {
   'more.planning_title': 'Planning',
   'more.link_repeating': 'Repeating entries',
   'more.link_year': 'Year view',
+  'more.link_budgets': 'Budgets',
 };

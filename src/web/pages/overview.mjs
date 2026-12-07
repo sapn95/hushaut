@@ -10,6 +10,7 @@ import { CATEGORIES } from '../../store/expenses.mjs';
 import { attrs, button, card, leader, peoplePath, receipt, rule } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 import { categoryText } from './expenses.mjs';
+import { standing } from '../../store/budgets.mjs';
 import { balanceHead, balanceSentence, chf, dayDate, nameOf } from './money.mjs';
 
 /** How many bookings the balance receipt lists. */
@@ -32,6 +33,10 @@ const CHANGE_KEYS = {
     restore: ['home.settlement_restore', 'home.settlement_restore_you'],
   },
   start: { set: ['home.start_set', 'home.start_set_you'] },
+  budget: {
+    set: ['home.budget_set', 'home.budget_set_you'],
+    clear: ['home.budget_clear', 'home.budget_clear_you'],
+  },
 };
 
 /** The newest live expenses, across months, as far as `limit` reaches. */
@@ -95,21 +100,59 @@ ${button({ label: text('home.all_expenses'), kind: 'secondary', href: `${base}/e
   });
 }
 
-/** "This month": the total, what each person paid, and the categories as bars. */
-function monthCard({ member, language, timeZone, now, members, totals, base }) {
+/**
+ * The rows of the category bars: every category that has spending or a budget
+ * in force, the biggest spending first and then by the order of the list.
+ * `view` is what `budgets.view` returns. A category of an older release that
+ * has spending but is not in the list shows as "other", as it always did.
+ */
+function categoryRows(totals, view) {
+  const rows = new Map(view.filter(row => row.budget !== null).map(row => [row.category, { category: row.category, spent: 0, budget: row.budget }]));
+  for (const { category, amount } of totals.byCategory) {
+    const key = CATEGORIES.includes(category) ? category : 'other';
+    const row = rows.get(key) ?? { category: key, spent: 0, budget: view.find(v => v.category === key)?.budget ?? null };
+    row.spent += amount;
+    rows.set(key, row);
+  }
+  return [...rows.values()].sort((a, b) => b.spent - a.spent || CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
+}
+
+/**
+ * One bar. Without a budget it is as it has always been: the amount and a bar
+ * of the month's total. With one the bar is the share of the budget used, it
+ * changes state from 80 percent (`warn`) and past 100 (`over`), and a line of
+ * words says what is left or by how much it is exceeded, so the state is never
+ * told by colour alone.
+ */
+function categoryBar(row, { language, total }) {
+  const text = (key, values) => t(language, key, values);
+  const label = esc(categoryText(language, row.category));
+  const value = `<span class="bar-value">${esc(formatAmount(row.spent))}</span>`;
+  if (row.budget === null) {
+    return `<div class="bar"><span class="bar-label">${label}</span>${value}<meter aria-hidden="true"${attrs({ min: 0, max: Math.max(total, row.spent, 1), value: Math.max(row.spent, 0) })}></meter></div>`;
+  }
+  const { state, left, over } = standing(row.spent, row.budget);
+  const words = [text('home.budget_of', { budget: formatAmount(row.budget) }), state === 'over' ? text('home.budget_over', { amount: formatAmount(over) }) : text('home.budget_left', { amount: formatAmount(left) })];
+  if (state === 'warn') words.push(text('home.budget_warn'));
+  return `<div class="bar bar-${state}"><span class="bar-label">${label}</span>${value}<meter aria-hidden="true"${attrs({ min: 0, max: row.budget, value: Math.min(Math.max(row.spent, 0), row.budget) })}></meter><span class="bar-state">${esc(words.join(' \u00b7 '))}</span></div>`;
+}
+
+/** "This month": the total, what each person paid, and the categories as bars, with their budgets. */
+function monthCard({ member, language, timeZone, now, members, totals, budgets, base }) {
   const text = key => t(language, key);
   const name = nameOf(members, member, language);
-  const body = totals.total === 0 && totals.byCategory.length === 0
+  const rows = categoryRows(totals, budgets);
+  const body = totals.total === 0 && rows.length === 0
     ? `<p>${esc(text('home.month_empty'))}</p>`
     : `${leader({ label: text('home.month_total'), value: chf(totals.total), strong: true })}
 <p class="eyebrow">${esc(text('home.paid_by'))}</p>
 ${totals.byMember.map(row => leader({ label: name(row.member), value: formatAmount(row.paid) })).join('\n')}
 <p class="eyebrow">${esc(text('home.by_category'))}</p>
 <div class="bars">
-${totals.byCategory.map(row => `<div class="bar"><span class="bar-label">${esc(categoryText(language, CATEGORIES.includes(row.category) ? row.category : 'other'))}</span><span class="bar-value">${esc(formatAmount(row.amount))}</span><meter aria-hidden="true"${attrs({ min: 0, max: Math.max(totals.total, row.amount, 1), value: Math.max(row.amount, 0) })}></meter></div>`).join('\n')}
+${rows.map(row => categoryBar(row, { language, total: totals.total })).join('\n')}
 </div>`;
-  const yearLink = `<p><a href="${esc(base)}/year">${esc(text('year.title'))}</a></p>`;
-  return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body: `${body}\n${yearLink}` });
+  const links = `<p><a href="${esc(base)}/budgets">${esc(text('budget.manage'))}</a></p>\n<p><a href="${esc(base)}/year">${esc(text('year.title'))}</a></p>`;
+  return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body: `${body}\n${links}` });
 }
 
 /** One recent change as a sentence: who did what to which booking. A change by the person looking says "you". */
@@ -120,7 +163,7 @@ function changeSentence(op, { member, language, members }) {
   const mine = op.by === member.id;
   const values = {
     name: members.find(m => m.id === op.by)?.name ?? t(language, 'home.someone'),
-    what: snapshot.purpose ?? '',
+    what: op.entity === 'budget' ? categoryText(language, snapshot.category) : snapshot.purpose ?? '',
     amount: Number.isSafeInteger(snapshot.amount) ? formatAmount(snapshot.amount) : '',
   };
   return t(language, keys[mine ? 1 : 0], values);
@@ -131,7 +174,7 @@ function changesCard({ member, language, timeZone, members, ops, base }) {
   const text = key => t(language, key);
   const items = ops.map(op => {
     const sentence = changeSentence(op, { member, language, members });
-    const href = op.entity === 'expense' ? `${base}/expenses/${op.entity_id}` : `${base}/settle`;
+    const href = op.entity === 'expense' ? `${base}/expenses/${op.entity_id}` : op.entity === 'budget' ? `${base}/budgets` : `${base}/settle`;
     const link = op.entity === 'start' ? esc(sentence) : `<a href="${esc(href)}">${esc(sentence)}</a>`;
     return `<li class="change">${link}<span class="change-when">${esc(formatDate(new Date(op.at), language, timeZone, 'rowTime'))}</span></li>`;
   });
@@ -147,6 +190,7 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
   const balances = stores.ledger.balances();
   const today = localDate(now, timeZone);
   const totals = stores.ledger.monthTotals(today.slice(0, 7));
+  const budgets = stores.budgets.view(today.slice(0, 7));
   const bookings = lastBookings(stores.expenses, LAST_BOOKINGS);
   const ops = stores.ledger.recent(40).filter(op => CHANGE_KEYS[op.entity]?.[op.action]).slice(0, CHANGES);
   const active = members.filter(m => m.active === 1).length;
@@ -165,7 +209,7 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
 ${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
-${monthCard({ member, language, timeZone, now, members, totals, base })}
+${monthCard({ member, language, timeZone, now, members, totals, budgets, base })}
 ${changesCard({ member, language, timeZone, members, ops, base })}
 </div>
 </div>`;

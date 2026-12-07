@@ -578,5 +578,69 @@ export const MIGRATIONS = [
         OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
       BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
     `,
+  },  {
+    version: 7,
+    // Budgets and the sign-in picture (0.7.0).
+    //
+    // A budget is a monthly amount for one category, from a month on. One row
+    // per category and month it starts in; the budget of a month is the row
+    // with the latest start month not after it, so a raise in March does not
+    // rewrite January and nothing existing is touched. An amount of 0 says
+    // "no budget from this month on", which is how a category loses its
+    // budget again without deleting the history of it. `version` is one
+    // counter per category: every write sets the written row to the highest
+    // version of the category plus one, and the writer must have seen that
+    // highest version, which is the optimistic check. The category list is
+    // checked in code, as for the bookings.
+    //
+    // The sign-in picture is kept apart from the member's own upload, so the
+    // upload wins when it exists and removing it falls back to this one. The
+    // row also remembers when the sign-in was last asked (`checked_at`), so a
+    // restart does not ask again within the day. `bytes` is empty while the
+    // identity provider has no picture to offer. A member can switch the
+    // sign-in picture off for themselves (`member.signin_picture`).
+    sql: `
+      CREATE TABLE budget (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        category TEXT NOT NULL,
+        from_month TEXT NOT NULL CHECK (from_month GLOB '[2-9][0-9][0-9][0-9]-[01][0-9]' AND substr(from_month, 6, 2) BETWEEN '01' AND '12'),
+        amount INTEGER NOT NULL CHECK (amount BETWEEN 0 AND 10000000),
+        version INTEGER NOT NULL CHECK (version >= 1),
+        set_by INTEGER REFERENCES member(id),
+        set_at TEXT NOT NULL,
+        PRIMARY KEY (household_id, category, from_month)
+      ) STRICT;
+
+      CREATE TRIGGER budget_household_insert BEFORE INSERT ON budget
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+        OR (NEW.set_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.set_by))
+      BEGIN SELECT RAISE(ABORT, 'budget crosses households'); END;
+      CREATE TRIGGER budget_household_update BEFORE UPDATE ON budget
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.set_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.set_by))
+      BEGIN SELECT RAISE(ABORT, 'budget crosses households'); END;
+
+      ALTER TABLE member ADD COLUMN signin_picture INTEGER NOT NULL DEFAULT 1 CHECK (signin_picture IN (0, 1));
+
+      CREATE TABLE member_signin_picture (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        type TEXT CHECK (type IS NULL OR type IN ('image/jpeg', 'image/png', 'image/webp')),
+        bytes BLOB CHECK (bytes IS NULL OR length(bytes) BETWEEN 12 AND 102400),
+        etag TEXT CHECK (etag IS NULL OR length(etag) = 16),
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY (household_id, member_id),
+        CHECK ((type IS NULL) = (bytes IS NULL) AND (bytes IS NULL) = (etag IS NULL))
+      ) STRICT;
+      CREATE UNIQUE INDEX member_signin_picture_member ON member_signin_picture(member_id);
+
+      CREATE TRIGGER member_signin_picture_household_insert BEFORE INSERT ON member_signin_picture
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
+      CREATE TRIGGER member_signin_picture_household_update BEFORE UPDATE OF household_id, member_id ON member_signin_picture
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
+    `,
   },
 ];

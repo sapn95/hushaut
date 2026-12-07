@@ -95,6 +95,13 @@ export function loadConfig(env) {
     throw new ConfigError('DUMP_TOKEN must be 32 to 256 characters out of A-Z a-z 0-9 . _ ~ + / - and may end in =');
   }
 
+  // The option that fetches the picture of the sign-in account. Off unless it
+  // is "1". It asks Cloudflare Access for the identity, so it needs Access.
+  const rawPicture = env.SIGNIN_PICTURE || '0';
+  if (!['0', '1'].includes(rawPicture)) throw new ConfigError('SIGNIN_PICTURE must be 1 (on) or 0 (off, the default)');
+  const signInPicture = rawPicture === '1';
+  if (signInPicture && authMode !== 'access') throw new ConfigError('SIGNIN_PICTURE=1 needs AUTH_MODE=access, because the picture comes from the Access identity');
+
   // The commit goes into /version, so it is kept to what a commit id looks like.
   const commit = env.HUSHAUT_COMMIT || 'unknown';
   if (!/^[0-9A-Za-z._-]{1,64}$/.test(commit)) throw new ConfigError('HUSHAUT_COMMIT must be a short commit id');
@@ -111,6 +118,7 @@ export function loadConfig(env) {
     internalPort,
     dumpToken,
     timeZone,
+    signInPicture,
     commit,
   });
 }
