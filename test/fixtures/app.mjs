@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { openDatabase } from '../../src/store/db.mjs';
-import { createMembers } from '../../src/store/members.mjs';
+import { createStores } from '../../src/store/index.mjs';
 import { createAccessVerifier } from '../../src/web/auth.mjs';
 import { startServer } from '../../src/web/server.mjs';
 import { AUD, TEAM, startCerts, token } from './access.mjs';
@@ -24,7 +24,9 @@ export const MARA = 'mara@example.com';
 export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
-  const members = createMembers(db);
+  const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+  stores.household.init(new Date(now));
+  const { members } = stores;
   const certs = await startCerts();
   const lines = [];
   const verify = auth === 'none' ? null : createAccessVerifier({
@@ -35,7 +37,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   });
   const server = await startServer({
     verify,
-    stores: { members },
+    stores,
     ...(routes ? { routes } : {}),
     allowedOrigin: origin,
     version,
@@ -77,7 +79,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     req.end(payload);
   });
   try {
-    await body({ call, lines, members, db, port, stores: { members } });
+    await body({ call, lines, members, db, port, stores });
   } finally {
     await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     await certs.close();

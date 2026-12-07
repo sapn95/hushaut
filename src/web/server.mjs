@@ -206,10 +206,10 @@ export function createApp(deps) {
   }
 
   /** The 403, 404, 405 and 500 answers: JSON under /api/, a page elsewhere. */
-  function fail(res, { status, api, language, key, extra }) {
+  function fail(res, { status, api, language, key, extra, frame }) {
     const { key: defaultKey, kind } = FAILURES[status];
     if (api || !kind) return send(res, status, 'application/json', JSON.stringify({ error: t(language, key ?? defaultKey) }), extra);
-    return send(res, status, 'text/html', errorPage({ language, version, kind }), extra);
+    return send(res, status, 'text/html', errorPage({ language, version, kind, ...frame }), extra);
   }
 
   /**
@@ -217,9 +217,9 @@ export function createApp(deps) {
    * stale version. `asPage` is a page being read: a person who followed a link
    * with a value the store refuses (a bad `?month=`) gets a page, not raw JSON.
    */
-  function answerStoreError(res, mapped, { api, language, asPage }) {
-    if (mapped.missing) return fail(res, { status: 404, api, language });
-    if (asPage) return send(res, mapped.status, 'text/html', errorPage({ language, version, kind: 'bad_request' }));
+  function answerStoreError(res, mapped, { api, language, asPage, frame }) {
+    if (mapped.missing) return fail(res, { status: 404, api, language, frame });
+    if (asPage) return send(res, mapped.status, 'text/html', errorPage({ language, version, kind: 'bad_request', ...frame }));
     const body = { error: t(language, mapped.key), field: mapped.field };
     if (mapped.current !== undefined) body.current = mapped.current;
     return send(res, mapped.status, 'application/json', JSON.stringify(body));
@@ -239,7 +239,19 @@ export function createApp(deps) {
     const languageForFailure = () => {
       try { return member()?.language ?? accept; } catch { return accept; }
     };
-    const refuse = (status, key, extra) => fail(res, { status, api, language: languageForFailure(), key, extra });
+    /**
+     * A member who mistypes a path keeps the navigation: the error page sits
+     * in the app frame for them. Anybody else, and a member who was set
+     * inactive, gets the bare page. Like the language, it must not depend on
+     * the database answering.
+     */
+    const frameForFailure = () => {
+      try {
+        const person = member();
+        return person && person.active !== 0 ? { member: person, nav } : undefined;
+      } catch { return undefined; }
+    };
+    const refuse = (status, key, extra) => fail(res, { status, api, language: languageForFailure(), key, extra, frame: frameForFailure() });
     // The 500 answer is made outside this function and needs the same language.
     at.language = languageForFailure;
 
@@ -293,7 +305,7 @@ export function createApp(deps) {
     } catch (err) {
       const mapped = mapStoreError(err);
       if (!mapped) throw err;
-      return answerStoreError(res, mapped, { api, language, asPage: reads && !api });
+      return answerStoreError(res, mapped, { api, language, asPage: reads && !api, frame: me ? { member: me, nav } : undefined });
     }
   }
 

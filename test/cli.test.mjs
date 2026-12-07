@@ -98,7 +98,9 @@ test('web serves both ports, starts clean, and on SIGTERM closes the database an
     assert.match(app.state.out, /^\S+ hushaut \S+ listening on /, 'a timestamp first');
     // The line follows the listening line at once; five seconds is only a ceiling.
     for (let i = 0; i < 500 && !/auth none: /.test(app.state.out); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.match(app.state.out, /auth none: every request is dev@example\.com/);
+    assert.match(app.state.out, /auth none: every request is one made-up member; for a laptop only/);
+    // No address in the start-up lines, not even the made-up one.
+    assert.doesNotMatch(app.state.out, /@/);
     assert.equal(await (await fetch(`http://127.0.0.1:${app.port}/healthz`)).text(), 'ok');
     assert.equal(await (await fetch(`http://127.0.0.1:${app.internal}/version`)).text(), `hushaut v${VERSION} (commit abc1234)`);
     assert.match(app.state.out, /^\S+ internal: there is no \/dump, because DUMP_TOKEN is not set or empty$/m);

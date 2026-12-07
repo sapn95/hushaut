@@ -94,7 +94,9 @@ test('fifty-odd writes of all kinds end with a clean check and balances that add
   const body = { client_id: once, amount: 1000, purpose: 'Example_Once', day: '2026-12-05', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1, 2] } };
   remember(step(() => stores.expenses.create(body, ctxOf(1, at('05', '20')))).expense);
   const before = ops();
-  assert.equal(stores.expenses.create({ ...body, amount: 99 }, ctxOf(1, at('05', '21'))).created, false);
+  assert.equal(stores.expenses.create(body, ctxOf(1, at('05', '21'))).created, false);
+  // The same id with another amount is no repeat: it is refused, and nothing is written.
+  assert.throws(() => stores.expenses.create({ ...body, amount: 99 }, ctxOf(1, at('05', '21'))), { key: 'error.booking.saved_before' });
   assert.equal(ops(), before);
 
   // Refusals leave no trace.

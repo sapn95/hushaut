@@ -1,0 +1,95 @@
+// The money routes: the statement page, the settlement API, the export page
+// and the three downloads.
+//
+// - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved")
+// - POST /api/settlements                 record one (201, or 200 for a repeat of the same client id)
+// - PUT  /api/settlements/:id             change one
+// - POST /api/settlements/:id/remove      delete one softly
+// - POST /api/settlements/:id/restore     bring a deleted one back
+// - GET  /more/export                     the download links
+// - GET  /export/expenses.csv, /export/settlements.csv, /export/hushaut.json
+//
+// The store checks every field and answers a wrong one with an error the
+// dispatcher turns into 400, 404 or 409, so a handler here only passes on
+// what it was given.
+import { localDate } from '../../cal/zone.mjs';
+import { expensesCsv, settlementsCsv } from '../../export/csv.mjs';
+import { download, json, page } from '../answers.mjs';
+import { exportPage, settlePage } from '../pages/money.mjs';
+import { className } from '../store-errors.mjs';
+
+/** The settlement `?undo=` names, when it is there and deleted: `{ id, version }`, else null. */
+function undoTarget(stores, query) {
+  const wanted = query.get('undo');
+  if (!/^[1-9][0-9]{0,14}$/.test(wanted ?? '')) return null;
+  try {
+    const row = stores.settlements.get(Number(wanted));
+    return row.deleted_at ? { id: row.id, version: row.version } : null;
+  } catch (err) {
+    if (className(err) === 'NotFoundError') return null;
+    throw err;
+  }
+}
+
+/** The context of a write: who did it and when. */
+const writer = ({ member, now }) => ({ by: member.id, now });
+
+/** The file name of a download: what it is and the day it was made, in the household's zone. */
+const fileName = (what, ext, { now, timeZone }) => `hushaut-${what}-${localDate(now, timeZone)}.${ext}`;
+
+export const routes = [
+  { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1' })) },
+  {
+    method: 'POST',
+    path: '/api/settlements',
+    handler: ctx => {
+      const { settlement, created } = ctx.stores.settlements.create(ctx.body, writer(ctx));
+      return json(created ? 201 : 200, settlement);
+    },
+  },
+  { method: 'PUT', path: '/api/settlements/:id', handler: ctx => json(200, ctx.stores.settlements.update(ctx.params.id, ctx.body, writer(ctx))) },
+  { method: 'POST', path: '/api/settlements/:id/remove', handler: ctx => json(200, ctx.stores.settlements.remove(ctx.params.id, ctx.body, writer(ctx))) },
+  { method: 'POST', path: '/api/settlements/:id/restore', handler: ctx => json(200, ctx.stores.settlements.restore(ctx.params.id, ctx.body, writer(ctx))) },
+  { method: 'GET', path: '/more/export', handler: ctx => page(exportPage(ctx)) },
+  {
+    method: 'GET',
+    path: '/export/expenses.csv',
+    handler: ctx => {
+      const labels = {
+        id: ctx.t('export.col_id'),
+        date: ctx.t('export.col_date'),
+        purpose: ctx.t('export.col_purpose'),
+        category: ctx.t('export.col_category'),
+        paid_by: ctx.t('export.col_paid_by'),
+        amount: ctx.t('export.col_amount'),
+        split: ctx.t('export.col_split'),
+        share: name => ctx.t('export.col_share', { name }),
+        // The words the pages use, so that a German file does not say `groceries`.
+        category_name: key => ctx.t(`expenses.cat_${key}`),
+        mode_name: key => ctx.t(`expenses.mode_${key}`),
+      };
+      return download('text/csv', fileName('expenses', 'csv', ctx), expensesCsv(ctx.stores.exporter.data(), labels));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/export/settlements.csv',
+    handler: ctx => {
+      const labels = {
+        id: ctx.t('export.col_id'),
+        date: ctx.t('export.col_date'),
+        from: ctx.t('export.col_from'),
+        to: ctx.t('export.col_to'),
+        amount: ctx.t('export.col_amount'),
+        way: ctx.t('export.col_way'),
+        way_name: key => ctx.t(`settle.way_${key}`),
+      };
+      return download('text/csv', fileName('settlements', 'csv', ctx), settlementsCsv(ctx.stores.exporter.data(), labels));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/export/hushaut.json',
+    handler: ctx => download('application/json', fileName('export', 'json', ctx), JSON.stringify(ctx.stores.exporter.data(), null, 2)),
+  },
+];

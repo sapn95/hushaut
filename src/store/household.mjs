@@ -8,6 +8,13 @@ import { localDate } from '../cal/zone.mjs';
 
 const ID_KEY = /^[1-9][0-9]{0,14}$/;
 
+// How far back the books may start: two years. A typo in the year would
+// otherwise open a household years ago.
+const MAX_MONTHS_BACK = 24;
+
+/** The number of months from year 0 to `month`, to take a difference of two months. */
+const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+
 export function createHousehold(db, { timeZone }) {
   /** `{ start_month, open_month }`, or undefined before `init` has run. */
   function get() {
@@ -57,7 +64,8 @@ export function createHousehold(db, { timeZone }) {
    * Sets the start month and the start balance. `balances` is
    * `{ '<memberId>': Rappen }`, positive meaning the others owe that member,
    * and it must add up to zero. Only while no month has been closed, and not
-   * for a month after today or after the earliest live booking.
+   * for a month after today, more than 24 months before it, or after the
+   * earliest live booking.
    */
   function setStart(input, ctx) {
     checkContext(ctx, db);
@@ -74,7 +82,9 @@ export function createHousehold(db, { timeZone }) {
     return db.transaction(() => {
       const row = requireHousehold(db);
       if (row.open_month !== row.start_month) throw new ConflictError('start_month', 'error.start.locked');
-      if (month > monthOf(todayIn(ctx.now, timeZone))) throw new ValidationError('start_month', 'error.start.future');
+      const current = monthOf(todayIn(ctx.now, timeZone));
+      if (month > current) throw new ValidationError('start_month', 'error.start.future');
+      if (monthIndex(current) - monthIndex(month) > MAX_MONTHS_BACK) throw new ValidationError('start_month', 'error.start.past');
       for (const id of table.keys()) {
         if (!db.get('SELECT 1 AS found FROM member WHERE id = ?', id)) throw new ValidationError('balances', 'error.start.balances');
       }

@@ -9,4 +9,11 @@ export default {
   'more.about_title': 'About hushaut',
   'more.version': 'Version',
   'more.license': 'hushaut is free software under the MIT license.',
+  'more.settings_title': 'Settings',
+  'more.link_profile': 'Profile',
+  'more.link_members': 'Members',
+  'more.link_start': 'Start balance',
+  'more.link_export': 'Export data',
+  'more.link_privacy': 'Privacy',
+  'more.note_export': 'CSV, JSON',
 };

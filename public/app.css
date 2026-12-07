@@ -403,6 +403,8 @@ main:focus { outline: none; }
 /* The line above the amount ("Mara owes you") and the amount itself. It
    shrinks with the screen so that CHF 12'345.60 fits at 320px. */
 .lead-text { font-size: 0.9375rem; }
+/* An intro that stands alone under the header, as on the export page, sits in a card like the rest of the page. */
+main > .lead-text { padding: 20px 18px; border-radius: 4px; background: var(--card); }
 .big-amount {
   font: 600 clamp(1.5rem, 9vw, 2.375rem)/1.1 var(--mono);
   letter-spacing: -0.02em;
@@ -423,13 +425,23 @@ main:focus { outline: none; }
 
 /* ---- leader rows: a label, dots, a value ------------------------------------ */
 
-.leader { display: flex; align-items: baseline; gap: 8px; font-size: 0.875rem; }
-.leader-label { min-width: 0; overflow-wrap: anywhere; }
-.leader-note { flex: none; font-size: 0.75rem; color: var(--muted); }
-.dots { flex: 1; min-width: 12px; border-bottom: 1.5px dotted var(--dash); transform: translateY(-3px); }
+/* The label and the value always share the first line: the label may wrap
+   inside its own track, but the value never drops below it, so the values of
+   a receipt form one right-aligned column. A note stands on a second line
+   under the label. The dots take what is left between the two. */
+.leader {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(12px, 1fr) max-content;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: 0.875rem;
+}
+.leader-label { grid-row: 1; grid-column: 1; overflow-wrap: anywhere; }
+.dots { grid-row: 1; grid-column: 2; border-bottom: 1.5px dotted var(--dash); transform: translateY(-3px); }
+.leader > :last-child { grid-row: 1; grid-column: 3; justify-self: end; }
+.leader-note { grid-row: 2; grid-column: 1 / -1; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
 .leader-strong { font-weight: 700; }
 .leader-strong .dots { border-bottom-color: transparent; }
-.leader .mono, .leader .amount { flex: none; }
 
 /* ---- amounts: the mono face, plus in green, minus in red -------------------- */
 
@@ -545,9 +557,16 @@ input[type="checkbox"], input[type="radio"] { width: 22px; min-height: 22px; acc
   font: 600 clamp(1.75rem, 9vw, 2.375rem)/1.2 var(--mono);
   letter-spacing: -0.02em;
 }
+/* The class sets its own bottom border after the generic invalid rule, so the amount names the error again. */
+.input-amount[aria-invalid="true"] { border-bottom-color: var(--negative); }
 
 .form-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 6px; }
 .form-actions > .btn { flex: 1 1 8rem; }
+/* The expense form: on a tablet or a desktop the buttons keep their natural width at the right end, "Cancel" before "Save", which is the only primary one. */
+@media (min-width: 48rem) {
+  .expense-form .form-actions { justify-content: flex-end; }
+  .expense-form .form-actions > .btn { flex: 0 0 auto; }
+}
 
 /* ---- a segmented choice: two to four buttons in one frame --------------------- */
 
@@ -657,8 +676,8 @@ a.row-link:hover { background: var(--card); color: inherit; }
 
 .c-purpose { grid-area: purpose; font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .c-meta { grid-area: meta; display: flex; flex-wrap: wrap; min-width: 0; font-size: 0.75rem; color: var(--muted); }
-/* The dot between the values of the second line; the empty alternative keeps it out of a screen reader. */
-.c-meta > * + *::before { content: "\00b7" / ""; margin: 0 0.4em; }
+/* The dot between the values of the second line stands after a value, never before one, so a line that wraps never begins with it. The empty alternative keeps the dot out of a screen reader. */
+.c-meta > :not(:last-child)::after { content: "\00b7" / ""; margin: 0 0.4em; }
 .c-amount { grid-area: amount; justify-self: end; font: 400 0.9375rem var(--mono); white-space: nowrap; }
 .c-effect { grid-area: effect; justify-self: end; font: 600 0.75rem var(--mono); white-space: nowrap; }
 .c-chev { grid-area: chev; color: var(--muted); }
@@ -681,7 +700,7 @@ a.row-link:hover { background: var(--card); color: inherit; }
   .row-link, .row-static { min-height: 3.25rem; }
   /* The three values of the second line become columns of their own. */
   .c-meta { display: contents; }
-  .c-meta > * + *::before { content: none; }
+  .c-meta > :not(:last-child)::after { content: none; }
   .c-date { grid-area: date; font-size: 0.875rem; color: var(--muted); }
   .c-category { grid-area: category; font-size: 0.875rem; }
   .c-by { grid-area: by; font-size: 0.875rem; }
@@ -730,6 +749,10 @@ a.row-link:hover { background: var(--card); color: inherit; }
   line-height: 1.4;
 }
 .banner[hidden] { display: none; }
+/* A notice whose link reads badly in a narrow column beside the text: on a phone the link stands under it. */
+@media (max-width: 47.99rem) {
+  .banner-stack { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
 .banner-text { min-width: 0; overflow-wrap: anywhere; }
 .banner-error { border-color: var(--negative); background: var(--error-bg); }
 .banner-undo { border-color: var(--accent); background: var(--undo-bg); }
@@ -785,3 +808,195 @@ a.row-link:hover { background: var(--card); color: inherit; }
 @media (max-width: 47.99rem) {
   .dialog { width: 100%; margin: auto 0 0; border-radius: 16px 16px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
+
+/* ---- part: people. The lists and panels of the welcome, members, start and "more" pages. ---- */
+
+/* The members: one row per person, with the person's mark, name and sign-in state. */
+.people { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.person { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.person-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.person-name { font-weight: 700; overflow-wrap: anywhere; }
+.person-you, .person-meta { font-size: 0.8125rem; font-weight: 400; color: var(--muted); }
+/* The short code and the sign-in state side by side, and below each other when the line is too narrow. No dot between them: a wrapped line would start with it. */
+.person-meta { display: flex; flex-wrap: wrap; column-gap: 0.9em; }
+.person .btn { flex: none; }
+
+/* The links of the "more" page: the note beside a label may be long (the names of every member), so it is cut and the label keeps its room. */
+.menu-row .menu-value { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-row .icon { flex: none; color: var(--muted); }
+
+/* "I am Mara": one button per member, then the question that goes with the one chosen. The hidden attribute needs a rule of its own where a class sets display. */
+.claim-list, .claim-confirm { display: flex; flex-direction: column; gap: 10px; }
+.claim-list[hidden], .claim-confirm[hidden] { display: none; }
+.claim-list .btn { justify-content: space-between; }
+.pick-short { font: 600 0.8125rem var(--mono); color: var(--muted); }
+.claim-question { font-weight: 600; }
+.claim-question:focus { outline: none; }
+
+/* The row that spans both columns of a form laid out with .page-cols: the notice and the buttons. */
+.span-all { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 14px; }
+.span-all .form-actions { max-width: 36rem; }
+/* Beside the cards a full-width save button is a bar. From the tablet on it is a button of normal size. */
+@media (min-width: 48rem) {
+  .span-all .form-actions > .btn { flex: 0 1 14rem; }
+}
+
+/* ---- part: expenses (the list, the form, one expense) ------------------------ */
+/* Everything below belongs to the expenses pages. Nothing above this line was changed for them. */
+
+/* The month switch, the totals and the category chips. On a phone they stand
+   one under the other; from 64rem the month switch and the totals share a row
+   and the chips have the row below to themselves, so they never wrap beside
+   the totals. The markup order is month, totals, chips. */
+.month-label { min-width: 8.5rem; text-align: center; font-size: 1rem; font-weight: 700; }
+.toolbar > .stats { flex: 1 1 100%; }
+.toolbar > .chips { flex: 1 1 100%; }
+/* More than three boxes (more than two people) wrap: the line between boxes follows the row. */
+.stat:nth-child(3n+1) { border-left: 0; }
+.stat:nth-child(n+4) { border-top: 1px solid var(--line); }
+
+@media (min-width: 64rem) {
+  /* Each box is as wide as its number, so an amount in the thousands is never broken in two. */
+  .toolbar > .stats { flex: 0 1 auto; margin-left: auto; grid-template-columns: repeat(3, max-content); }
+  .toolbar > .stats .stat-value { overflow-wrap: normal; white-space: nowrap; }
+}
+
+/* "Deleted. Undo" above the list, with room for the error an undo may meet. */
+.undo { display: flex; flex-direction: column; gap: 8px; }
+
+/* The amount of the form: the unit stands in front of the big number. */
+.expense-form { gap: 20px; }
+.amount-input { display: flex; align-items: center; gap: 10px; }
+.amount-unit { font: 600 1rem var(--mono); color: var(--muted); }
+
+/* The split: one row per person, whose controls the mode picks. A piece the
+   script hides with the hidden attribute must stay hidden whatever display
+   its class gives it. */
+.split { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.split [hidden], .preview [hidden] { display: none !important; }
+.split-rows { display: flex; flex-direction: column; }
+.split-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 48px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.split-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.split-who label { font-size: 0.9375rem; overflow-wrap: anywhere; }
+/* The whole row is the tap target of its checkbox: the label reaches over the row, 48px high or more, and the number fields and the slider stand above it. */
+.split-who label::after { content: ""; position: absolute; inset: 0; }
+.split-who input:focus-visible + label::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.split-value, .split-slider { position: relative; z-index: 1; }
+.split-value { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.split-percent, .split-fixed { display: none; align-items: center; gap: 6px; }
+.split[data-mode="percent"] .split-percent, .split[data-mode="fixed"] .split-fixed { display: flex; }
+.split-value input { width: 7rem; text-align: right; }
+.split-unit { color: var(--muted); }
+.split-rest { font-size: 0.9375rem; white-space: nowrap; }
+.split-slider { grid-column: 1 / -1; width: 100%; min-height: 32px; padding: 0; border: 0; background: none; accent-color: var(--ink); }
+.split:not([data-mode="percent"]) .split-slider { display: none; }
+
+/* What each person carries, and who owes whom for this expense. */
+.preview { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.preview .leader { font-size: 0.9375rem; }
+.owes { display: flex; flex-direction: column; gap: 2px; font-size: 0.9375rem; font-weight: 700; }
+
+/* One expense: the line under the amount, the split in words, who entered it. */
+.detail-purpose { overflow-wrap: anywhere; }
+.detail-split { display: flex; flex-direction: column; gap: 2px; }
+.detail-split p { overflow-wrap: anywhere; }
+.detail-meta { display: flex; flex-direction: column; gap: 2px; }
+
+/* The history: when and by whom, then what changed, newest first. */
+.history { display: flex; flex-direction: column; }
+.history-item { display: flex; flex-direction: column; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.history-item:last-child { border-bottom: 0; }
+.history-meta { font-size: 0.75rem; color: var(--muted); }
+.history-lines { display: flex; flex-direction: column; gap: 2px; font-size: 0.875rem; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* The chevron of a row sits on the middle of the two lines, not on their top edge. */
+.c-chev { display: flex; align-items: center; }
+
+/* The big amount of a receipt: `.paper p` is more specific than `.big-amount`, so the size is set again here. */
+.paper .big-amount { font: 600 clamp(1.5rem, 9vw, 2.375rem)/1.1 var(--mono); letter-spacing: -0.02em; }
+
+/* A banner a form's script fills: the text first, then its links, which drop to the next line when the text is long. */
+.expense-form [data-banner], .undo [data-banner], .dialog [data-banner] { flex-wrap: wrap; justify-content: flex-start; }
+
+/* ---- money part: overview, statement (/settle) and export ------------------- */
+/* Added by the money part, and only used by src/web/pages/overview.mjs and money.mjs. */
+
+/* The sentence and the big amount that head a receipt. The amount takes its
+   size from .big-amount, and its weight here, because .amount sets 400. */
+.balance { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.big-amount .amount { font-weight: 600; }
+
+/* The onboarding card: three steps, each a link to the page that does it. */
+.steps { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.step { border-bottom: 1px solid var(--line); }
+.step-link {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 8px 0;
+  color: inherit;
+  text-decoration: none;
+}
+a.step-link:hover { background: var(--bg); color: inherit; }
+.step-mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  font: 600 0.8125rem var(--mono);
+}
+.step[data-done="true"] .step-mark { background: var(--ink); color: var(--on-ink); }
+.step-text { display: flex; flex-direction: column; min-width: 0; }
+.step-title { font-weight: 600; overflow-wrap: anywhere; }
+.step-hint { font-size: 0.8125rem; color: var(--muted); }
+
+/* A list of changes: the sentence, and when it happened under it. */
+.changes { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+/* The whole row is the link: the link's own box reaches over the row, which is 44px high or more. */
+.change {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+.change a::after { content: ""; position: absolute; inset: 0; }
+.change a:focus-visible { outline: none; }
+.change a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+.change-when { font-size: 0.75rem; color: var(--muted); }
+
+/* How to settle: one block per open transfer. */
+.transfers, .settlements { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.transfer, .settlement { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.transfer-main, .settlement-main { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.transfer-text, .settlement-text { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.transfer-main .amount, .settlement-main .amount { flex: none; }
+.transfer .hint { font-size: 0.8125rem; }
+.settlement-meta { font-size: 0.8125rem; color: var(--muted); }
+.settlement-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: -8px; }
+
+/* The button that records a settlement, and the line under it. */
+.record { display: flex; flex-direction: column; gap: 8px; }
+.record .hint { text-align: center; }
+
+/* The label of a group of buttons in a form, where a <label> has no control to name. */
+.field-label { font-size: 0.875rem; font-weight: 600; }

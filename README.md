@@ -7,13 +7,28 @@ it has no runtime dependency.
 
 ## State
 
-The 0.1 releases are the skeleton. You can sign in, say who you are, and get
-greeted by name. The rest is planned in steps, each usable on its own:
+0.2.0 is the first release a household can use. It works in a phone browser,
+as an installed app, and in a desktop browser.
 
-1. Expenses: capture, split, balance, settle up.
-2. Shopping list, also without network.
-3. Fixed costs and the month close.
-4. Chores, disposal and Web Push.
+- People: say who you are, add your flatmate, who then claims their place
+  with their own sign-in.
+- Expenses: amount, purpose, day, category and who paid. Split equally, by
+  percent, or with fixed amounts and one person who takes the rest. Edit,
+  delete and restore, with a history of who changed what.
+- Balance: who owes whom, worked out from the bookings each time. A start
+  balance for what was open before the app.
+- Settling up: record a payment between two people, with a proposal for the
+  amount that makes you even.
+- Export: expenses and settlements as CSV, everything as JSON.
+
+Amounts are whole Rappen, shown as CHF. The app has one currency.
+
+Planned, each release usable on its own:
+
+1. Shopping list, then the same without network.
+2. Fixed costs, the month close, moving out.
+3. Receipt photos and the QR bill.
+4. Chores, waste collection and Web Push.
 5. Calendar with a subscription link.
 6. An MCP server.
 
@@ -34,7 +49,9 @@ Open <http://127.0.0.1:8080>. This runs with `AUTH_MODE=none`, where every
 request counts as the member with the address `dev@example.com`, and keeps the
 database in `.data/`. It listens on `127.0.0.1` only. The welcome form asks
 for a name, a short code of two or three letters and a language. After you
-save, the home page greets you.
+save, the overview shows three steps: add your flatmate, set the start
+balance, record the first expense. In this mode you cannot sign in as a second
+person, so the flatmate stays a person without a sign-in.
 
 ## Configuration
 
@@ -221,7 +238,11 @@ outside the public registry and personal commit identities.
   in use.
 - The allow list in `ALLOWED_EMAILS` is the app's own. A valid token for an
   address that is not on it gets `403`.
-- Every state-changing request must be same-origin.
+- Every state-changing request must be same-origin and carry
+  `X-Requested-With`. The server checks this before it looks up a route.
+- Every member of the household sees and can change every booking. That is
+  the point of the app, and the history says who did what. No page, API
+  answer or export shows a sign-in address, not even to the other member.
 - `/dump` on the internal port needs the token in `DUMP_TOKEN`. The app
   compares SHA-256 digests in constant time and logs a refusal without what
   was sent. It does not count failed tries. A token made with
@@ -239,7 +260,7 @@ outside the public registry and personal commit identities.
 
 There is no telemetry and no third-party request from the browser: fonts are
 served from the app. The server fetches Cloudflare's public keys and nothing
-else. Your data lives in one SQLite file. The example backup job copies it
+else. Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. The example backup job copies it
 every night to the bucket you name, and nothing else leaves the pod.
 
 ## Licence

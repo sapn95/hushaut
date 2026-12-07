@@ -54,17 +54,22 @@ export const ERROR_KEYS = [...new Set([
   ...SPLIT_ERROR_KEYS,
   // members
   'error.name',
+  'error.name_chars',
+  'error.name_taken',
   'error.short',
   'error.language',
   'error.member.email',
   'error.member_exists',
   'error.short_taken',
   'error.member.has_bookings',
+  'error.member.has_sign_in',
+  'error.member.claimed',
   // every write that takes a version
   'error.version.missing',
   'error.version.stale',
   // expenses and settlements
   'error.booking.client_id',
+  'error.booking.saved_before',
   'error.expense.purpose',
   'error.settlement.amount',
   'error.day.invalid',
@@ -88,6 +93,7 @@ export const ERROR_KEYS = [...new Set([
   'error.start.sum',
   'error.start.locked',
   'error.start.future',
+  'error.start.past',
   'error.start.after_booking',
   // reads
   'error.ledger.month',

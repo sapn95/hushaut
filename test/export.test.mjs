@@ -22,7 +22,8 @@ test('the export holds members, the start balance, expenses with shares and sett
 
 test('the export never holds an address or a client id, however many a member has', () => withLedger(({ stores, ctx, expense, settlement }) => {
   stores.members.claim(1, 'luca@example.com', ctx(1));
-  stores.members.claim(1, 'luca.private@example.com', ctx(1));
+  // A second address comes in through addEmail: a person with a sign-in can no longer be claimed.
+  stores.members.addEmail(1, 'luca.private@example.com');
   stores.members.claim(2, 'mara@example.com', ctx(2));
   expense({ client_id: 'Example_client_secret_0001' });
   settlement({ client_id: 'Example_client_secret_0002' });

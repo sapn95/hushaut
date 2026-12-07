@@ -162,13 +162,13 @@ test('sign-up: welcome form, member creation, greeting by name, and no second go
 
     const created = await call('/api/members', { method: 'POST', body: signUp() });
     assert.equal(created.status, 201);
-    assert.deepEqual(JSON.parse(created.body), { name: 'Luca', short: 'LU', language: 'de' });
+    assert.deepEqual(JSON.parse(created.body), { id: 1, name: 'Luca', short: 'LU', language: 'de' });
     assert.equal(members.findByEmail(LUCA.toUpperCase()).short, 'LU');
 
     const home = await call('/');
     assert.equal(home.status, 200);
     assert.match(home.body, /Hallo Luca/);
-    assert.match(home.body, /<span class="avatar top-avatar"[^>]*>LU<\/span>/);
+    assert.match(home.body, /<a class="avatar top-avatar" href="\/more\/profile"[^>]*>LU<\/a>/, 'the avatar links to the profile, which exists now');
     assert.ok(home.body.includes('<span class="date">Samstag, 5. Dezember</span>'), 'the date in the member\'s language');
     assert.match((await call('/more')).body, /<span class="mono">v0\.0\.0-test<\/span>/, 'the version is on the more page');
 
@@ -399,5 +399,5 @@ test('a name with an ampersand, an apostrophe and a typed entity is shown as typ
     assert.equal((await call('/api/members', { method: 'POST', body: signUp({ name }) })).status, 201);
     const home = (await call('/')).body;
     assert.ok(home.includes('Hallo Tom &amp; Jerry&#39;s &amp;lt;b&amp;gt;'), 'in the greeting');
-    assert.ok(home.includes('aria-label="Tom &amp; Jerry&#39;s &amp;lt;b&amp;gt;, Kürzel LU"'), 'in the attribute');
+    assert.ok(home.includes('aria-label="Tom &amp; Jerry&#39;s &amp;lt;b&amp;gt;, Kürzel LU: Profil öffnen"'), 'in the attribute');
   }));

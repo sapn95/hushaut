@@ -191,3 +191,27 @@ test('values reads the named fields', () => {
   const page = formPage({ answer: async () => reply(200, {}), values: { name: 'Luca', short: 'LU' } });
   assert.deepEqual(plain(page.context.values(page.form, ['name', 'short'])), { name: 'Luca', short: 'LU' });
 });
+
+test('focusFirstInvalid focuses the first field that is marked, and says false when none is', () => {
+  const page = formPage({ answer: async () => reply(200, {}) });
+  const focused = [];
+  page.fields.name.focus = () => focused.push('name');
+  page.fields.short.focus = () => focused.push('short');
+  assert.equal(page.context.focusFirstInvalid(page.form), false);
+  page.context.fieldError(page.form, 'short', 'Two or three letters.');
+  page.context.fieldError(page.form, 'name', 'Pick a name.');
+  assert.equal(page.context.focusFirstInvalid(page.form), true);
+  assert.deepEqual(focused, ['name'], 'the first in the form, not the first one marked');
+});
+
+test('a refusal that names a field of the form moves the focus there, and one that does not leaves it alone', async () => {
+  const focused = [];
+  const named = formPage({ answer: async () => reply(400, { error: 'Pick a name.', field: 'name' }) });
+  named.fields.name.focus = () => focused.push('name');
+  await named.context.report(named.form, await named.context.send(named.form, 'POST', '/api/x', {}));
+  assert.deepEqual(focused, ['name']);
+  const general = formPage({ answer: async () => reply(400, { error: 'Not this.', field: 'client_id' }) });
+  general.fields.name.focus = () => focused.push('wrong');
+  await general.context.report(general.form, await general.context.send(general.form, 'POST', '/api/x', {}));
+  assert.deepEqual(focused, ['name']);
+});

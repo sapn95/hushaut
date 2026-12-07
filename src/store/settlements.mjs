@@ -2,7 +2,7 @@
 // direction always comes from the caller. The store never derives it from a
 // balance, because the balance can change while a form is open.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
-import { ValidationError, NotFoundError } from './errors.mjs';
+import { ConflictError, ValidationError, NotFoundError } from './errors.mjs';
 import {
   checkContext, checkDay, guardStored, isActiveMember, parseOp, requireHousehold, requireId, requireVersion, writeOp,
 } from './shared.mjs';
@@ -45,6 +45,9 @@ export function createSettlements(db, { timeZone }) {
     return { from_member: from, to_member: to, amount, day, way: fields.way };
   }
 
+  /** True when a repeated request carries what the stored settlement holds. Only the fields are compared, never the rules. */
+  const sameBody = (stored, input) => ['from_member', 'to_member', 'amount', 'day', 'way'].every(field => input[field] === stored[field]);
+
   /**
    * Books a settlement: `{ client_id, from_member, to_member, amount, day,
    * way }`, `from_member` having paid `to_member`. Returns
@@ -57,7 +60,11 @@ export function createSettlements(db, { timeZone }) {
     if (typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) throw new ValidationError('client_id', 'error.booking.client_id');
     return db.transaction(() => {
       const again = db.get('SELECT id FROM settlement WHERE created_by IS ? AND client_id = ?', ctx.by, clientId);
-      if (again) return { settlement: load(again.id), created: false };
+      if (again) {
+        const stored = load(again.id);
+        if (!sameBody(stored, input)) throw new ConflictError('client_id', 'error.booking.saved_before');
+        return { settlement: stored, created: false };
+      }
       const f = checkFields(input, ctx, null);
       const { lastInsertRowid } = db.run(
         `INSERT INTO settlement (from_member, to_member, amount, day, way, client_id, created_by, created_at)

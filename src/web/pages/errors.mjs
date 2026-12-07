@@ -3,7 +3,7 @@
 // may be shown to somebody the app does not know, so they carry nothing
 // personal, no address and no token.
 import { t } from '../../i18n/index.mjs';
-import { esc, layout } from './layout.mjs';
+import { appPage, esc, layout } from './layout.mjs';
 import { button, card } from './parts.mjs';
 
 /** The kinds of error page: the text keys, and whether a way back is offered. */
@@ -15,11 +15,29 @@ const KINDS = {
   server: { home: true },
 };
 
-/** An error page of `kind` (forbidden, not_found, method, bad_request or server) in `language`. */
-export function errorPage({ language, version, kind }) {
+/**
+ * An error page of `kind` (forbidden, not_found, method, bad_request or
+ * server) in `language`. A member who is known (`member` and the `nav` the
+ * dispatcher hands to handlers) gets it inside the app frame, so that a
+ * mistyped address leaves the navigation at hand. Anybody else, and always the
+ * 403, gets the bare page, which carries nothing personal.
+ */
+export function errorPage({ language, version, kind, member, nav }) {
   const { home } = KINDS[kind];
   const body = `<p>${esc(t(language, `page.${kind}_text`))}</p>${home ? `\n${button({ label: t(language, 'page.home'), kind: 'secondary', href: '/' })}` : ''}`;
   const title = t(language, `page.${kind}_title`);
+  if (member && nav && kind !== 'forbidden') {
+    return appPage({
+      member,
+      language,
+      version,
+      title,
+      header: { title },
+      // The card spaces its direct children, so the kind marks the text and no wrapper stands between.
+      body: card({ body: body.replace('<p>', `<p data-error="${kind}">`) }),
+      nav,
+    });
+  }
   return layout({
     language,
     title,

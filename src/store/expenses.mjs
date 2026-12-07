@@ -3,7 +3,7 @@
 // row, and nothing is awaited between a read and a write.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
 import { computeShares, normalizeSplit } from '../../public/lib/split.js';
-import { ValidationError, NotFoundError } from './errors.mjs';
+import { ConflictError, ValidationError, NotFoundError } from './errors.mjs';
 import {
   checkContext, checkDay, cleanText, guardStored, isActiveMember, isMonth, nextMonthStart, parseOp,
   requireHousehold, requireId, requireVersion, writeOp,
@@ -65,6 +65,23 @@ export function createExpenses(db, { timeZone }) {
     return { amount, purpose, day, category: fields.category, paid_by: paidBy, split: split.split, shares: computed.shares };
   }
 
+  /**
+   * True when a repeated request carries what the stored expense holds. Only
+   * the fields are compared, never the rules: a retry of a booking whose day
+   * has fallen out of the window since is still the same booking. A value
+   * that does not even parse is a different one.
+   */
+  function sameBody(stored, input) {
+    const split = normalizeSplit(input.split);
+    return split.ok
+      && input.amount === stored.amount
+      && cleanText(input.purpose, 80) === stored.purpose
+      && input.day === stored.day
+      && input.category === stored.category
+      && input.paid_by === stored.paid_by
+      && JSON.stringify(split.split) === JSON.stringify(stored.split);
+  }
+
   const insertShares = (id, shares) => {
     for (const { member, amount } of shares) db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, ?, ?)', id, member, amount);
   };
@@ -74,7 +91,9 @@ export function createExpenses(db, { timeZone }) {
    * paid_by, split }`. Returns `{ expense, created }`. A repeat of the same
    * `client_id` by the same member returns the stored expense with
    * `created: false` and writes nothing, so a double tap or a retry after a
-   * lost answer cannot book twice.
+   * lost answer cannot book twice. A repeat with other values is a
+   * ConflictError: the first try was saved, and a 200 would tell the person
+   * that the corrected values were.
    */
   function create(input, ctx) {
     checkContext(ctx, db);
@@ -84,7 +103,11 @@ export function createExpenses(db, { timeZone }) {
       // Looked up before the other checks: the answer to a retry is the row
       // that was booked, even if its day has fallen out of the window since.
       const again = db.get('SELECT id FROM expense WHERE created_by IS ? AND client_id = ?', ctx.by, clientId);
-      if (again) return { expense: load(again.id), created: false };
+      if (again) {
+        const stored = load(again.id);
+        if (!sameBody(stored, input)) throw new ConflictError('client_id', 'error.booking.saved_before');
+        return { expense: stored, created: false };
+      }
       const f = checkFields(input, ctx, null);
       const { lastInsertRowid } = db.run(
         `INSERT INTO expense (amount, purpose, day, category, paid_by, split, client_id, created_by, created_at)

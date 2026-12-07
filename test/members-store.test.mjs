@@ -83,16 +83,30 @@ test('add makes a person without an address, validates like the welcome form, an
   assert.throws(() => stores.members.add(person({ short: 'ZZ' })), TypeError);
 }));
 
-test('claim binds an address to an active member, with or without addresses, and writes no address into the history', () => withLedger(({ stores, db, ctx }) => {
+test('claim binds an address to an active member without one, and writes no address into the history', () => withLedger(({ stores, db, ctx }) => {
   const claimed = stores.members.claim(2, ' Mara@Example.COM ', ctx(2));
   assert.equal(claimed.addresses, 1);
   assert.equal(stores.members.findByEmail('mara@example.com').id, 2);
-  // A second address for a member who has one.
-  assert.equal(stores.members.claim(2, 'mara.work@example.com', ctx(2)).addresses, 2);
   const ops = db.all("SELECT * FROM op WHERE action = 'claim' ORDER BY id");
-  assert.equal(ops.length, 2);
+  assert.equal(ops.length, 1);
   assert.ok(ops.every(op => op.member_id === 2 && op.entity === 'member' && op.entity_id === 2));
   assert.doesNotMatch(JSON.stringify(db.all('SELECT * FROM op')), /@|example\.com/);
+}));
+
+test('claim: a person who has a sign-in cannot be claimed by another address, and nothing is written', () => withLedger(({ stores, db, ctx }) => {
+  stores.members.claim(2, 'mara@example.com', ctx(2));
+  const ops = db.get('SELECT COUNT(*) AS n FROM op').n;
+  const err = refusal(() => stores.members.claim(2, 'luca@example.com', ctx(1)), ConflictError, 'error.member.claimed');
+  // Not `email`: the welcome page takes that field for "this sign-in is in already" and walks on.
+  assert.equal(err.field, 'member');
+  assert.equal(stores.members.findByEmail('luca@example.com'), undefined);
+  assert.equal(stores.members.get(2).addresses, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM op').n, ops);
+  // The same address again is the repeat of a claim that went through.
+  assert.equal(refusal(() => stores.members.claim(2, 'MARA@example.com', ctx(2)), ConflictError, 'error.member_exists').field, 'email');
+  // Once the sign-in is detached, the person can be claimed again.
+  stores.members.detach('mara@example.com', ctx(2));
+  assert.equal(stores.members.claim(2, 'luca@example.com', ctx(1)).addresses, 1);
 }));
 
 test('claim: an address that has a member is a conflict on email, and a person who is not there is not found', () => withLedger(({ stores, db, ctx }) => {
@@ -107,6 +121,27 @@ test('claim: an address that has a member is a conflict on email, and a person w
   for (const bad of ['', 'no-at-sign', 'a@b@c', 'a b@example.com', `${'x'.repeat(250)}@example.com`, undefined, 'a@b', 'a@b.', 'a@.com', ['a', 'b..com'].join('@'), null, 5, ['a@example.com'], { toString: () => 'a@example.com' }]) {
     refusal(() => stores.members.claim(1, bad, ctx(1)), ValidationError, 'error.member.email');
   }
+}));
+
+test('a name is free once: another member has it in any case and in any composition, in add, create and update', () => withLedger(({ stores, db, ctx }) => {
+  const taken = fn => refusal(fn, ConflictError, 'error.name_taken').field;
+  assert.equal(taken(() => stores.members.add(person({ name: 'LUCA', short: 'ZZ' }), ctx(1))), 'name');
+  assert.equal(taken(() => stores.members.add(person({ name: ' mara ', short: 'ZZ' }), ctx(1))), 'name');
+  assert.equal(taken(() => stores.members.create({ email: 'x@example.com', name: 'luca', short: 'ZZ', language: 'de' }, NOW)), 'name');
+  assert.equal(stores.members.findByEmail('x@example.com'), undefined, 'a refused sign-up writes nothing');
+  // An e with a combining diaeresis is the same name as the composed letter.
+  stores.members.add(person({ name: 'Zo\u00eb', short: 'ZO' }), ctx(1));
+  assert.equal(taken(() => stores.members.add(person({ name: 'ZOE\u0308', short: 'ZP' }), ctx(1))), 'name');
+  // A name stored in decomposed form by an older version is compared composed as well.
+  db.run('UPDATE member SET name = ? WHERE id = 3', 'Zoe\u0308');
+  assert.equal(taken(() => stores.members.add(person({ name: 'ZO\u00cb', short: 'ZQ' }), ctx(1))), 'name');
+  // Renaming onto somebody else is refused; keeping one's own name, in another case, is not.
+  assert.equal(taken(() => stores.members.update(2, { name: 'luca', short: 'MA', language: 'de', version: 1 }, ctx(2))), 'name');
+  assert.equal(stores.members.update(2, { name: 'MARA', short: 'MA', language: 'de', version: 1 }, ctx(2)).name, 'MARA');
+  // An inactive person still shows in the history, so their name is not free either.
+  db.run('UPDATE member SET active = 0 WHERE id = 1');
+  assert.equal(taken(() => stores.members.add(person({ name: 'Luca', short: 'ZZ' }), ctx(2))), 'name');
+  assert.equal(stores.members.count(), 3);
 }));
 
 test('detach removes the address, keeps the member, and the member can be claimed again', () => withLedger(({ stores, db, ctx }) => {
@@ -204,19 +239,30 @@ test('remove: an act in the history about anything but themselves keeps a person
   refusal(() => stores.members.remove(3, ctx(1)), ConflictError, 'error.member.has_bookings');
 }));
 
-test('remove: a person who only has rows about themselves goes, with their addresses, and the history keeps the story', () => withLedger(({ stores, db, ctx }) => {
-  // Noah signed himself up (a row by him about himself) and added an address of his own.
+test('remove: a person with a sign-in is refused, and detaching it first lets them go', () => withLedger(({ stores, db, ctx }) => {
   stores.members.create({ email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'en' }, NOW);
-  stores.members.addEmail(3, 'noah.private@example.com');
+  const ops = db.get('SELECT COUNT(*) AS n FROM op').n;
+  const err = refusal(() => stores.members.remove(3, ctx(1)), ConflictError, 'error.member.has_sign_in');
+  assert.equal(err.field, 'member');
+  assert.equal(stores.members.get(3).addresses, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM op').n, ops, 'a refusal writes nothing');
+  stores.members.detach('noah@example.com', ctx(3));
+  assert.deepEqual(stores.members.remove(3, ctx(1)), { id: 3 });
+}));
+
+test('remove: a person who only has rows about themselves goes, and the history keeps the story', () => withLedger(({ stores, db, ctx }) => {
+  // Noah signed himself up (a row by him about himself) and let go of his sign-in.
+  stores.members.create({ email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'en' }, NOW);
+  stores.members.detach('noah@example.com', ctx(3));
   // Lea was added by Luca (a row by Luca about Lea) and claimed by herself, which is a row about herself.
   stores.members.add(person({ name: 'Lea', short: 'LE' }), ctx(1));
   stores.members.claim(4, 'lea@example.com', ctx(4));
   stores.members.update(4, { name: 'Lea B', short: 'LB', language: 'de', version: 1 }, ctx(4));
+  stores.members.detach('lea@example.com', ctx(4));
   assert.deepEqual(stores.members.remove(3, ctx(1)), { id: 3 });
   assert.deepEqual(stores.members.remove(4, ctx(1)), { id: 4 });
   assert.deepEqual(stores.members.list().map(m => m.id), [1, 2]);
-  assert.equal(db.get('SELECT COUNT(*) AS n FROM member_email').n, 0, 'their addresses went with them');
-  assert.equal(stores.members.findByEmail('noah@example.com'), undefined);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM member_email').n, 0);
   const removed = db.all("SELECT member_id, entity_id, before, after FROM op WHERE action = 'remove' ORDER BY id");
   assert.deepEqual(removed.map(r => [r.member_id, r.entity_id, r.after]), [[1, 3, null], [1, 4, null]]);
   assert.deepEqual(JSON.parse(removed[1].before), { name: 'Lea B', short: 'LB', language: 'de', active: 1 });

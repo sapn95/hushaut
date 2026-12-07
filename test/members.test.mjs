@@ -52,8 +52,9 @@ test('a person can have a second address, and an address belongs to one person o
 test('validation trims, upper-cases the short code and counts characters, not bytes', () => {
   assert.deepEqual(validateMember({ name: '  Luca  ', short: ' lu ', language: 'de' }), { ok: true, value: { name: 'Luca', short: 'LU', language: 'de' } });
   assert.equal(validateMember({ name: 'x'.repeat(40), short: 'abc', language: 'en' }).ok, true);
-  assert.equal(validateMember({ name: '\u{1F600}'.repeat(40), short: 'abc', language: 'en' }).ok, true, '40 characters of 4 bytes each');
-  assert.equal(validateMember({ name: '\u{1F600}'.repeat(41), short: 'abc', language: 'en' }).ok, false);
+  // A mathematical bold A is a letter and takes four bytes in UTF-8.
+  assert.equal(validateMember({ name: '\u{1D400}'.repeat(40), short: 'abc', language: 'en' }).ok, true, '40 characters of 4 bytes each');
+  assert.equal(validateMember({ name: '\u{1D400}'.repeat(41), short: 'abc', language: 'en' }).ok, false);
   assert.equal(validateMember({ name: 'Zo\u00eb', short: 'z\u00f6', language: 'de' }).value.short, 'Z\u00d6', 'letters beyond ASCII');
   assert.equal(validateMember({ name: 'Zoe\u0308', short: 'ab', language: 'de' }).value.name, 'Zo\u00eb', 'normalised');
   assert.equal(validateMember({ name: '<b>Luca</b>', short: 'lu', language: 'de' }).value.name, '<b>Luca</b>', 'markup is kept; it is escaped where shown');
@@ -71,6 +72,25 @@ test('validation names the field and the message key', () => {
   assert.deepEqual(field({ ...ok, language: 'it' }), ['language', 'error.language']);
   assert.deepEqual(field(null), ['name', 'error.name']);
   assert.deepEqual(field('text'), ['name', 'error.name']);
+});
+
+test('a name holds a letter or a digit, and no direction mark or zero-width character', () => {
+  const result = name => { const r = validateMember({ name, short: 'LU', language: 'de' }); return r.ok ? null : [r.field, r.error]; };
+  for (const name of ['\u{1F600}', '...', '- -', '\u00b7']) assert.deepEqual(result(name), ['name', 'error.name_chars'], JSON.stringify(name));
+  // The marks that U+202A to U+202E do not cover, and the zero-width characters.
+  for (const mark of ['\u200e', '\u200f', '\u061c', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']) {
+    assert.deepEqual(result(`Lu${mark}ca`), ['name', 'error.name_chars'], `U+${mark.codePointAt(0).toString(16)}`);
+  }
+  assert.equal(result('R2'), null, 'a digit is enough next to other characters');
+  assert.equal(result('7'), null, 'a digit alone is a name');
+  assert.equal(result('\u{1F600} Luca'), null, 'a symbol next to a letter stays');
+});
+
+test('a short code is two or three Latin letters', () => {
+  const result = short => validateMember({ name: 'Luca', short, language: 'de' }).ok;
+  for (const ok of ['LU', 'l\u00fc', 'abc', '\u00c5\u00d8']) assert.equal(result(ok), true, ok);
+  // Cyrillic \u0410 and Greek \u0391 look like a Latin A, a Han character is no Latin letter at all, and the Roman numeral \u2160 is in the Latin script but no letter.
+  for (const bad of ['\u0410B', 'A\u0391', '\u4e2d\u6587', '\u2160B', 'A-', 'A\u200b', 'A1', '123']) assert.equal(result(bad), false, JSON.stringify(bad));
 });
 
 test('a short code typed in decomposed form (NFD) is stored composed', () => {

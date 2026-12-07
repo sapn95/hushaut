@@ -19,7 +19,7 @@ function welcome({ answer }) {
   const page = fakeForm({ names: ['name', 'short', 'language'], values: { name: 'Luca', short: 'lu', language: 'de' } });
   const sent = [];
   const location = { assigned: [], assign(url) { this.assigned.push(url); } };
-  const calls = run(['lib/api.js', 'lib/form.js', 'welcome.js'], {
+  const calls = run(['lib/api.js', 'lib/form.js', 'people.js', 'welcome.js'], {
     document: page.document,
     fetch: async (url, options) => { sent.push([url, options]); return answer(); },
     location,
