@@ -271,6 +271,31 @@ export const MIGRATIONS = [
            IS NOT (SELECT household_id FROM expense WHERE id = NEW.expense_id)
       BEGIN SELECT RAISE(ABORT, 'share is for a member of another household'); END;
 
+      -- A share is moved to another member or expense by an UPDATE as well.
+      CREATE TRIGGER share_household_update BEFORE UPDATE OF member_id, expense_id ON share
+      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
+           IS NOT (SELECT household_id FROM expense WHERE id = NEW.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'share is for a member of another household'); END;
+
+      -- The author of a booking is a member of its household. NULL is the
+      -- system and stays valid.
+      CREATE TRIGGER expense_author_insert BEFORE INSERT ON expense
+      WHEN NEW.created_by IS NOT NULL
+        AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by)
+      BEGIN SELECT RAISE(ABORT, 'author is in another household'); END;
+      CREATE TRIGGER expense_author_update BEFORE UPDATE OF created_by, household_id ON expense
+      WHEN NEW.created_by IS NOT NULL
+        AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by)
+      BEGIN SELECT RAISE(ABORT, 'author is in another household'); END;
+      CREATE TRIGGER settlement_author_insert BEFORE INSERT ON settlement
+      WHEN NEW.created_by IS NOT NULL
+        AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by)
+      BEGIN SELECT RAISE(ABORT, 'author is in another household'); END;
+      CREATE TRIGGER settlement_author_update BEFORE UPDATE OF created_by, household_id ON settlement
+      WHEN NEW.created_by IS NOT NULL
+        AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by)
+      BEGIN SELECT RAISE(ABORT, 'author is in another household'); END;
+
       CREATE TRIGGER settlement_household_insert BEFORE INSERT ON settlement
       WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.from_member)
         OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.to_member)
@@ -284,6 +309,20 @@ export const MIGRATIONS = [
       CREATE TRIGGER carry_household_insert BEFORE INSERT ON carry
       WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
       BEGIN SELECT RAISE(ABORT, 'carry is for a member of another household'); END;
+      CREATE TRIGGER carry_household_update BEFORE UPDATE OF household_id, member_id ON carry
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'carry is for a member of another household'); END;
+
+      -- A history row belongs to a household that exists, and its actor is not
+      -- a member of another one. The system (NULL) and a person who is gone
+      -- (no foreign key, on purpose) stay valid.
+      CREATE TRIGGER op_has_household BEFORE INSERT ON op
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'history needs a household'); END;
+      CREATE TRIGGER op_actor_household BEFORE INSERT ON op
+      WHEN NEW.member_id IN (SELECT id FROM member WHERE household_id <> NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'history actor is in another household'); END;
     `,
   },
 ];

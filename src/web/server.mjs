@@ -364,6 +364,16 @@ export function createApp(deps) {
       const read = await readJson(req);
       if (read.status) return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
       body = read.value;
+      // The body may take a while, and an administrator may deactivate the
+      // person, or take their address away, in that time. The member row is
+      // still there, so the store would accept it. Look again, and keep the
+      // answer: the role may have changed too.
+      if (inside) {
+        const again = stores.access.membership(who.email, inside.household.id);
+        if (again?.member.id !== inside.member.id) return refuse(404);
+        inside = { ...inside, member: again.member, household: again.household };
+        if (route.admin && inside.member.role !== 'admin') return refuse(403, undefined, undefined, 'admin_only');
+      }
     }
 
     // 7. The handler. A store error is an answer; anything else is a bug. A
