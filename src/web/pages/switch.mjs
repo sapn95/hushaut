@@ -8,9 +8,9 @@ import { card } from './parts.mjs';
 const CHEVRON_RIGHT = '<path d="m9 5 7 7-7 7"></path>';
 
 /**
- * `memberships` are what `access.memberships(email)` returns, `{ household:
- * { id, name }, role }` each (the shape of 3.1 of the design: household, name
- * and role of the member in it). `founder` adds the way to start another one.
+ * `memberships` are what `access.memberships(email)` returns, `{ household,
+ * name, member, role }` each: `household` and `member` are ids, `name` is the
+ * household's. `founder` adds the way to start another one.
  * `hint` is the household the person looked at last (the hint cookie): it is
  * marked as the current one and offered as the way back. It is ignored when
  * the person is no member of it.

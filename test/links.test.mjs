@@ -69,7 +69,7 @@ function inScript(js) {
 }
 
 test('every link, form target, script and stylesheet of the app leads somewhere, for a member with data, in both languages', async () => {
-  await withHome(async ({ call, members }) => {
+  await withHome(async ({ call, bare, members }) => {
     // ----- a household with data: two people, three months, a deleted expense and a deleted settlement -----
     const send = async (method, path, body) => {
       const res = await call(path, { method, jwt, body });
@@ -118,7 +118,8 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       `/settle?undo=${undone.json.id}`,
       `/settle?undo=${live.json.id}`,
       '/settle?undo=999',
-    ];
+      // A discovered link is requested exactly as written, so these carry the household themselves.
+    ].map(path => `/h/1${path}`);
 
     for (const language of ['de', 'en']) {
       await setLanguage(language);
@@ -132,7 +133,7 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       async function fetchFollowing(start, at) {
         let path = start;
         for (let hop = 0; hop < 5; hop += 1) {
-          const res = await call(path, { jwt });
+          const res = await bare(path, { jwt });
           if (res.status < 300 || res.status >= 400) return { res, path };
           const to = res.headers.location;
           if (!to || !/^\/(?![/\\])/.test(to)) {
@@ -168,6 +169,8 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
         if (!followed) { reached.set(path, { status: 'bad redirect' }); continue; }
         const { res } = followed;
         reached.set(path, { status: res.status, from, via });
+        // A link in a page points at the page itself. One that is answered with a redirect only works by luck: the old unprefixed paths still lead to a household.
+        if (followed.path !== path && ['<a href>', 'data-next'].includes(via)) problems.push(`${at}: ${path} is a redirect to ${followed.path}, not the address of a page`);
         if (res.status !== 200) {
           problems.push(`${at}: GET ${path} answers ${res.status}${path === followed.path ? '' : ` (after redirect to ${followed.path})`}`);
           continue;
@@ -230,7 +233,7 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
 });
 
 test('a page of the app is reached from `/` by links alone', async () => {
-  await withHome(async ({ call, members }) => {
+  await withHome(async ({ call, bare, members }) => {
     const send = (method, path, body) => call(path, { method, jwt, body });
     members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
@@ -242,7 +245,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     const patterns = new Set();
     while (queue.length) {
       const path = queue.shift();
-      const res = await call(path, { jwt });
+      const res = await bare(path, { jwt });
       if (res.status !== 200 || !/^text\/html/.test(res.headers['content-type'] ?? '')) continue;
       for (const { via, value } of pointsAt(res.body)) {
         if (via !== '<a href>' || value.startsWith('#')) continue;

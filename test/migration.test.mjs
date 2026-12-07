@@ -166,6 +166,25 @@ test('the administrator is the lowest active member with a sign-in', () => {
   assert.deepEqual(roles({ lucaActive: 0 }), ['member', 'admin', 'member'], 'the lowest id is inactive');
 });
 
+test('a 0.2.1 database in which nobody has a sign-in has no administrator, still opens, and a founder starts a household of their own', () => withDir(dir => {
+  const old = version2(dir);
+  old.run('DELETE FROM member_email');
+  old.close();
+  const db = openDatabase(dir);
+  try {
+    assert.deepEqual(db.all("SELECT id FROM member WHERE role = 'admin'"), [], 'nobody to choose');
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    assert.deepEqual(stores.householdIds(), [1]);
+    assert.deepEqual(stores.forHousehold(1).ledger.check(), []);
+    assert.deepEqual(stores.access.memberships('luca@example.com'), []);
+    const made = stores.access.createHousehold({ email: 'luca@example.com', household: 'Example_Flat', name: 'Luca', short: 'LU', language: 'en' }, new Date('2026-12-05T14:05:09Z'));
+    assert.deepEqual(stores.access.memberships('luca@example.com').map(row => [row.household, row.role]), [[made.household, 'admin']]);
+    assert.equal(stores.access.membership('luca@example.com', made.household).member.id, made.member);
+  } finally {
+    db.close();
+  }
+}));
+
 test('a household row without members is dropped, members without a household row get household 1', () => {
   withDir(dir => {
     const old = openDatabase(dir, MIGRATIONS.slice(0, 2));
@@ -270,6 +289,43 @@ test('the household triggers refuse a row that points across households, directl
     // The same address in two households is fine; twice in one is not.
     assert.doesNotThrow(() => db.run("INSERT INTO member_email (household_id, email, member_id) VALUES (2, 'x@example.com', 3)"));
     assert.match(thrown(() => db.run("INSERT INTO member_email (household_id, email, member_id) VALUES (2, 'x@example.com', 4)")).message, /UNIQUE/);
+  } finally {
+    db.close();
+  }
+}));
+
+test('the household triggers also hold on an UPDATE, and for the author and the history, directly in SQL', () => withDir(dir => {
+  const db = twoHouseholds(dir);
+  try {
+    const expense = db.run("INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, created_at) VALUES (1, 5, 'x', '2026-11-03', 'other', 1, '{}', 'now')").lastInsertRowid;
+    db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, 1, 5)', expense);
+    assert.match(thrown(() => db.run('UPDATE share SET member_id = 3 WHERE expense_id = ?', expense)).message, /share is for a member of another household/, 'a share moved to another household');
+    assert.doesNotThrow(() => db.run('UPDATE share SET member_id = 2 WHERE expense_id = ?', expense), 'inside the household it may move');
+    assert.doesNotThrow(() => db.run('UPDATE share SET amount = 6 WHERE expense_id = ?', expense));
+
+    db.run("INSERT INTO carry (household_id, month, member_id, amount, source) VALUES (1, '2026-11', 1, 5, 'start')");
+    assert.match(thrown(() => db.run("UPDATE carry SET household_id = 2 WHERE member_id = 1")).message, /carry is for a member of another household/, 'a carry moved to another household');
+    assert.match(thrown(() => db.run("UPDATE carry SET member_id = 3 WHERE member_id = 1")).message, /carry is for a member of another household/, 'a carry given to another household\'s member');
+    assert.doesNotThrow(() => db.run('UPDATE carry SET amount = 9 WHERE member_id = 1'), 'an amount may change');
+
+    const insertExpense = by => db.run("INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, created_by, created_at) VALUES (1, 5, 'x', '2026-11-03', 'other', 1, '{}', ?, 'now')", by);
+    assert.match(thrown(() => insertExpense(3)).message, /author is in another household/, 'an expense written by another household\'s member');
+    assert.doesNotThrow(() => insertExpense(2));
+    assert.doesNotThrow(() => insertExpense(null), 'the system has no author');
+    assert.match(thrown(() => db.run('UPDATE expense SET created_by = 3 WHERE id = ?', expense)).message, /author is in another household/);
+
+    const insertSettlement = by => db.run("INSERT INTO settlement (household_id, from_member, to_member, amount, day, way, created_by, created_at) VALUES (1, 1, 2, 5, '2026-11-03', 'cash', ?, 'now')", by);
+    assert.match(thrown(() => insertSettlement(3)).message, /author is in another household/, 'a settlement written by another household\'s member');
+    const payment = insertSettlement(1).lastInsertRowid;
+    assert.doesNotThrow(() => insertSettlement(null));
+    assert.match(thrown(() => db.run('UPDATE settlement SET created_by = 3 WHERE id = ?', payment)).message, /author is in another household/);
+
+    const history = (household, by) => db.run("INSERT INTO op (household_id, at, member_id, entity, entity_id, action) VALUES (?, 't', ?, 'expense', 1, 'create')", household, by);
+    assert.match(thrown(() => history(9, null)).message, /history needs a household/, 'a household that does not exist');
+    assert.match(thrown(() => history(1, 3)).message, /history actor is in another household/, 'an actor of another household');
+    assert.doesNotThrow(() => history(1, 1));
+    assert.doesNotThrow(() => history(1, null), 'the system');
+    assert.doesNotThrow(() => history(1, 4242), 'a person who is gone stays valid: no foreign key, on purpose');
   } finally {
     db.close();
   }

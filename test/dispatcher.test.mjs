@@ -648,3 +648,20 @@ test('every answer of every route carries the headers of send(), with the same p
     }
   }, { routes });
 });
+
+test('a member deactivated while their body is still arriving does not write', () => {
+  const { ran, routes } = probes();
+  return withHome(async ({ port, members, db }) => {
+    const luca = await members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
+    const mara = await members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'de' });
+    const headers = { 'cf-access-jwt-assertion': token({ email: MARA }), 'sec-fetch-site': 'same-origin', origin: ORIGIN, 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/json', 'content-length': '2' };
+    // The member passes the lookup, then the administrator deactivates them, then the body ends.
+    const pending = raw(port, { method: 'POST', target: '/h/1/api/echo', headers, pieces: ['{', '}'], gap: 300 });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    members.setActive(mara.id, { active: false, version: mara.version }, { by: luca.id, now: new Date('2026-12-05T14:05:09Z') });
+    assert.equal(db.get('SELECT active FROM member WHERE id = ?', mara.id).active, 0);
+    const res = await pending;
+    assert.equal(res.status, 404, 'the sign-in is looked at again once the body is in');
+    assert.deepEqual(ran, [], 'no handler ran');
+  }, { routes });
+});
