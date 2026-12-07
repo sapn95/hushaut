@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LUCA, MARA, NORA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
+import { raw } from './fixtures/raw.mjs';
 import { NOW, thrown, withLedger } from './fixtures/ledger.mjs';
 import { asBody, jpeg, png, webp } from './fixtures/picture.mjs';
 import { PICTURE_MAX, sniffImage } from '../src/store/pictures.mjs';
@@ -89,6 +90,8 @@ test('routes: upload, show with the ETag, and answer 304 to the same one; the ad
   const again = await call('/members/1/picture', { headers: { 'if-none-match': got.headers.etag } });
   assert.equal(again.status, 304);
   assert.equal(again.raw.length, 0);
+  assert.equal('content-length' in again.headers, false, 'a 304 has no body and names no length');
+  assert.equal(got.headers['content-length'], String(png().length), 'the 200 keeps its length');
   const versioned = await call(`/members/1/picture?v=${picture}`);
   assert.equal(versioned.headers['cache-control'], 'private, max-age=31536000, immutable');
   assert.equal((await call('/members/1/picture?v=other')).headers['cache-control'], 'private, no-cache', 'a version that is not the digest is not cached for good');
@@ -167,4 +170,41 @@ test('the log holds no picture, no size, no type', () => withHome(async ({ call,
   const all = lines.join('\n');
   assert.equal(all.includes(png().toString('base64').slice(0, 20)), false);
   assert.equal(/image\/png|\bbytes\b/.test(all), false);
+}));
+
+test('routes: the picture is sent as a file that can never run as a page', () => withHome(async ({ call, members }) => {
+  people(members);
+  await call('/api/picture', { method: 'PUT', body: asBody(jpeg()) });
+  const got = await call('/members/1/picture');
+  assert.equal(got.headers['x-content-type-options'], 'nosniff');
+  assert.equal(got.headers['content-type'], 'image/jpeg', 'the type comes from the bytes');
+  assert.match(got.headers['content-disposition'], /^attachment/);
+  assert.match(got.headers['content-security-policy'], /^default-src 'none'; sandbox$/);
+}));
+
+test('routes: a person of another household can neither set, remove nor read a picture here, and nothing changes', () => withHome(async ({ call, bare, members, stores, db }) => {
+  people(members);
+  await call('/api/picture', { method: 'PUT', body: asBody(jpeg()) });
+  stores.access.createHousehold({ email: NORA, household: 'Other', name: 'Nora', short: 'NO', language: 'de' }, NOW);
+  // Nora is the administrator of household 2, which does not help her in household 1.
+  const nora = (path, method, body) => bare(path, { method, body, jwt: NORA_JWT() });
+  assert.equal((await nora('/h/1/api/picture', 'PUT', asBody(png()))).status, 404);
+  assert.equal((await nora('/h/1/api/picture', 'DELETE', {})).status, 404);
+  assert.equal((await nora('/h/1/api/members/1/picture', 'DELETE', {})).status, 404);
+  assert.equal((await nora('/h/1/members/1/picture', 'GET')).status, 404);
+  // Her own household cannot be pointed at a member of household 1 either.
+  assert.equal((await nora('/h/2/api/members/1/picture', 'DELETE', {})).status, 404);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM member_picture').n, 1);
+  assert.equal(db.get('SELECT type FROM member_picture').type, 'image/jpeg');
+}));
+
+test('routes: a picture upload that grows past its limit without a content-length is stopped at the limit, not buffered', () => withHome(async ({ members, port }) => {
+  people(members);
+  const headers = { 'cf-access-jwt-assertion': token({ email: LUCA }), 'sec-fetch-site': 'same-origin', origin: 'https://hushaut.example.com', 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/json', 'transfer-encoding': 'chunked' };
+  const piece = size => `${size.toString(16)}\r\n${'A'.repeat(size)}\r\n`;
+  // Forty pieces of 64 KiB: far past the limit of the route, sent as a stream of blanks inside a JSON string.
+  const pieces = ['2\r\n{"\r\n', ...Array.from({ length: 40 }, () => piece(65536)), '0\r\n\r\n'];
+  const res = await raw(port, { method: 'PUT', target: '/h/1/api/picture', headers, pieces, gap: 0, wait: 3000 });
+  assert.equal(res.status, 413);
+  assert.equal(res.headers.connection, 'close');
 }));

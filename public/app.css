@@ -1255,6 +1255,8 @@ a.step-link:hover { background: var(--bg); color: inherit; }
   .app-wide .cal-layout { grid-template-columns: minmax(0, 1fr) 16rem; gap: 1.25rem; }
   .app-wide .cal-cell { padding: 6px 4px; }
   .app-wide .cal-chip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
+  /* Every piece is as tall as three lines, a spacer and a continuation piece too. The pieces of a bar in one slot sit in different cells, so with unequal heights they would not meet and the slots below would drift out of line from day to day. */
+  .app-wide .cal-chip { min-height: calc(3 * 1.4em + 2px); }
 }
 
 /* ---- repeating entries, periods and the year view ------------------------- */

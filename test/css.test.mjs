@@ -255,6 +255,7 @@ test('the calendar month page is wide on a wide screen, and a page that does not
   assert.match(wide, /\.app-wide \.top, \.app-wide main \{ max-width: 110rem; \}/);
   assert.match(wide, /\.app-wide \.cal-layout \{ grid-template-columns: minmax\(0, 1fr\) 16rem;/);
   assert.match(wide, /\.app-wide \.cal-chip \{[^}]*-webkit-line-clamp: 3/);
+  assert.match(wide, /\.app-wide \.cal-chip \{ min-height: calc\(3 \* 1\.4em \+ 2px\); \}/, 'every chip, a spacer and a continuation piece too, is three lines tall, so the pieces of a bar meet');
   assert.equal(CSS.split('.app-wide').length > 1 && !/^\s*main \{[^}]*110rem/m.test(CSS), true, 'only the class widens the page');
 });
 

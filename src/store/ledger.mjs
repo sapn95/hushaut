@@ -204,11 +204,14 @@ export function createLedger(db, { householdId, timeZone }) {
       // A period expense is not recomputed: a member's stay may have been
       // corrected since, and saving the expense again is what recalculates it.
       // What must hold is that its shares say their days, and a plain one's do not.
-      if (row.period_from !== null || have.some(share => share.days !== null)) {
-        if (have.some(share => (share.days === null) !== (row.period_from === null))) problems.push({ problem: 'period_days', id: row.id });
+      // A fixed split with a period is the exception: its amounts are typed for the whole period, so its shares have no days, and its amounts are checked like a plain one's.
+      const split = JSON.parse(row.split);
+      const weighed = row.period_from !== null && split.mode !== 'fixed';
+      if (weighed || have.some(share => share.days !== null)) {
+        if (have.some(share => (share.days !== null) !== weighed)) problems.push({ problem: 'period_days', id: row.id });
         continue;
       }
-      const want = computeShares({ amount: row.amount, paidBy: row.paid_by, split: JSON.parse(row.split) });
+      const want = computeShares({ amount: row.amount, paidBy: row.paid_by, split });
       const plain = have.map(share => ({ member: share.member, amount: share.amount }));
       if (!unbalanced.has(row.id) && (!want.ok || JSON.stringify(want.shares) !== JSON.stringify(plain))) problems.push({ problem: 'shares_differ_from_split', id: row.id });
     }

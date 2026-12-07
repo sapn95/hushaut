@@ -167,3 +167,12 @@ test('the worker file never answers a page load from the cache: its only cache l
   assert.equal([...navigate.matchAll(/caches\.match\(/g)].length, 1);
   assert.doesNotMatch(navigate, /match\(request\)/);
 });
+
+test('a picture is never kept by the worker, so none outlives a sign-out; the page that shows it is not kept either', async () => {
+  const worker = loadWorker();
+  for (const path of ['/h/1/members/2/picture', '/h/1/members/2/picture?v=0123456789abcdef', '/h/1/api/picture']) {
+    assert.equal(await worker.fetchEvent(path), undefined, `${path} goes to the browser's own network handling`);
+  }
+  assert.deepEqual(worker.fetched, []);
+  assert.equal([...worker.stores.values()].reduce((n, s) => n + s.size, 0), 0);
+});

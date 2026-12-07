@@ -117,3 +117,27 @@ test('a standing order has no month of its own, and a bad value names its field'
   const weekend = thrown(() => make(env, { ...RENT, weekend: 'friday' }));
   assert.deepEqual([weekend.field, weekend.key], ['weekend', 'error.repeat.weekend']);
 }));
+
+test('the check accepts a fixed split with a period: its shares have no days, and a share with days on it is still reported', () => withLedger(env => {
+  const { id } = env.expense({ amount: 77700, category: 'fixed', period: { from: '2026-04-05', to: '2027-04-04' }, split: { mode: 'fixed', members: [1, 2], fixed: { 1: 10000 }, rest: 2 } });
+  assert.deepEqual(env.stores.ledger.check(), [], 'a fixed split with a period is whole');
+  // A weighed split without days on its shares is the problem the check is for, and so is a fixed one that has days.
+  env.db.run('UPDATE share SET days = 5, stay_in = NULL, stay_out = NULL WHERE expense_id = ?', id);
+  assert.deepEqual(env.stores.ledger.check(), [{ problem: 'period_days', id }]);
+}));
+
+test('the year view counts a rent once: booked on the shifted day, then the rule changed, in the week before or after', () => withLedger(env => {
+  // 2026-12-05 is a Saturday: "before" books on Friday the 4th, "after" on Monday the 7th, in the next week.
+  const entry = make(env, { ...RENT, split: { mode: 'equal', members: [1, 2] }, period_of: undefined, first_day: '2026-12-01', day_of_month: 5, weekend: 'before' }).entry;
+  const rents = (now, year = 2026) => env.stores.ledger.yearView(year, { now: at(now) }).months.reduce((sum, m) => sum + m.members[0].paid, 0);
+  // Booked on the 4th: the 5th is the same rent and is not projected again; January to December follow as projections.
+  env.stores.repeating.bookDue(system('2026-12-04'));
+  assert.equal(rents('2026-12-04'), 200000, 'one rent in December, nothing else in 2026');
+  assert.equal(rents('2026-12-04', 2027), 12 * 200000, 'twelve projected rents in 2027');
+  for (const rule of ['after', 'on', 'before']) {
+    env.stores.repeating.update(entry.id, { version: env.stores.repeating.get(entry.id).version, weekend: rule }, env.ctx(1));
+    env.stores.repeating.bookDue(system('2026-12-09'));
+    assert.equal(env.db.get('SELECT COUNT(*) AS n FROM expense WHERE repeating_id = ?', entry.id).n, 1, `${rule}: not booked twice`);
+    assert.equal(rents('2026-12-09'), 200000, `${rule}: the booked rent is not projected again`);
+  }
+}));

@@ -694,6 +694,16 @@ test('a 0.5.0 database (version 5) upgrades to rent paid ahead, the weekend rule
     assert.equal(home.repeating.get(1).weekend, 'on');
     assert.equal(home.members.get(1).picture, null);
     assert.deepEqual(home.ledger.check(), []);
+    // The entry has its booking of 25 November and its next due day is the 25th of December, as in 0.5.0.
+    assert.deepEqual([home.repeating.get(1).booked, home.repeating.get(1).next_due], [1, '2026-12-25']);
+    // Booking after the upgrade adds exactly the next due day, on its own day and without a period, and then nothing more.
+    const system = new Date('2026-12-26T12:00:00Z');
+    assert.deepEqual(home.repeating.bookDue({ by: null, now: system }).booked.map(b => b.due_day), ['2026-12-25']);
+    assert.deepEqual(home.repeating.bookDue({ by: null, now: system }).booked, []);
+    assert.deepEqual(db.all('SELECT due_day, day, period_from, period_to FROM expense WHERE repeating_id = 1 ORDER BY due_day'), [
+      { due_day: '2026-11-25', day: '2026-11-25', period_from: null, period_to: null },
+      { due_day: '2026-12-25', day: '2026-12-25', period_from: null, period_to: null },
+    ]);
   } finally {
     db.close();
   }
