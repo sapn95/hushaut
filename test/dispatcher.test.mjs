@@ -9,6 +9,7 @@ import { LUCA, MARA, NORA, ORIGIN, startBody, withApp, withHome } from './fixtur
 import { raw } from './fixtures/raw.mjs';
 import { token } from './fixtures/access.mjs';
 import { buildTable } from '../src/web/router.mjs';
+import { SHARE_PATH } from '../src/web/server.mjs';
 import { ROUTES } from '../src/web/routes/index.mjs';
 import { download, json, page, redirect } from '../src/web/answers.mjs';
 import de from '../src/i18n/de.mjs';
@@ -95,7 +96,8 @@ test('a write is refused unless it comes from this site and carries x-requested-
       for (const method of methods) {
         for (const { name, options } of variants) {
           const res = await call(path, { method, body: startBody({ short: 'zz' }), ...options });
-          assert.equal(res.status, 403, `${method} ${route.scope} ${path} (${name})`);
+          // The share target is the one named exception: it reads nothing and changes nothing, so it answers a redirect (see share.test.mjs).
+          assert.equal(res.status, method === 'POST' && path === SHARE_PATH ? 303 : 403, `${method} ${route.scope} ${path} (${name})`);
           assertHeaders(res, `${method} ${path} (${name})`);
           walked += 1;
         }

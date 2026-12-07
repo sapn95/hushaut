@@ -11,6 +11,7 @@ import { appPage, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, field, leader, peoplePath } from './parts.mjs';
 import { categoryText } from './expenses.mjs';
 import { scheduleCard } from './repeating-parts.mjs';
+import { scanBox, scanCard } from './scan.mjs';
 
 /** The texts the script shows, as the data attributes of the form (`data-msg-*` and `data-t-*`). */
 function textAttrs(language) {
@@ -224,7 +225,7 @@ ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
  * The form page. `expense` is the stored expense for an edit, or undefined
  * for a new one. `members` is every member (`stores.members.list()`).
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '' }) {
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null }) {
   const editing = Boolean(expense);
   const title = t(language, editing ? 'expenses.edit_title' : 'expenses.new_title');
   return appPage({
@@ -235,8 +236,11 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
     current: editing ? 'expenses' : 'new',
     exact: !editing,
     header: { title, back: editing ? `/expenses/${expense.id}` : '/expenses' },
-    body: expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base }),
-    script: 'expense-form.js',
+    // A new expense can be filled from a bill: the buttons above the form, the read-only box under it, and a script of its own that only writes into the form's fields.
+    body: editing
+      ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base })
+      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base })}\n${scanBox({ language })}`,
+    script: editing ? 'expense-form.js' : ['expense-form.js', 'scan.js'],
     nav,
   });
 }

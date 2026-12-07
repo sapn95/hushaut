@@ -49,6 +49,16 @@ browser, as an installed app, and in a desktop browser.
   database and only for JPEG, PNG and WebP, and the picture replaces the
   initials everywhere. An administrator can remove anybody's picture but not
   set one. The export says whether a person has a picture and does not hold it.
+- Reading a bill (0.8.0, new expense): a button "Scan bill" opens the camera
+  and reads a Swiss QR-bill, "Choose photo" reads one from a picture. The
+  amount (CHF only), the purpose (payee and message) and today's day go into
+  the form, and a box under it shows payee, IBAN and reference to compare with
+  the paper. Nothing is booked until you tap Save, and nothing leaves the
+  device. See "Reading a bill and sharing to hushaut".
+- Sharing to hushaut (0.8.0): in the installed app on Android, a picture or a
+  PDF of a bill can be shared to hushaut from another app. It opens the form
+  for a new expense, which reads a QR code in the picture and otherwise takes
+  the shared title or text as the purpose.
 - Budgets (0.7.0, More, Budgets): a monthly amount in CHF per category, set
   by any member, for the categories that need one. A budget holds from a month
   on, until it is changed, so a raise in March does not rewrite January. The
@@ -339,6 +349,64 @@ outside the public registry and personal commit identities.
 `AGENTS.md` has the conventions and a map of the code. Decisions are in
 `docs/adr/`.
 
+## Reading a bill and sharing to hushaut
+
+Both ways only fill in the form for a new expense. The person looks at it and
+saves. Nothing is booked without a tap.
+
+**Scanning a QR-bill.** The new-expense page has "Scan bill" (the rear camera
+in a small view, which looks for a QR code until it finds a bill) and "Choose
+photo" (a picture from the camera or the gallery). Both use the browser's own
+`BarcodeDetector`, so there is no library and no polyfill. A browser without it
+(Safari, Firefox) does not get the buttons and the page says that it cannot
+read codes. It works in Chrome on Android and in desktop Chrome on macOS.
+The camera needs HTTPS, which Access in front of the app gives it, or localhost.
+
+The payload is read by `public/lib/qrbill.js`: the Swiss Payment Standard
+("SPC", version 02xx). It is refused as "not a Swiss QR-bill", with the reason,
+unless the header, the number of lines, the check digits of the IBAN (Swiss or
+Liechtenstein), the currency (CHF or EUR), the amount (at most two decimals, at
+most 999999999.99), the address of the payee and the reference fit. What goes
+into the form: the amount only for CHF (a bill in EUR leaves it empty and says
+why), the purpose (payee, then the message, within 80 characters) and today's
+day. Category and split stay as the form has them. The payee, the IBAN and the
+reference are shown in a box under the form and are not stored.
+
+The camera stops as soon as a bill is read, when "Close" is tapped and when the
+page is hidden or left. The image and the code never leave the device: the
+script makes no request, and a test checks it.
+
+The server sends `Permissions-Policy: camera=(self), microphone=(), geolocation=(),
+payment=(), usb=()` with every answer. The camera is for the app's own pages and
+for nothing else, and the other features the app never uses are off. The
+Content-Security-Policy did not change: a camera needs none, and the preview of
+a shared picture is a canvas.
+
+**Sharing to hushaut.** The web app manifest has a `share_target`: a POST of a
+multipart form to `/share` with `title`, `text`, `url` and `files` (pictures and
+PDFs). On Android, an installed web app then shows up in the share sheet of
+other apps. The manifest is one for the whole installation, so the target has no
+household in it, like `start_url`. `/share` picks the household as `/` does:
+the only one, or the one the hint cookie names, else the page "Your households".
+
+The service worker takes that POST on the device. It keeps the first picture or
+PDF (at most 25 MiB) and the words in a cache of its own and answers 303 to
+`/share?shared=1`, which the server turns into the form with a marker. The
+server never receives the file. On the form, the picture is read for a QR code
+as above and shown as a small preview. For a PDF, or when there is no code, the
+page says "No QR code found, please type in the amount" and takes the shared
+title or text as the purpose. A plain amount in the shared text ("CHF 45.90")
+fills the amount only when exactly one clear sum is named. The hand-over is
+deleted when the page has read it, and any hand-over older than ten minutes is
+deleted when the worker starts and on the next visit of the page.
+
+Where there is no worker for the POST (the app is not installed, or another
+browser shares), `POST /share` and `GET /share` redirect to the form with a line
+that says what works. The POST body is not read. A shared item cannot be read in
+a browser that does not support the share target (iOS, desktop). With several
+households and no hint cookie yet, the shared item lands on the choice page and
+is kept for ten minutes, but the form is not opened.
+
 ## The picture of the sign-in account
 
 With `SIGNIN_PICTURE=1` a member can have the picture of the account they sign
@@ -423,7 +491,12 @@ provider is asked once a day and not on every page.
 - The token and the dump cross the cluster in plain HTTP. The token stops a
   caller that can only connect. Whoever can capture packets on the app's node
   reads both.
-- The Content-Security-Policy allows no inline script or style.
+- The Content-Security-Policy allows no inline script or style. The
+  Permissions-Policy allows the camera for the app itself and switches off the
+  microphone, location, payment and USB.
+- `POST /share`, the target of "Share to hushaut", is the one write that needs
+  no `X-Requested-With`, because a browser cannot add it. It is behind Access,
+  never reads its body and only redirects.
 - Budgets are the household's, as the bookings are: any member reads and sets
   them, and a stale version is refused (409), per category.
 - Refusals are logged with method, path and reason. Never with a token or an
@@ -434,7 +507,9 @@ provider is asked once a day and not on every page.
 ## Privacy
 
 There is no telemetry and no third-party request from the browser: fonts are
-served from the app. The server fetches Cloudflare's public keys and nothing
+served from the app. A bill that is scanned, chosen or shared stays on the
+device: the picture and the code are read by the browser and the server gets
+nothing but what is saved with the expense. The server fetches Cloudflare's public keys and nothing
 else, unless the option `SIGNIN_PICTURE=1` is on (see "The picture of the
 sign-in account"). Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
 that household's sign-in addresses and nobody else's. The example backup job copies it

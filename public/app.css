@@ -1324,3 +1324,18 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 .year-table .is-planned { font-style: italic; }
 .year-table tfoot th, .year-table tfoot td { border-top: 1.5px solid var(--ink); border-bottom: 0; font-weight: 700; }
 .table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- reading a bill: the buttons above the new-expense form, the box under it ---- */
+
+.scan[hidden], .scan-box[hidden], .scan-buttons[hidden], .scan-view[hidden], .scan-shared[hidden], .scan-message[hidden], .scan-preview[hidden] { display: none; }
+.scan-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.scan-buttons .btn { flex: 1 1 140px; }
+.scan-view { display: flex; flex-direction: column; gap: 10px; }
+.scan-video { width: 100%; max-height: 18rem; object-fit: cover; border-radius: 10px; background: var(--ink); }
+.scan-shared { display: flex; align-items: center; gap: 12px; }
+.scan-preview { max-width: 160px; height: auto; border-radius: 6px; border: 1.5px solid var(--line); }
+.scan-message { margin: 0; font-weight: 600; }
+.scan-list { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.scan-row { display: flex; flex-direction: column; gap: 2px; }
+.scan-row dt { font-size: 0.8125rem; color: var(--muted); }
+.scan-row dd { margin: 0; overflow-wrap: anywhere; }

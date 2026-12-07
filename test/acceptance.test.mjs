@@ -239,7 +239,7 @@ const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/h
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
 /** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs. */
-const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/budgets', '/members/:id/picture'];
+const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/budgets', '/members/:id/picture', '/share'];
 
 test('this file visits every GET route of the app', () => {
   const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);

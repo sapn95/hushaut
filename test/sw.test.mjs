@@ -32,6 +32,7 @@ function loadWorker({ network = async () => new Response('from the network'), ve
   const caches = {
     open: async name => { refuse('open'); return openCache(name); },
     keys: async () => [...stores.keys()],
+    has: async name => stores.has(name),
     delete: async name => stores.delete(name),
     match: async request => {
       for (const store of stores.values()) if (store.has(absolute(request))) return store.get(absolute(request)).clone();
@@ -49,7 +50,7 @@ function loadWorker({ network = async () => new Response('from the network'), ve
     fetched.push(typeof request === 'string' ? request : request.url);
     return network(typeof request === 'string' ? request : request.url);
   };
-  runInNewContext(`const VERSION = ${JSON.stringify(version)};\n${SOURCE}`, { self, caches, fetch: tracked, Response, URL });
+  runInNewContext(`const VERSION = ${JSON.stringify(version)};\n${SOURCE}`, { self, caches, fetch: tracked, Response, URL, Date });
 
   /** Fires an event; resolves with what the worker answered, or `undefined` when it did not respond. */
   const dispatch = async (type, event) => {
@@ -59,7 +60,7 @@ function loadWorker({ network = async () => new Response('from the network'), ve
     await Promise.all(waits);
     return answer === undefined ? undefined : answer;
   };
-  const fetchEvent = (path, { method = 'GET', mode = 'no-cors', origin = ORIGIN } = {}) => dispatch('fetch', { request: { method, mode, url: `${origin}${path}` } });
+  const fetchEvent = (path, { method = 'GET', mode = 'no-cors', origin = ORIGIN, formData, site } = {}) => dispatch('fetch', { request: { method, mode, url: `${origin}${path}`, formData, headers: { get: name => (name === 'sec-fetch-site' ? site ?? null : null) } } });
   return { stores, fetched, dispatch, fetchEvent, caches };
 }
 
@@ -175,4 +176,121 @@ test('a picture is never kept by the worker, so none outlives a sign-out; the pa
   }
   assert.deepEqual(worker.fetched, []);
   assert.equal([...worker.stores.values()].reduce((n, s) => n + s.size, 0), 0);
+});
+
+// ---------------------------------------------------------------------------
+// Sharing to the app: the worker takes the POST of the share target.
+
+const SHARE_CACHE = 'handover-share';
+const META = 'https://handover.invalid/meta';
+const FILE = 'https://handover.invalid/file';
+
+/** A form as the worker reads it: `get` and `getAll` by name. */
+const sharedForm = fields => ({ get: name => fields[name]?.[0] ?? null, getAll: name => fields[name] ?? [] });
+/** A file the way the browser hands it over: a Blob with a name. */
+const sharedFile = (parts, { type = 'image/png', name = 'Example_bill.png' } = {}) => Object.assign(new Blob(parts, { type }), { name });
+
+test('a share is taken on the device: the file and the words are kept for this hand-over, and the answer is a 303 to /share with the marker', async () => {
+  const worker = loadWorker();
+  const answer = await (await worker.fetchEvent('/share', { method: 'POST', mode: 'navigate', formData: async () => sharedForm({ title: ['Example_Shop'], text: ['Total CHF 45.90'], files: [sharedFile(['png bytes'])] }) }));
+  assert.equal(answer.status, 303);
+  assert.equal(answer.headers.get('location'), `${ORIGIN}/share?shared=1`);
+  assert.deepEqual(worker.fetched, [], 'nothing went to the network');
+  const cache = worker.stores.get(SHARE_CACHE);
+  assert.deepEqual([...cache.keys()].sort(), [FILE, META]);
+  const meta = await cache.get(META).json();
+  assert.deepEqual({ ...meta, at: typeof meta.at }, { at: 'number', title: 'Example_Shop', text: 'Total CHF 45.90', file: { name: 'Example_bill.png', type: 'image/png', size: 9 } });
+  assert.equal(await cache.get(FILE).text(), 'png bytes');
+  assert.equal([...worker.stores.keys()].filter(k => k.startsWith('hushaut-')).length, 0, 'the hand-over is not in the cache of a version');
+});
+
+test('a form posted from another site is not kept, and the answer says nothing was handed over', async () => {
+  for (const site of ['cross-site', 'same-site']) {
+    const worker = loadWorker();
+    const answer = await worker.fetchEvent('/share', { method: 'POST', site, formData: async () => sharedForm({ title: ['Example_Shop'], text: ['CHF 245.50'] }) });
+    assert.equal(answer.status, 303, site);
+    assert.equal(answer.headers.get('location'), `${ORIGIN}/share?shared=none`, site);
+    assert.equal(worker.stores.has(SHARE_CACHE), false, site);
+  }
+  const own = loadWorker();
+  const answer = await own.fetchEvent('/share', { method: 'POST', site: 'none', formData: async () => sharedForm({ title: ['x'] }) });
+  assert.equal(answer.headers.get('location'), `${ORIGIN}/share?shared=1`, 'a share the system started is kept');
+});
+
+test('a share replaces the one before it, takes only a picture or a PDF, and never a file over the size limit', async () => {
+  const worker = loadWorker();
+  const share = fields => worker.fetchEvent('/share', { method: 'POST', formData: async () => sharedForm(fields) });
+  await (await share({ title: ['first'], files: [sharedFile(['a'])] }));
+  await (await share({ title: ['second'], files: [sharedFile(['x'], { type: 'text/html', name: 'page.html' }), sharedFile(['pdf'], { type: 'application/pdf', name: 'bill.pdf' })] }));
+  const cache = worker.stores.get(SHARE_CACHE);
+  const meta = await cache.get(META).json();
+  assert.equal(meta.title, 'second');
+  assert.deepEqual(meta.file, { name: 'bill.pdf', type: 'application/pdf', size: 3 });
+  assert.equal(await cache.get(FILE).text(), 'pdf');
+  const big = { size: 26 * 1024 * 1024, type: 'image/png', name: 'big.png' };
+  await (await share({ files: [big] }));
+  const only = worker.stores.get(SHARE_CACHE);
+  assert.equal((await only.get(META).json()).file, null, 'too large: the words are kept, the file is not');
+  assert.equal(only.has(FILE), false);
+  await (await share({ text: ['x'.repeat(900)] }));
+  assert.equal((await worker.stores.get(SHARE_CACHE).get(META).json()).text.length, 500);
+});
+
+test('a share the browser or the cache refuses still ends in the redirect, and leaves nothing behind', async () => {
+  const unreadable = loadWorker();
+  const answer = await (await unreadable.fetchEvent('/share', { method: 'POST', formData: async () => { throw new TypeError('not a form'); } }));
+  assert.equal(answer.status, 303);
+  assert.equal(unreadable.stores.has(SHARE_CACHE), false);
+  const refused = loadWorker({ refused: ['open'] });
+  const second = await (await refused.fetchEvent('/share', { method: 'POST', formData: async () => sharedForm({ title: ['x'] }) }));
+  assert.equal(second.status, 303);
+});
+
+test('only a POST of this site to /share is the worker\'s: a GET, another path, another site and another method are left alone', async () => {
+  const worker = loadWorker();
+  const form = async () => sharedForm({});
+  for (const [path, options] of [
+    ['/share/', { method: 'POST' }], ['/h/1/share', { method: 'POST' }], ['/shared', { method: 'POST' }],
+    ['/share', { method: 'POST', origin: 'https://other.example.com' }], ['/share', { method: 'PUT' }], ['/api/expenses', { method: 'POST' }],
+  ]) {
+    assert.equal(await worker.fetchEvent(path, { formData: form, ...options }), undefined, `${options.method} ${path}`);
+  }
+  assert.equal(worker.stores.has(SHARE_CACHE), false);
+  // The redirect that follows the share is an ordinary page load: the network answers it.
+  assert.equal(await (await worker.fetchEvent('/share?shared=1', { mode: 'navigate' })).text(), 'from the network');
+});
+
+test('a hand-over nobody collected is deleted when the worker starts and when a version takes over, a fresh one is not', async () => {
+  const stale = loadWorker();
+  const old = await stale.caches.open(SHARE_CACHE);
+  await old.put(META, new Response(JSON.stringify({ at: Date.now() - 11 * 60 * 1000, title: '', text: '', file: null })));
+  await stale.dispatch('activate', {});
+  assert.equal(stale.stores.has(SHARE_CACHE), false);
+  const young = loadWorker();
+  await (await young.caches.open(SHARE_CACHE)).put(META, new Response(JSON.stringify({ at: Date.now() - 60 * 1000 })));
+  await young.dispatch('activate', {});
+  assert.equal(young.stores.has(SHARE_CACHE), true);
+  const odd = loadWorker();
+  await (await odd.caches.open(SHARE_CACHE)).put(META, new Response('not json'));
+  await odd.dispatch('activate', {});
+  assert.equal(odd.stores.has(SHARE_CACHE), false, 'an entry that cannot be read is dropped');
+  const none = loadWorker();
+  await (await none.caches.open(SHARE_CACHE)).put(FILE, new Response('x'));
+  await none.dispatch('activate', {});
+  assert.equal(none.stores.has(SHARE_CACHE), false, 'a file without its description counts as nothing');
+});
+
+test('the old versions are cleaned up without touching the hand-over, and the worker\'s names are the ones the page reads', async () => {
+  const worker = loadWorker();
+  await (await worker.caches.open(SHARE_CACHE)).put(META, new Response(JSON.stringify({ at: Date.now() })));
+  await worker.caches.open('hushaut-0.1.0');
+  await worker.dispatch('activate', {});
+  assert.ok(worker.stores.has(SHARE_CACHE));
+  assert.ok(!worker.stores.has('hushaut-0.1.0'));
+  const handover = await import('../public/lib/handover.js');
+  assert.equal(handover.HANDOVER_CACHE, SHARE_CACHE);
+  assert.equal(handover.HANDOVER_META, META);
+  assert.equal(handover.HANDOVER_FILE, FILE);
+  assert.ok(SOURCE.includes(`const HANDOVER_MAX_AGE_MS = ${handover.HANDOVER_MAX_AGE_MS / 60000} * 60 * 1000;`), 'the same age limit');
+  assert.doesNotMatch(SOURCE.slice(SOURCE.indexOf('async function takeShare'), SOURCE.indexOf("self.addEventListener('install'")), /\bfetch\(/, 'a share goes to no server');
 });
