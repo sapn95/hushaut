@@ -461,6 +461,25 @@ test('a failed fetch, an answer that is not ok or not the calendar falls back to
   }
 });
 
+test('of two quick clicks only the last one changes the page, also when the first one fails late', async () => {
+  // The first answer is refused and the second is fine. Without the check the
+  // first click would navigate away after the second had been asked for.
+  let calls = 0;
+  const w = filterWorld({ answer: () => ({ ok: (calls += 1) > 1, text: '' }) });
+  w.listeners.click({ target: w.target, button: 0, preventDefault() {} });
+  w.listeners.click({ target: w.target, button: 0, preventDefault() {} });
+  await settle();
+  assert.equal(w.sent.length, 2);
+  assert.deepEqual(w.loc.assigned, []);
+  assert.equal(w.history.replaced.length, 1);
+  // Both answers are fine: the older one must not swap the page a second time.
+  const both = filterWorld();
+  both.listeners.click({ target: both.target, button: 0, preventDefault() {} });
+  both.listeners.click({ target: both.target, button: 0, preventDefault() {} });
+  await settle();
+  assert.equal(both.history.replaced.length, 1);
+});
+
 test('a page without the live box leaves the script idle', () => {
   const w = filterWorld({ live: false });
   assert.deepEqual(w.listeners, {});
