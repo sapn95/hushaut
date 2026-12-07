@@ -2,6 +2,7 @@
 // hushaut: `hushaut web` serves the app and the internal port.
 import { readFileSync } from 'node:fs';
 import { ConfigError, LOOPBACK, loadConfig } from '../src/config.mjs';
+import { contained } from '../src/contained.mjs';
 import { log } from '../src/log.mjs';
 import { openDatabase } from '../src/store/db.mjs';
 import { createStores } from '../src/store/index.mjs';
@@ -43,13 +44,14 @@ async function web() {
     const stores = createStores(db, { timeZone: config.timeZone });
     for (const id of stores.householdIds()) problems += stores.forHousehold(id).ledger.check().length;
     // What fell due while the app was down is booked now, before the first
-    // request, and then every hour. A GET never books.
+    // request, and then every hour. A GET never books. The first run may end
+    // the start with its one line; the hourly runs only log a failure.
     const catchUp = () => {
       const done = stores.catchUp(new Date());
       if (done.booked || done.blocked || done.failed) log(`repeating: ${done.booked} booked, ${done.blocked} blocked, ${done.failed} households failed`);
     };
     catchUp();
-    catchUpTimer = setInterval(catchUp, 60 * 60 * 1000);
+    catchUpTimer = setInterval(contained(catchUp, log, 'repeating'), 60 * 60 * 1000);
     catchUpTimer.unref();
     const verify = config.authMode === 'none' ? null : createAccessVerifier({
       teamDomain: config.teamDomain,

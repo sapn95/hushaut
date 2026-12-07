@@ -121,9 +121,13 @@ export function monthsOf(period) {
   const first = dayNumber(period.from);
   const last = dayNumber(period.to);
   const out = [];
-  for (let month = period.from.slice(0, 7); month <= period.to.slice(0, 7); month = addMonths(month, 1)) {
+  const lastMonth = period.to.slice(0, 7);
+  // The loop stops at the last month before it steps on: after 9999-12 comes
+  // "10000-01", which sorts before "9999-12" as text and would never end.
+  for (let month = period.from.slice(0, 7); ; month = addMonths(month, 1)) {
     const start = dayNumber(`${month}-01`);
     out.push({ month, first: Math.max(first, start), last: Math.min(last, start + daysInMonth(month) - 1) });
+    if (month >= lastMonth) break;
   }
   return out;
 }

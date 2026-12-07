@@ -344,10 +344,11 @@ export function createMembers(db, { householdId }) {
         OR EXISTS (SELECT 1 FROM expense WHERE paid_by = ?1 OR created_by = ?1)
         OR EXISTS (SELECT 1 FROM settlement WHERE from_member = ?1 OR to_member = ?1 OR created_by = ?1)
         OR EXISTS (SELECT 1 FROM repeating WHERE paid_by = ?1 OR from_member = ?1 OR to_member = ?1 OR created_by = ?1)
+        OR EXISTS (SELECT 1 FROM repeating r, json_each(r.split, '$.members') p WHERE r.household_id = ?2 AND p.value = ?1)
         OR EXISTS (SELECT 1 FROM event_member WHERE member_id = ?1)
         OR EXISTS (SELECT 1 FROM event WHERE created_by = ?1)
         OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1) AND entity <> 'feed') AS used`,
-        id,
+        id, householdId,
       ).used;
       if (used) throw new ConflictError('member', 'error.member.has_bookings');
       // A feed alone does not keep a person: its link goes with them, and the

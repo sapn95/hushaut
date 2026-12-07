@@ -98,9 +98,12 @@ test('invite passes exactly six fields to the store and answers without an addre
 
 test('add and remove answer with the person or the id and never an address', () => {
   const add = run('POST', '/api/members/add', { body: { name: 'Olga', short: 'OL', language: 'de', role: 'admin' } });
-  assert.deepEqual(add.calls[0], ['add', { name: 'Olga', short: 'OL', language: 'de' }, { by: 1, now: NOW }]);
+  assert.deepEqual(add.calls[0], ['add', { name: 'Olga', short: 'OL', language: 'de', moved_in: undefined, moved_out: undefined }, { by: 1, now: NOW }]);
   assert.equal(add.answer.status, 201);
-  assert.deepEqual(add.answer.value, { id: 6, name: 'Olga', short: 'OL', language: 'de' });
+  assert.deepEqual(add.answer.value, { id: 6, name: 'Olga', short: 'OL', language: 'de', moved_in: undefined, moved_out: undefined });
+  // A stay in the body goes to the store as it was typed, as for an edit.
+  const stay = run('POST', '/api/members/add', { body: { name: 'Olga', short: 'OL', language: 'de', moved_in: '2026-01-05', moved_out: '2026-06-30' } });
+  assert.deepEqual(stay.calls[0][1], { name: 'Olga', short: 'OL', language: 'de', moved_in: '2026-01-05', moved_out: '2026-06-30' });
   const remove = run('POST', '/api/members/:id/remove', { params: { id: 3 } });
   assert.deepEqual(remove.calls[0], ['remove', 3, { by: 1, now: NOW }]);
   assert.deepEqual(remove.answer.value, { id: 3 });

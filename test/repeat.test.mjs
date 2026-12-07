@@ -30,6 +30,19 @@ test('monthsOf cuts a period along its months, in day numbers that lie inside th
   assert.equal(monthsOf({ from: '2026-06-10', to: '2026-06-10' }).length, 1);
 });
 
+test('the last supported month ends the walks: monthsOf, dueDays and spreadShares stop after 9999-12', () => {
+  assert.deepEqual(monthsOf({ from: '9999-11-20', to: '9999-12-31' }).map(c => c.month), ['9999-11', '9999-12']);
+  assert.deepEqual(dueDays(entry({ first_day: '9999-11-01', day_of_month: 5 }), '9999-11-01', '9999-12-31'), ['9999-11-05', '9999-12-05']);
+  assert.deepEqual(dueDays(entry({ first_day: '9999-06-01', interval_months: 6 }), '9999-01-01', '9999-12-31'), ['9999-06-01', '9999-12-01']);
+  const split = { mode: 'equal', members: [1, 2] };
+  const period = { from: '9999-12-01', to: '9999-12-31' };
+  const stays = { 1: { moved_in: null, moved_out: null }, 2: { moved_in: null, moved_out: null } };
+  const { shares } = computeShares({ amount: 3100, paidBy: 1, split, period, stays });
+  const cut = spreadShares({ paidBy: 1, split, period, stays, shares });
+  assert.equal(cut.ok, true);
+  assert.deepEqual(cut.spread.map(row => row.months.map(m => m.month)), [['9999-12'], ['9999-12']]);
+});
+
 test('due days of a monthly entry on the 31st: the short months take their last day', () => {
   const days = dueDays(entry({ first_day: '2026-12-31', day_of_month: 31 }), '2026-12-01', '2028-03-31');
   assert.deepEqual(days.slice(0, 5), ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);

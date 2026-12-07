@@ -81,9 +81,9 @@ export const routes = [
     path: '/api/members/add',
     admin: true,
     handler: ctx => {
-      const { name, short, language } = ctx.body;
-      const added = ctx.stores.members.add({ name, short, language }, by(ctx));
-      return json(201, { id: added.id, name: added.name, short: added.short, language: added.language });
+      const { name, short, language, moved_in: movedIn, moved_out: movedOut } = ctx.body;
+      const added = ctx.stores.members.add({ name, short, language, moved_in: movedIn, moved_out: movedOut }, by(ctx));
+      return json(201, { id: added.id, name: added.name, short: added.short, language: added.language, moved_in: added.moved_in, moved_out: added.moved_out });
     },
   },
   {
