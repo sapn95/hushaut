@@ -32,12 +32,14 @@ export const NORA = 'nora@example.com';
  */
 export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
+  const lines = [];
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
+  // The factory is the test's own code and may throw: run it before any resource exists, so nothing can leak.
+  const signIn = signInPictures ? signInPictures({ log: line => lines.push(line) }) : null;
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
   const stores = createStores(db, { timeZone: 'Europe/Zurich' });
   const certs = await startCerts();
-  const lines = [];
   const verify = auth === 'none' ? null : createAccessVerifier({
     teamDomain: TEAM,
     audience: AUD,
@@ -48,7 +50,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     stores,
     founders,
     ...(routes ? { routes } : {}),
-    ...(signInPictures ? { signInPictures: signInPictures({ log: line => lines.push(line) }) } : {}),
+    ...(signIn ? { signInPictures: signIn } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',

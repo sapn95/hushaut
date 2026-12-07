@@ -127,6 +127,5 @@ export default {
   'cal.feed_other_copy': 'Kopiere den Link. Suche in deiner App nach «Per URL abonnieren», «Kalender aus URL hinzufügen» oder «Internetkalender» und füge den Link dort ein.',
   'cal.feed_confirm_rotate': 'Der alte Link funktioniert sofort nicht mehr. Neuen Link machen?',
   'cal.feed_confirm_off': 'Der Link funktioniert sofort nicht mehr. Ausschalten?',
-  'cal.feed_removed': 'Der Link ist ausgeschaltet.',
   'cal.feed_test': 'Ob deine Kalender-App einen Feed lesen kann, prüfst du mit dem Testkalender:',
 };

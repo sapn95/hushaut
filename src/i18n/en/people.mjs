@@ -1,7 +1,6 @@
 // The pages about the people of the household: members, profile, start
 // balance and privacy. A sentence with a name is one key with a placeholder.
 export default {
-  'people.cancel': 'Cancel',
 
   'members.title': 'Members',
   'members.list_title': 'In the household',
@@ -12,10 +11,6 @@ export default {
   'members.alone_admin': 'You are alone in the household. Add the person you share with on the administration page.',
   'members.admin_link': 'Open administration',
   'members.alone': 'You are alone in the household. Ask an administrator to add the person you share with.',
-  'members.name': 'Name',
-  'members.short': 'Short code',
-  'members.short_hint': 'Suggested from the name. You can change it.',
-  'members.language': 'Language',
 
   'profile.title': 'Profile',
   'profile.form_title': 'Your details',

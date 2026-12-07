@@ -213,7 +213,11 @@ test('the identity answer is read with a limit too, and a wrong status or a body
 test('a request that fails or hangs is one log line with a fixed label: no address, no query, no name', () => withLedger(async ({ stores }) => {
   const start = `${GOOGLE}=s256-c`;
   // A fetch that never answers on its own and fails when its timeout fires.
-  const hang = options => new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+  // The timer keeps the worker alive and fails the test when the production abort signal never arrives.
+  const hang = options => new Promise((_, reject) => {
+    const watchdog = setTimeout(() => reject(new Error('the abort signal never arrived')), 5000);
+    options.signal.addEventListener('abort', () => { clearTimeout(watchdog); reject(options.signal.reason); });
+  });
   const t = fetcher({ [IDENTITY]: hang }, { timeoutMs: 20 });
   await t.sign.refresh({ stores, member: 1, cookie: COOKIE, now: NOW });
   assert.deepEqual(t.lines, ['sign-in picture: identity request failed']);
@@ -433,8 +437,14 @@ test('app: a page of a member starts the fetch in the background, the picture is
     assert.equal(net.seen.length, 2, 'the profile page asked nothing: it is the same day');
     // Mara has no cookie: nothing is asked for her. A write and an API call start nothing either.
     await call('/', { jwt: MARA_JWT() });
-    await call('/api/picture/signin', { method: 'PUT', body: { enabled: true }, headers: { cookie: `CF_Authorization=${jwt}` } });
+    // Mara is due (switched on, never asked), so only the rule that a write starts nothing keeps this PUT from a fetch. Luca's day guard could not show that.
+    await stores.pictures.useSignIn(2, true, { by: 2, now: NOW });
+    const due = { cookie: `CF_Authorization=${MARA_JWT()}` };
+    assert.equal(stores.pictures.signInState(2).checkedAt, null);
+    const put = await call('/api/picture/signin', { method: 'PUT', body: { enabled: true }, jwt: MARA_JWT(), headers: due });
+    assert.equal(put.status, 200);
     assert.equal(net.seen.length, 2);
+    assert.equal(stores.pictures.signInState(2).checkedAt, null);
     assert.equal(stores.pictures.get(2), undefined);
   }, options);
 });
