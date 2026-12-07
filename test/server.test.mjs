@@ -296,6 +296,16 @@ test('hushaut installs as an app: manifest, icons and the link that carries the 
       assert.equal(png.headers['cache-control'], 'public, max-age=31536000, immutable');
     }
     assert.match(page, /rel="apple-touch-icon" href="\/static\/0\.0\.0-test\/icons\/apple-touch-icon\.png"/);
+    // A PNG first for the browsers that take no SVG icon, and the name every
+    // browser asks for unprompted.
+    assert.match(page, /rel="icon" href="\/static\/0\.0\.0-test\/icons\/icon-48\.png" type="image\/png" sizes="48x48"/);
+    assert.match(page, /rel="icon" href="\/static\/0\.0\.0-test\/icon\.svg" type="image\/svg\+xml" sizes="any"/);
+    const favicon = await call('/favicon.ico');
+    assert.equal(favicon.status, 200);
+    assert.equal(favicon.headers['content-type'], 'image/png');
+    assert.deepEqual(favicon.raw.subarray(0, 8), PNG_SIGNATURE);
+    assert.equal(favicon.raw.readUInt32BE(16), 48, 'width in the IHDR');
+    assert.equal(favicon.headers['cache-control'], 'private, max-age=86400');
   }));
 
 test('the service worker is served at the root with its version in front, and the offline page in the visitor\'s language', () =>

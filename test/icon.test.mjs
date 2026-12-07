@@ -56,8 +56,8 @@ test('a PNG holds exactly the pixels it was given', () => {
 });
 
 test('the icons there are, with their sizes, and only the full-bleed ones are opaque to the corner', () => {
-  assert.deepEqual(Object.keys(ICONS).sort(), ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']);
-  const sizes = { 'apple-touch-icon.png': 180, 'icon-192.png': 192, 'icon-512.png': 512, 'icon-maskable-512.png': 512 };
+  assert.deepEqual(Object.keys(ICONS).sort(), ['apple-touch-icon.png', 'icon-192.png', 'icon-48.png', 'icon-512.png', 'icon-maskable-512.png']);
+  const sizes = { 'apple-touch-icon.png': 180, 'icon-48.png': 48, 'icon-192.png': 192, 'icon-512.png': 512, 'icon-maskable-512.png': 512 };
   for (const [name, spec] of Object.entries(ICONS)) {
     const image = decode(iconPng(name));
     assert.deepEqual([image.width, image.height], [sizes[name], sizes[name]], name);

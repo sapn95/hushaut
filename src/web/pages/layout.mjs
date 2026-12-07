@@ -26,7 +26,8 @@ export function layout({ language, title, version, body, script, bodyClass = 'ba
 <meta name="theme-color" content="#f3f1ec" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0d1424" media="(prefers-color-scheme: dark)">
 <title>${esc(title)}</title>
-<link rel="icon" href="${base}icon.svg" type="image/svg+xml">
+<link rel="icon" href="${base}icons/icon-48.png" type="image/png" sizes="48x48">
+<link rel="icon" href="${base}icon.svg" type="image/svg+xml" sizes="any">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="${base}icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
