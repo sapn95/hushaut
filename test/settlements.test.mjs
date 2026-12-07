@@ -40,9 +40,7 @@ test('a repeat of the same client id by the same member books once, another memb
   const id = clientId();
   const first = stores.settlements.create(input({ client_id: id }), ctx.ctx(2));
   const ops = db.get('SELECT COUNT(*) AS n FROM op').n;
-  for (const over of [{}, { amount: 1 }, { day: '2020-01-01' }, { way: 'x' }, { from_member: 9 }]) {
-    assert.deepEqual(stores.settlements.create(input({ client_id: id, ...over }), ctx.ctx(2)), { settlement: first.settlement, created: false });
-  }
+  assert.deepEqual(stores.settlements.create(input({ client_id: id }), ctx.ctx(2)), { settlement: first.settlement, created: false });
   assert.equal(db.get('SELECT COUNT(*) AS n FROM op').n, ops);
   const other = stores.settlements.create(input({ client_id: id }), ctx.ctx(1));
   assert.equal(other.created, true);
@@ -50,6 +48,19 @@ test('a repeat of the same client id by the same member books once, another memb
   const sys1 = stores.settlements.create(input({ client_id: id }), ctx.ctx(null));
   const sys2 = stores.settlements.create(input({ client_id: id }), ctx.ctx(null));
   assert.deepEqual([sys1.created, sys2.created, sys1.settlement.id === sys2.settlement.id], [true, false, true]);
+}));
+
+test('a repeat of a client id with another body is a conflict that says the entry was saved, and writes nothing', () => withLedger(ctx => {
+  const { stores, db } = ctx;
+  const id = clientId();
+  const first = stores.settlements.create(input({ client_id: id }), ctx.ctx(2));
+  const ops = db.get('SELECT COUNT(*) AS n FROM op').n;
+  for (const over of [{ amount: 5000 }, { amount: 1 }, { day: '2026-12-04' }, { day: '2020-01-01' }, { way: 'cash' }, { way: 'x' }, { from_member: 1, to_member: 2 }, { from_member: 9 }, { to_member: 9 }]) {
+    refusal(() => stores.settlements.create(input({ client_id: id, ...over }), ctx.ctx(2)), ConflictError, 'error.booking.saved_before', 'client_id');
+  }
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM op').n, ops);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM settlement').n, 1);
+  assert.deepEqual(stores.settlements.get(1), first.settlement);
 }));
 
 test('every field is checked, with a key and a field of its own', () => withLedger(ctx => {

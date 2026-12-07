@@ -132,3 +132,57 @@ test('the list keeps room for the purpose on a phone, and a dialog spaces what i
   assert.match(CSS, /\.row-link, \.row-static \{[^}]*grid-template-columns: minmax\(8rem, 1fr\) auto 1rem;/);
   assert.match(CSS, /\.dialog\[open\], \.dialog form \{ display: flex; flex-direction: column; gap: 12px; \}/);
 });
+
+/** The body of the first rule whose selector is exactly `selector`. */
+function rule(selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&');
+  const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(CSS);
+  assert.ok(match, `a rule for ${selector}`);
+  return match[1];
+}
+
+test('a receipt row keeps its label and its value on the first line, and a note goes under the label', () => {
+  assert.match(rule('.leader'), /display: grid;/);
+  assert.match(rule('.leader'), /grid-template-columns: minmax\(0, max-content\) minmax\(12px, 1fr\) max-content;/);
+  assert.match(rule('.leader > :last-child'), /grid-row: 1; grid-column: 3; justify-self: end;/);
+  assert.match(rule('.leader-note'), /grid-row: 2; grid-column: 1 \/ -1;/);
+  assert.ok(!/\.leader[^{]*\{[^}]*flex-wrap/.test(CSS), 'a value that may wrap drops to a line of its own');
+});
+
+test('on a phone the whole split row and the whole row of a recent change are the tap target, and each is 44px high or more', () => {
+  assert.match(rule('.split-who label::after'), /position: absolute; inset: 0;/);
+  assert.match(rule('.split-row'), /position: relative;/);
+  assert.match(rule('.split-value, .split-slider'), /z-index: 1;/);
+  const rowHeight = /\.split-row \{[^}]*min-height: (\d+)px/.exec(CSS);
+  assert.ok(rowHeight && Number(rowHeight[1]) >= 44, 'the split row is at least 44px high');
+  assert.match(rule('.change a::after'), /position: absolute; inset: 0;/);
+  assert.match(CSS, /\.change \{[^}]*position: relative;[^}]*min-height: 44px;/);
+});
+
+test('the notice with a link stacks the link under the text below 48rem', () => {
+  const phone = /@media \(max-width: 47\.99rem\) \{\s*\.banner-stack \{([^}]*)\}/.exec(CSS);
+  assert.ok(phone, 'a rule for the phone');
+  assert.match(phone[1], /flex-direction: column; align-items: flex-start;/);
+});
+
+test('the expense form buttons keep their natural width at the right end from 48rem', () => {
+  const wide = /@media \(min-width: 48rem\) \{\s*\.expense-form \.form-actions \{([^}]*)\}\s*\.expense-form \.form-actions > \.btn \{([^}]*)\}/.exec(CSS);
+  assert.ok(wide, 'a rule for the tablet and the desktop');
+  assert.match(wide[1], /justify-content: flex-end;/);
+  assert.match(wide[2], /flex: 0 0 auto;/);
+});
+
+test('the chips of the list have a row of their own on a desktop, and the dot of a row stands after a value, never before one', () => {
+  assert.ok(!/\.toolbar > \.chips \{[^}]*order/.test(CSS), 'the chips are not squeezed beside the totals');
+  assert.match(rule('.toolbar > .chips'), /flex: 1 1 100%;/);
+  assert.match(rule('.c-meta > :not(:last-child)::after'), /content: "\\00b7" \/ "";/);
+  assert.ok(!/\.c-meta[^{]*::before/.test(CSS), 'a wrapped line would begin with the dot');
+});
+
+test('an intro that stands alone under the header sits in a card', () => {
+  assert.match(rule('main > .lead-text'), /background: var\(--card\);/);
+});
+
+test('an amount field that is marked invalid shows it on its underline too', () => {
+  assert.match(rule('.input-amount[aria-invalid="true"]'), /border-bottom-color: var\(--negative\);/);
+});

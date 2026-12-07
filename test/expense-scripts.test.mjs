@@ -1,0 +1,534 @@
+// The scripts of the expense pages (public/expense-form.js, expense-detail.js,
+// expenses.js, expense-restore.js), run in a node:vm context the way
+// browser.test.mjs runs the others: a fake document, fetch and location. No
+// browser is involved, so the tests check what the scripts compute and send.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { element, fakeForm, plain, run, settle } from './fixtures/dom.mjs';
+
+const TEXTS = {
+  tOwesYou: '{name} schuldet dir CHF {amount}',
+  tYouOwe: 'Du schuldest {name} CHF {amount}',
+  tOwes: '{debtor} schuldet {creditor} CHF {amount}',
+  tNobody: 'Niemand schuldet etwas',
+  tRest: 'Rest {amount}',
+  msgStale: 'Stale.',
+  msgSaveAnyway: 'Save anyway',
+  msgPercentSum: 'Percent sum.',
+  msgFixedOver: 'Fixed over.',
+  msgMembers: 'Members.',
+  msgSplit: 'Split.',
+};
+
+/**
+ * The form page's world: the form, one row per member with its controls, the
+ * preview, the mode buttons, fetch and location. `answer` is what the server
+ * says to a call. Returns the pieces to look at, and `fire(...)`.
+ */
+function formWorld({ globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer = 1, mode = 'equal', answer = () => ({ status: 201, json: async () => ({ day: '2026-12-04' }) }), dataset = {}, values = {} } = {}) {
+  const page = fakeForm({
+    names: ['amount', 'purpose', 'day', 'category', 'paid_by'],
+    values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), ...values },
+    dataset: { members: members.map(m => m[0]).join(','), viewer: String(viewer), ...TEXTS, ...dataset },
+  });
+  const extra = {};
+  const split = element({ id: 'split', dataset: { mode } });
+  const slotError = element({ hidden: true });
+  extra.split = split;
+  extra['split-error'] = slotError;
+  extra['preview-hint'] = element({ hidden: false });
+  extra['owes-none'] = element({ hidden: true });
+  for (const m of ['equal', 'percent', 'fixed']) extra[`mode-${m}`] = element();
+  const rows = {};
+  for (const [id, name] of members) {
+    rows[id] = {
+      part: element({ checked: true }),
+      percent: element({ value: String(Math.floor(100 / members.length)) }),
+      fixed: element({ value: '' }),
+      rest: element({ hidden: true }),
+      preview: element({ hidden: true }),
+      share: element(),
+      owes: element({ hidden: true }),
+    };
+    Object.assign(extra, {
+      [`row-${id}`]: element({ dataset: { name } }),
+      [`part-${id}`]: rows[id].part,
+      [`percent-${id}`]: rows[id].percent,
+      [`fixed-${id}`]: rows[id].fixed,
+      [`rest-${id}`]: rows[id].rest,
+      [`preview-${id}`]: rows[id].preview,
+      [`share-${id}`]: rows[id].share,
+      [`owes-${id}`]: rows[id].owes,
+    });
+  }
+  if (members.length === 2) rows[1].percent.value = '50';
+  if (members.length === 2) rows[2].percent.value = '50';
+  if (members.length === 2) extra.slider = element({ value: '50' });
+  const byId = id => page.document.getElementById(id) ?? page.fields[id] ?? extra[id] ?? (id === 'expense-form' ? page.form : null);
+  const sent = [];
+  const location = { assigned: [], assign(url) { this.assigned.push(url); } };
+  const crypto = { n: 0, randomUUID() { this.n += 1; return `Example-uuid-${String(this.n).padStart(8, '0')}`; } };
+  // What has the focus, for the code that gives it back to the button it took it from.
+  const active = { current: null };
+  const calls = run(['lib/api.js', 'lib/form.js', 'lib/money.js', 'lib/split.js', 'expense-form.js'], {
+    document: { getElementById: byId, createElement: page.document.createElement, get activeElement() { return active.current; } },
+    fetch: async (url, options) => { sent.push([url, options]); return answer(url, options); },
+    location,
+    crypto,
+    ...globals,
+  });
+  const submit = async () => {
+    let prevented = false;
+    await page.form.listeners.submit({ preventDefault: () => { prevented = true; } });
+    await settle();
+    return prevented;
+  };
+  const type = (id, value) => {
+    byId(id).value = value;
+    byId(id).listeners.input();
+  };
+  const preview = () => ({
+    hint: !extra['preview-hint'].hidden,
+    shares: members.filter(([id]) => !rows[id].preview.hidden).map(([id]) => [id, rows[id].share.textContent]),
+    owes: members.filter(([id]) => !rows[id].owes.hidden).map(([id]) => rows[id].owes.textContent).concat(extra['owes-none'].hidden ? [] : [extra['owes-none'].textContent]),
+    warning: slotError.hidden ? null : slotError.textContent,
+    rests: members.filter(([id]) => !rows[id].rest.hidden).map(([id]) => [id, rows[id].rest.textContent]),
+  });
+  return { ...page, active, button: page.submit, byId, rows, split, extra, sent, location, crypto, calls, submit, type, preview, body: () => JSON.parse(sent.at(-1)[1].body) };
+}
+
+test('the preview of an equal split gives the odd Rappen to the payer and says who owes whom', () => {
+  const w = formWorld();
+  assert.deepEqual(w.preview(), { hint: false, shares: [[1, '11.58'], [2, '11.57']], owes: ['Mara schuldet dir CHF 11.57'], warning: null, rests: [] });
+  // Mara paid: the same amount, the cent goes to her, and Luca owes her.
+  w.byId('paid_by').value = '2';
+  w.byId('paid_by').listeners.input();
+  assert.deepEqual(w.preview().shares, [[1, '11.57'], [2, '11.58']]);
+  assert.deepEqual(w.preview().owes, ['Du schuldest Mara CHF 11.57']);
+  // Nobody owes anything when the payer carries it alone.
+  w.byId('part-1').checked = false;
+  w.byId('part-1').listeners.input();
+  assert.deepEqual(w.preview().shares, [[2, '23.15']]);
+  assert.deepEqual(w.preview().owes, ['Niemand schuldet etwas']);
+  // Nobody takes part: a text, no numbers.
+  w.byId('part-2').checked = false;
+  w.byId('part-2').listeners.input();
+  assert.deepEqual(w.preview(), { hint: false, shares: [], owes: [], warning: 'Members.', rests: [] });
+});
+
+test('without an amount there is a hint and no numbers, and an amount that cannot be read is no amount', () => {
+  const w = formWorld({ values: { amount: '' } });
+  assert.deepEqual(w.preview(), { hint: true, shares: [], owes: [], warning: null, rests: [] });
+  w.type('amount', '1,234,56');
+  assert.equal(w.preview().hint, true);
+  w.type('amount', '0');
+  assert.equal(w.preview().hint, true);
+  w.type('amount', '1\'234.50');
+  assert.deepEqual(w.preview().shares, [[1, '617.25'], [2, '617.25']]);
+  w.type('amount', '');
+  assert.deepEqual(w.preview().shares, []);
+});
+
+test('with three people the sentence names each debtor, and a payer who is not the viewer is named', () => {
+  const w = formWorld({ members: [[1, 'Luca'], [2, 'Mara'], [3, 'Noah']], values: { amount: '30.00' } });
+  assert.deepEqual(w.preview().owes, ['Mara schuldet dir CHF 10.00', 'Noah schuldet dir CHF 10.00']);
+  w.byId('paid_by').value = '2';
+  w.byId('paid_by').listeners.input();
+  assert.deepEqual(w.preview().owes, ['Du schuldest Mara CHF 10.00', 'Noah schuldet Mara CHF 10.00']);
+  assert.equal(w.byId('slider'), null, 'a slider is for two people');
+});
+
+test('percent: with two people the other row follows the one typed and the slider, and the shares use computeShares', () => {
+  const w = formWorld({ mode: 'equal' });
+  w.byId('mode-percent').listeners.click();
+  assert.equal(w.split.dataset.mode, 'percent');
+  assert.deepEqual([w.byId('mode-equal').attributes['aria-pressed'], w.byId('mode-percent').attributes['aria-pressed'], w.byId('mode-fixed').attributes['aria-pressed']], ['false', 'true', 'false']);
+  assert.equal(w.rows[1].part.hidden, true, 'nothing to choose with two people');
+  assert.equal(w.rows[1].part.disabled, true);
+  w.byId('slider').value = '60';
+  w.byId('slider').listeners.input();
+  assert.deepEqual([w.rows[1].percent.value, w.rows[2].percent.value], ['60', '40']);
+  assert.deepEqual(w.preview().shares, [[1, '13.89'], [2, '9.26']]);
+  w.type('percent-2', '25');
+  assert.deepEqual([w.rows[1].percent.value, w.byId('slider').value], ['75', '75']);
+  w.type('percent-1', '100');
+  assert.deepEqual(w.preview().shares, [[1, '23.15'], [2, '0.00']], 'a person at 0 percent is in the split and carries nothing');
+  assert.deepEqual(w.preview().owes, ['Niemand schuldet etwas']);
+  // Something that is not a whole percentage: the other row is left alone and the split is refused in words.
+  w.type('percent-1', '12.5');
+  assert.equal(w.rows[2].percent.value, '0');
+  assert.equal(w.preview().warning, 'Split.');
+  // Above 100: the other row is left alone as well.
+  w.type('percent-1', '150');
+  assert.equal(w.rows[2].percent.value, '0');
+  // Back to equal: the checkboxes are there again.
+  w.byId('mode-equal').listeners.click();
+  assert.deepEqual([w.rows[1].part.hidden, w.rows[1].part.disabled], [false, false]);
+});
+
+test('percent with three people: each row is its own, the sum must be 100, and a person who is out is left out', () => {
+  const w = formWorld({ members: [[1, 'Luca'], [2, 'Mara'], [3, 'Noah']], mode: 'percent', values: { amount: '100.00' } });
+  w.byId('mode-percent').listeners.click();
+  for (const [id, value] of [[1, '50'], [2, '30'], [3, '30']]) w.type(`percent-${id}`, value);
+  assert.equal(w.preview().warning, 'Percent sum.');
+  assert.deepEqual(w.preview().shares, []);
+  w.type('percent-3', '20');
+  assert.deepEqual(w.preview().shares, [[1, '50.00'], [2, '30.00'], [3, '20.00']]);
+  w.rows[3].part.checked = false;
+  w.rows[3].part.listeners.input();
+  assert.equal(w.rows[3].percent.disabled, true, 'a person who is out has no percent to type');
+  assert.equal(w.preview().warning, 'Percent sum.', 'the rest adds up to 80');
+});
+
+test('fixed with two people: the viewer types their share, the other takes the rest, and too much is refused in words', () => {
+  const w = formWorld({ values: { amount: '59.00' } });
+  w.byId('mode-fixed').listeners.click();
+  assert.deepEqual([w.rows[1].fixed.hidden, w.rows[2].fixed.hidden, w.rows[1].rest.hidden, w.rows[2].rest.hidden], [false, true, true, false]);
+  // Nothing typed is 0: the other one takes it all.
+  assert.deepEqual(w.preview().shares, [[1, '0.00'], [2, '59.00']]);
+  w.type('fixed-1', '10');
+  assert.deepEqual(w.preview().shares, [[1, '10.00'], [2, '49.00']]);
+  assert.deepEqual(w.preview().rests, [[2, 'Rest 49.00']]);
+  assert.deepEqual(w.preview().owes, ['Mara schuldet dir CHF 49.00']);
+  w.type('fixed-1', '60');
+  assert.equal(w.preview().warning, 'Fixed over.');
+  assert.deepEqual(w.preview().rests, [[2, '–']]);
+  w.type('fixed-1', 'abc');
+  assert.equal(w.preview().warning, 'Split.', 'what cannot be read is refused, not booked as 0');
+});
+
+test('fixed with more people: the rest is the payer if they take part, else the last who does, and an edit keeps the stored rest', () => {
+  const w = formWorld({ members: [[1, 'Luca'], [2, 'Mara'], [3, 'Noah']], mode: 'equal', values: { amount: '90.00' } });
+  w.byId('mode-fixed').listeners.click();
+  assert.deepEqual(w.preview().rests.map(r => r[0]), [1], 'the payer');
+  w.byId('paid_by').value = '3';
+  w.byId('paid_by').listeners.input();
+  assert.deepEqual(w.preview().rests.map(r => r[0]), [3]);
+  w.rows[3].part.checked = false;
+  w.rows[3].part.listeners.input();
+  assert.deepEqual(w.preview().rests.map(r => r[0]), [2], 'the payer is out: the last who takes part');
+  assert.equal(w.rows[3].fixed.disabled, true);
+  const edit = formWorld({ members: [[1, 'Luca'], [2, 'Mara'], [3, 'Noah']], mode: 'fixed', dataset: { rest: '2', id: '7', version: '4' }, values: { amount: '90.00' } });
+  assert.deepEqual(edit.preview().rests.map(r => r[0]), [2], 'the stored rest, not the payer');
+  edit.rows[2].part.checked = false;
+  edit.rows[2].part.listeners.input();
+  assert.deepEqual(edit.preview().rests.map(r => r[0]), [1], 'a stored rest who is out cannot take it');
+});
+
+test('submit sends the booking as the preview works it out, with a client id, and goes to the month of the day on 201', async () => {
+  const w = formWorld();
+  assert.equal(await w.submit(), true, 'the browser\'s own submit is stopped');
+  assert.equal(w.sent.length, 1);
+  const [url, options] = w.sent[0];
+  assert.equal(url, '/api/expenses');
+  assert.equal(options.method, 'POST');
+  assert.deepEqual(plain(w.body()), {
+    amount: 2315, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1,
+    split: { mode: 'equal', members: [1, 2] }, client_id: 'Example-uuid-00000001',
+  });
+  assert.deepEqual(w.location.assigned, ['/expenses?month=2026-12&saved=1']);
+  assert.equal(w.form.dataset.clientId, undefined, 'the next entry gets a new id');
+  assert.equal(w.button.disabled, false, 'the button is free again');
+  assert.equal(w.calls.registered, 0);
+});
+
+test('submit sends a percent split and a fixed split in the shape the store wants', async () => {
+  const percent = formWorld({ mode: 'percent' });
+  percent.byId('mode-percent').listeners.click();
+  percent.type('percent-1', '70');
+  await percent.submit();
+  assert.deepEqual(plain(percent.body().split), { mode: 'percent', members: [1, 2], percent: { 1: 70, 2: 30 } });
+  const fixed = formWorld({ values: { amount: '59.00', paid_by: '2' } });
+  fixed.byId('mode-fixed').listeners.click();
+  fixed.type('fixed-1', '10.00');
+  await fixed.submit();
+  assert.deepEqual(plain(fixed.body().split), { mode: 'fixed', members: [1, 2], rest: 2, fixed: { 1: 1000 } });
+});
+
+test('a timeout says it is not sure and the second try sends the same client id; the booking is not sent twice at once', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let n = 0;
+  const w = formWorld({
+    answer: async () => {
+      n += 1;
+      if (n === 1) { await gate; throw new TypeError('aborted'); }
+      return { status: 200, json: async () => ({ day: '2026-12-04' }) };
+    },
+  });
+  const first = w.submit();
+  await settle();
+  w.form.listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.equal(w.sent.length, 1, 'a second press while one is in flight sends nothing');
+  release();
+  await first;
+  await settle();
+  assert.equal(w.banner.hidden, false);
+  assert.equal(w.banner.textContent, 'No connection.');
+  await w.submit();
+  assert.equal(w.sent.length, 2);
+  assert.equal(JSON.parse(w.sent[0][1].body).client_id, JSON.parse(w.sent[1][1].body).client_id, 'the retry reuses the id');
+  assert.deepEqual(w.location.assigned, ['/expenses?month=2026-12&saved=1']);
+});
+
+test('a call that runs out of time shows the text for a timeout, and the retry sends the same client id', async () => {
+  const timers = [];
+  const w = formWorld({
+    dataset: { msgTimeout: 'Not sure it was saved.' },
+    globals: { setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => {} },
+    // The server never answers: the call ends when its signal is aborted.
+    answer: (url, options) => new Promise((resolve, reject) => { options.signal.addEventListener('abort', () => reject(new Error('aborted'))); }),
+  });
+  w.submit();
+  await settle();
+  assert.equal(timers.length, 1, 'the call set its timer');
+  timers[0]();
+  await settle();
+  assert.equal(w.banner.textContent, 'Not sure it was saved.');
+  assert.deepEqual(w.location.assigned, []);
+  assert.equal(w.button.disabled, false, 'the button is free again');
+  assert.equal(w.form.dataset.clientId, 'Example-uuid-00000001', 'the id stays on the form for the retry');
+});
+
+test('a 5xx says nothing was saved, and an ended session offers the reload link', async () => {
+  const server = formWorld({ answer: () => ({ status: 503, json: async () => { throw new SyntaxError('html'); } }), dataset: { msgServer: 'Nothing was saved.' } });
+  await server.submit();
+  assert.equal(server.banner.textContent, 'Nothing was saved.');
+  assert.deepEqual(server.location.assigned, []);
+  const ended = formWorld({ answer: () => ({ status: 401, json: async () => ({}) }) });
+  await ended.submit();
+  assert.equal(ended.banner.textContent, 'Session expired.');
+  assert.equal(ended.banner.children[1].textContent, 'Reload');
+  assert.equal(ended.banner.children[1].href, '');
+});
+
+test('a refusal goes under the field it names, and one for no field of the form goes to the banner', async () => {
+  const w = formWorld({ answer: () => ({ status: 400, json: async () => ({ error: 'Choose a category.', field: 'category' }) }) });
+  await w.submit();
+  assert.equal(w.slots['category-error'].textContent, 'Choose a category.');
+  assert.equal(w.fields.category.attributes['aria-invalid'], 'true');
+  assert.equal(w.banner.hidden, true);
+  // The split is a field of the form: its fieldset carries the name, and the error slot sits under the rows.
+  const split = formWorld({ answer: () => ({ status: 400, json: async () => ({ error: 'The percentages must add up to 100.', field: 'split' }) }) });
+  split.fields.split = split.split;
+  await split.submit();
+  assert.equal(split.extra['split-error'].textContent, 'The percentages must add up to 100.');
+  assert.equal(split.split.attributes['aria-invalid'], 'true');
+  assert.equal(split.banner.hidden, true);
+  const nameless = formWorld({ answer: () => ({ status: 400, json: async () => ({ error: 'Send it again.', field: 'client_id' }) }) });
+  await nameless.submit();
+  assert.equal(nameless.banner.textContent, 'Send it again.', 'a field the form does not have: the banner');
+  const closed = formWorld({ answer: () => ({ status: 409, json: async () => ({ error: 'Deleted already.', field: 'id' }) }) });
+  await closed.submit();
+  assert.equal(closed.banner.textContent, 'Deleted already.');
+});
+
+test('an edit sends PUT with the version and no client id; a stale version offers reload and "save anyway", which sends the version the answer named', async () => {
+  let n = 0;
+  const w = formWorld({
+    dataset: { id: '7', version: '3' },
+    answer: () => {
+      n += 1;
+      return n === 1 ? { status: 409, json: async () => ({ error: 'Changed.', field: 'version', current: 5 }) } : { status: 200, json: async () => ({ day: '2026-12-04' }) };
+    },
+  });
+  await w.submit();
+  const [url, options] = w.sent[0];
+  assert.deepEqual([url, options.method], ['/api/expenses/7', 'PUT']);
+  assert.deepEqual([w.body().version, 'client_id' in w.body()], [3, false]);
+  assert.equal(w.banner.textContent, 'Stale.', 'the text first, then the links');
+  assert.deepEqual(w.banner.children.filter(c => typeof c !== 'string').map(c => c.textContent), ['Reload', 'Save anyway']);
+  assert.equal(w.banner.children[1].href, '', 'reload');
+  assert.deepEqual(w.location.assigned, []);
+  w.banner.children[3].listeners.click();
+  await settle();
+  assert.equal(JSON.parse(w.sent[1][1].body).version, 5);
+  assert.deepEqual(w.location.assigned, ['/expenses/7?saved=1']);
+});
+
+test('a 409 for another field than the version is the server\'s own text, not the stale banner', async () => {
+  const w = formWorld({ dataset: { id: '7', version: '3' }, answer: () => ({ status: 409, json: async () => ({ error: 'Deleted already.', field: 'id' }) }) });
+  await w.submit();
+  assert.equal(w.banner.textContent, 'Deleted already.');
+  assert.equal(w.banner.children.length, 0);
+});
+
+test('the script does nothing on a page without the form', () => {
+  const calls = run(['lib/api.js', 'lib/form.js', 'lib/money.js', 'lib/split.js', 'expense-form.js'], { document: { getElementById: () => null }, location: {}, crypto: {} });
+  assert.ok(calls);
+});
+
+/** The page of one expense: the delete dialog and the restore form. */
+function detailWorld({ answer }) {
+  const dialog = element({ opened: 0, closed: 0, showModal() { this.opened += 1; }, close() { this.closed += 1; } });
+  const make = (dataset) => {
+    const f = fakeForm({ names: ['x'], dataset });
+    return f;
+  };
+  const del = make({ id: '7', version: '3', next: '/expenses?month=2026-12&deleted=7' });
+  const res = make({ id: '7', version: '4', next: '/expenses/7' });
+  const open = element();
+  const cancel = element();
+  const sent = [];
+  const location = { assigned: [], assign(url) { this.assigned.push(url); } };
+  const byId = id => ({ 'delete-dialog': dialog, 'delete-form': del.form, 'restore-form': res.form, 'delete-open': open, 'delete-cancel': cancel })[id] ?? null;
+  run(['lib/api.js', 'lib/form.js', 'expense-restore.js', 'expense-detail.js'], {
+    document: { getElementById: byId, createElement: del.document.createElement },
+    fetch: async (url, options) => { sent.push([url, options]); return answer(); },
+    location,
+  });
+  return { dialog, del, res, open, cancel, sent, location };
+}
+
+test('the delete dialog opens, cancels, and sends the remove with the version of the page', async () => {
+  const w = detailWorld({ answer: () => ({ status: 200, json: async () => ({}) }) });
+  w.del.banner.textContent = 'old error';
+  w.del.banner.hidden = false;
+  w.open.listeners.click();
+  assert.equal(w.dialog.opened, 1);
+  assert.equal(w.del.banner.hidden, true, 'an error of an earlier try is gone');
+  w.cancel.listeners.click();
+  assert.equal(w.dialog.closed, 1);
+  let prevented = false;
+  await w.del.form.listeners.submit({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual([w.sent[0][0], w.sent[0][1].method, JSON.parse(w.sent[0][1].body)], ['/api/expenses/7/remove', 'POST', { version: 3 }]);
+  assert.deepEqual(w.location.assigned, ['/expenses?month=2026-12&deleted=7']);
+});
+
+test('a refused delete says why in the dialog and stays on the page', async () => {
+  for (const [status, data, text] of [[409, { error: 'Changed meanwhile.', field: 'version', current: 4 }, 'Changed meanwhile.'], [500, {}, 'Server error.'], [0, null, 'No connection.']]) {
+    const w = detailWorld({ answer: () => { if (status === 0) throw new TypeError('network'); return { status, json: async () => data }; } });
+    await w.del.form.listeners.submit({ preventDefault() {} });
+    assert.equal(w.del.banner.textContent, text, String(status));
+    assert.deepEqual(w.location.assigned, [], String(status));
+    assert.equal(w.del.submit.disabled, false);
+  }
+});
+
+test('the restore button sends the restore with the version of the page and goes to the expense', async () => {
+  const w = detailWorld({ answer: () => ({ status: 200, json: async () => ({}) }) });
+  await w.res.form.listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual([w.sent[0][0], JSON.parse(w.sent[0][1].body)], ['/api/expenses/7/restore', { version: 4 }]);
+  assert.deepEqual(w.location.assigned, ['/expenses/7']);
+  const refused = detailWorld({ answer: () => ({ status: 409, json: async () => ({ error: 'Month closed.', field: 'day' }) }) });
+  await refused.res.form.listeners.submit({ preventDefault() {} });
+  await settle();
+  assert.equal(refused.res.banner.textContent, 'Month closed.');
+  assert.deepEqual(refused.location.assigned, []);
+});
+
+test('detail.js does not fail on a page without its controls', () => {
+  run(['lib/api.js', 'lib/form.js', 'expense-restore.js', 'expense-detail.js'], { document: { getElementById: () => null }, location: {} });
+});
+
+test('"Undo" on the list restores with the version of the delete and goes on to the list', async () => {
+  const sent = [];
+  const box = fakeForm({ names: ['x'], dataset: { id: '7', version: '4', next: '/expenses?month=2026-12' } });
+  const undo = element();
+  const location = { assigned: [], assign(url) { this.assigned.push(url); } };
+  let answer = { status: 200, json: async () => ({}) };
+  run(['lib/api.js', 'lib/form.js', 'expense-restore.js', 'expenses.js'], {
+    document: { getElementById: id => ({ 'undo-box': box.form, undo })[id] ?? null, createElement: box.document.createElement },
+    fetch: async (url, options) => { sent.push([url, options]); return answer; },
+    location,
+  });
+  undo.listeners.click();
+  await settle();
+  assert.deepEqual([sent[0][0], sent[0][1].method, JSON.parse(sent[0][1].body)], ['/api/expenses/7/restore', 'POST', { version: 4 }]);
+  assert.deepEqual(location.assigned, ['/expenses?month=2026-12']);
+  answer = { status: 409, json: async () => ({ error: 'Month closed.', field: 'day' }) };
+  undo.listeners.click();
+  await settle();
+  assert.equal(box.banner.textContent, 'Month closed.');
+  assert.equal(location.assigned.length, 1);
+});
+
+/** Records which element takes the focus, by name, for the fields of a form world. */
+function watchFocus(w) {
+  const focused = [];
+  for (const [name, el] of Object.entries(w.fields)) el.focus = () => focused.push(name);
+  w.button.focus = () => focused.push('submit');
+  return focused;
+}
+
+const REQUIRED = { msgAmount: 'Amount?', msgPurpose: 'Purpose?', msgPaidBy: 'Payer?', msgDay: 'Day?', msgCategory: 'Category?', msgMembers: 'Members.' };
+
+test('Save with several required fields missing shows every one of them at once, sends nothing, and focuses the first', async () => {
+  const w = formWorld({ dataset: REQUIRED, values: { amount: '', purpose: '  ', category: '' } });
+  const focused = watchFocus(w);
+  await w.submit();
+  assert.equal(w.sent.length, 0, 'nothing is sent while the form is incomplete');
+  assert.deepEqual(['amount', 'purpose', 'category'].map(n => w.slots[`${n}-error`].textContent), ['Amount?', 'Purpose?', 'Category?']);
+  assert.deepEqual(['amount', 'purpose', 'category'].map(n => w.fields[n].attributes['aria-invalid']), ['true', 'true', 'true']);
+  assert.deepEqual(['day', 'paid_by'].map(n => w.fields[n].attributes['aria-invalid']), [undefined, undefined], 'what is filled in stays unmarked');
+  assert.deepEqual(focused, ['amount'], 'the first invalid field takes the focus');
+  // The person fixes some of it: the old marks go and only what is still wrong stays.
+  w.fields.amount.value = '12.50';
+  w.fields.purpose.value = 'Example_Coop';
+  await w.submit();
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.fields.amount.attributes['aria-invalid'], undefined);
+  assert.equal(w.slots['amount-error'].hidden, true);
+  assert.deepEqual(focused, ['amount', 'category']);
+  w.fields.category.value = 'groceries';
+  await w.submit();
+  assert.equal(w.sent.length, 1, 'once complete it is sent');
+});
+
+test('an amount that cannot be read, a payer who is not in the form and nobody in the split are caught before sending', async () => {
+  const w = formWorld({ dataset: REQUIRED, values: { amount: '18.', paid_by: '9' } });
+  w.fields.split = w.split;
+  const focused = watchFocus(w);
+  w.byId('part-1').checked = false;
+  w.byId('part-2').checked = false;
+  await w.submit();
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.slots['amount-error'].textContent, 'Amount?', '"18." is not an amount, and the field says so');
+  assert.equal(w.slots['paid_by-error'].textContent, 'Payer?');
+  assert.equal(w.extra['split-error'].textContent, 'Members.');
+  assert.equal(w.split.attributes['aria-invalid'], 'true');
+  assert.deepEqual(focused, ['amount']);
+  const noDay = formWorld({ dataset: REQUIRED, values: { day: '' } });
+  await noDay.submit();
+  assert.equal(noDay.slots['day-error'].textContent, 'Day?', 'a date field the browser left empty');
+  assert.equal(noDay.sent.length, 0);
+  const zero = formWorld({ dataset: REQUIRED, values: { amount: '0' } });
+  await zero.submit();
+  assert.equal(zero.sent.length, 0, 'an amount of 0 is no booking');
+});
+
+test('a split that does not add up is refused before sending, in the words of the live warning, and marks the split', async () => {
+  const w = formWorld({ members: [[1, 'Luca'], [2, 'Mara'], [3, 'Noah']], mode: 'percent', values: { amount: '100.00' } });
+  w.fields.split = w.split;
+  const focused = watchFocus(w);
+  // A fieldset cannot take the focus: its first control does.
+  w.split.tagName = 'FIELDSET';
+  w.split.querySelector = () => ({ focus: () => focused.push('first control of the split') });
+  w.byId('mode-percent').listeners.click();
+  for (const [id, value] of [[1, '50'], [2, '30'], [3, '30']]) w.type(`percent-${id}`, value);
+  await w.submit();
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.extra['split-error'].textContent, 'Percent sum.');
+  assert.equal(w.split.attributes['aria-invalid'], 'true');
+  assert.deepEqual(focused, ['first control of the split']);
+  // Typing again takes the mark away with the warning.
+  w.type('percent-3', '20');
+  assert.equal(w.split.attributes['aria-invalid'], undefined);
+});
+
+test('after a refusal by the server the focus goes to the field it names, and without a field the submit button gets it back', async () => {
+  const named = formWorld({ answer: () => ({ status: 400, json: async () => ({ error: 'Choose a category.', field: 'category' }) }) });
+  const focused = watchFocus(named);
+  await named.submit();
+  assert.deepEqual(focused.filter(n => n !== 'submit'), ['category']);
+  assert.equal(focused.at(-1), 'category', 'the field has the last word');
+  const general = formWorld({ answer: () => ({ status: 503, json: async () => ({}) }) });
+  general.active.current = general.button;
+  general.button.type = 'submit';
+  const back = watchFocus(general);
+  await general.submit();
+  assert.deepEqual(back, ['submit'], 'a disabled button loses the focus, so it is given back');
+});

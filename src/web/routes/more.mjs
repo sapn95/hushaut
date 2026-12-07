@@ -1,7 +1,16 @@
-// GET /more : install hints, reset, version.
+// GET /more : the links to the settings pages, install hints, reset, version.
 import { page } from '../answers.mjs';
-import { morePage } from '../pages/more.mjs';
+import { morePage, routePaths } from '../pages/more.mjs';
 
 export const routes = [
-  { method: 'GET', path: '/more', handler: ctx => page(morePage(ctx)) },
+  {
+    method: 'GET',
+    path: '/more',
+    handler: async ctx => {
+      const { stores } = ctx;
+      const members = stores.members.list().filter(m => m.active).map(m => m.name);
+      const { start_month: startMonth } = stores.household.get();
+      return page(morePage({ ...ctx, paths: await routePaths(), facts: { name: ctx.member.name, members, startMonth } }));
+    },
+  },
 ];

@@ -8,6 +8,7 @@ import de from '../src/i18n/de.mjs';
 import en from '../src/i18n/en.mjs';
 import { LANGUAGES, pickLanguage, t } from '../src/i18n/index.mjs';
 import { loadTexts, mergeTexts } from '../src/i18n/merge.mjs';
+import { ERROR_KEYS } from '../src/store/errors.mjs';
 
 /** The {placeholders} of a text, sorted. */
 const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
@@ -56,7 +57,8 @@ test('no text carries a dash, and the German ones address the person as du', () 
   for (const [name, texts] of [['de', de], ['en', en]]) {
     for (const [key, text] of Object.entries(texts)) assert.doesNotMatch(text, /[\u2013\u2014]/, `${name} ${key}`);
   }
-  assert.doesNotMatch(Object.values(de).join(' '), /\b(Sie|Ihre|Ihnen|Ihr)\b/);
+  // "Ihr seid quitt" is the plan's own sentence for two people who are even: the informal plural, not the polite form.
+  assert.doesNotMatch(Object.values(de).join(' '), /\b(Sie|Ihre|Ihnen)\b|\bIhr\b(?! seid)/);
 });
 
 test('every key the code uses exists', () => {
@@ -64,12 +66,15 @@ test('every key the code uses exists', () => {
   const dir = join(import.meta.dirname, '..', 'src');
   for (const file of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.mjs'))) {
     const source = readFileSync(join(dir, file), 'utf8');
-    for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline)\.[a-z_]+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
+    for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline|people|members|profile|start|privacy|settle|export)(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
+    // The expense part names its keys with a part of its own, and its error keys with two dots.
+    for (const m of source.matchAll(/['"`]((?:expenses|error\.(?:expense|split|day|booking|version|ledger))(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
     // The error pages build their keys from their kind: page.<kind>_title and _text.
     for (const m of source.matchAll(/`(page)\.\$\{kind\}_(title|text)`/g)) for (const kind of ['forbidden', 'not_found', 'method', 'server']) used.add(`${m[1]}.${kind}_${m[2]}`);
   }
   for (const key of used) assert.ok(Object.hasOwn(de, key), `${key} is used but has no text`);
-  for (const key of Object.keys(de)) assert.ok(used.has(key), `${key} has a text but nothing uses it`);
+  // The store's refusals have three-part keys, which the pattern above cannot see: they are used by the store.
+  for (const key of Object.keys(de)) assert.ok(used.has(key) || ERROR_KEYS.includes(key), `${key} has a text but nothing uses it`);
 });
 
 test('t fills placeholders, falls back to German for an unknown language, and shows a missing key as itself', () => {
@@ -92,4 +97,15 @@ test('pickLanguage takes the best listed language of the two, and German when th
     ['de;q=0, en;q=0', 'de'], ['en;q=abc', 'en'],
   ];
   for (const [header, expected] of cases) assert.equal(pickLanguage(header), expected, String(header));
+});
+
+test('every key the store and the shared split module can refuse with has a text, in both languages', () => {
+  assert.ok(ERROR_KEYS.length > 40);
+  for (const key of ERROR_KEYS) {
+    assert.ok(de[key]?.trim(), `${key} has no German text`);
+    assert.ok(en[key]?.trim(), `${key} has no English text`);
+    // A refusal says what to do, and a text that is only its key would show a gap as if it were an answer.
+    assert.notEqual(de[key], key);
+    assert.notEqual(en[key], key);
+  }
 });

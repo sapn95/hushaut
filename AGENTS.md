@@ -44,10 +44,33 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the icons, `node:sqlite` for storage.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - Everything that goes into a page goes through `esc()` in
-  `src/web/pages.mjs`. Browser scripts set text with `textContent`. The CSP
-  allows no inline script or style, so a page's behaviour is a file in
-  `public/`, listed in `STATIC` in `src/web/server.mjs`.
-- Every POST from the browser is same-origin only. Everything but `/healthz`
+  `src/web/pages/layout.mjs`. Browser scripts set text with `textContent`.
+  The CSP allows no inline script or style and no `style` attribute, so a
+  page's behaviour is a file in `public/` and its data reaches the script
+  through `data-` attributes or the API.
+- A feature is a file per folder, picked up by name: its routes in
+  `src/web/routes/`, its pages in `src/web/pages/`, its texts in
+  `src/i18n/de/` and `src/i18n/en/`. No list to edit. A text key defined in
+  two files stops the start.
+- Handlers return `page()`, `json()`, `redirect()` or `download()` from
+  `src/web/answers.mjs`. Only the dispatcher in `src/web/server.mjs` writes
+  to the socket. A GET changes nothing.
+- A store error (`src/store/errors.mjs`) becomes 400, 404 or 409 in the
+  dispatcher. A new error key goes into `ERROR_KEYS` and gets a text in both
+  languages: the refusals of one feature with that feature's texts, the
+  shared ones in `store-errors.mjs`.
+- Money is whole Rappen in an integer, everywhere. It is read and printed
+  only by `public/lib/money.js`, and shares come only from
+  `public/lib/split.js`. Both run in the browser and on the server.
+- The balance is never stored. `src/store/ledger.mjs` works it out from the
+  rows.
+- No page, API answer, export, log line or history row holds a sign-in
+  address.
+- The navigation (`src/web/nav.mjs`) and the links on the More page show an
+  item only when the route table has its path. `test/links.test.mjs` follows
+  every link.
+- Every request that is not GET or HEAD is same-origin only and carries
+  `X-Requested-With`; `public/lib/api.js` sends it. Everything but `/healthz`
   and `/cal/` is behind Access, which the server checks again.
 - Nothing but calendar feeds lives under `/cal/`. A route there has no sign-in
   at all: Access lets `/cal/*` through unchecked and unlogged. Match the raw
@@ -70,15 +93,15 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   read goes behind the same check. The token is in no log line, no error
   message and no command line: the example job hands it to curl on standard
   input, and `test/example-job.test.mjs` runs that script.
-- Texts live in `src/i18n/de.mjs` and `en.mjs` with the same keys and
-  placeholders. A test compares them.
+- The two languages have the same keys and placeholders. A test compares
+  them. German addresses the person as du and writes ss, never the sharp s.
 - A colour that carries text is set in both themes in `public/app.css`. A
   variable the dark theme leaves out keeps its light value.
   `test/css.test.mjs` checks each one for a contrast of 4.5:1 on the page and
   on the card, so add a new text colour to its list.
 - The browser may refuse the cache or the service worker at any step. The
   worker then answers from the network (`versioned()` in `public/sw.js`), and
-  the reset button on the home page still reloads.
+  the reset button on the More page still reloads.
 - Tests use real servers on random ports and fakes in `test/fixtures/`, not
   mocks of internals. A new behaviour gets a test. A mutant of the change
   should fail one: break the line on purpose, run the test, put it back.
@@ -92,11 +115,14 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | --- | --- |
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
-| `src/web/` | Public server, pages, Access check (`auth.mjs`), icons, internal server |
-| `src/store/` | The one SQLite module, migrations, members |
+| `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, ledger, export |
+| `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, the test feed |
-| `src/i18n/` | German and English texts |
+| `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
+| `public/lib/` | Code shared by browser and server: money, splits, the API and form helpers |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 
@@ -125,5 +151,14 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - A `content-length` that promises more than is sent leaves the client
   waiting for ever. The test helper in `test/fixtures/app.mjs` gives up after
   ten seconds, so such a test fails instead of hanging the run.
+- SQLite hands the highest row id out again once its row is deleted. A
+  removed member stays in the history by id, so a new member gets an id above
+  every id ever used (`nextId()` in `src/store/members.mjs`).
+- curl closes the connection as soon as it has the whole body, sometimes
+  before the answer counts as finished in Node. `/dump` then logs
+  `sent ..., unconfirmed`, and whatever counts the dumps must accept both
+  lines.
+- Agents that build in parallel each add the same shared text key. Shared
+  keys have one home, and the join removes the copies.
 - Zone arithmetic goes through `Intl`. A wall-clock time is converted with the
   offset looked up twice, so the hours around a clock change come out right.

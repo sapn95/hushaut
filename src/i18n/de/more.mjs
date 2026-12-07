@@ -9,4 +9,11 @@ export default {
   'more.about_title': 'Über hushaut',
   'more.version': 'Version',
   'more.license': 'hushaut ist freie Software unter der MIT-Lizenz.',
+  'more.settings_title': 'Einstellungen',
+  'more.link_profile': 'Profil',
+  'more.link_members': 'Mitglieder',
+  'more.link_start': 'Startsaldo',
+  'more.link_export': 'Daten exportieren',
+  'more.link_privacy': 'Datenschutz',
+  'more.note_export': 'CSV, JSON',
 };

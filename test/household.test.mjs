@@ -134,6 +134,22 @@ test('setStart: not after the current month, which is the one of the zone', () =
   assert.equal(stores.household.get().start_month, '2027-01');
 }, { now: new Date('2026-12-05T14:05:09Z') }));
 
+test('setStart: at most 24 months before the current month', () => withLedger(({ stores, db, ctx }) => {
+  const past = start_month => refusal(() => stores.household.setStart({ start_month, balances: {} }, ctx()), ValidationError, 'error.start.past');
+  // The current month is 2026-12: 24 months back is 2024-12.
+  past('2024-11');
+  past('2000-01');
+  past('2023-12');
+  assert.equal(stores.household.get().start_month, '2026-12', 'a refusal changes nothing');
+  assert.equal(stores.household.setStart({ start_month: '2024-12', balances: {} }, ctx()).start_month, '2024-12', 'exactly 24 months is allowed');
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM op WHERE entity = 'start'").n, 1);
+}, { now: new Date('2026-12-05T14:05:09Z') }));
+
+test('setStart: the 24 months are counted across the turn of the year', () => withLedger(({ stores, ctx }) => {
+  refusal(() => stores.household.setStart({ start_month: '2024-12', balances: {} }, ctx()), ValidationError, 'error.start.past');
+  assert.equal(stores.household.setStart({ start_month: '2025-01', balances: {} }, ctx()).start_month, '2025-01');
+}, { now: new Date('2027-01-05T14:05:09Z') }));
+
 test('setStart: not after the current month in a zone behind UTC', () => withLedger(({ stores }) => {
   const late = new Date('2026-12-31T23:30:00Z');
   refusal(() => stores.household.setStart({ start_month: '2027-01', balances: {} }, ctxOf(1, late)), ValidationError, 'error.start.future');

@@ -7,14 +7,13 @@ import { appPage, esc, icon, layout, staticBase } from '../src/web/pages/layout.
 import { amount, attrs, banner, bannerSlot, button, card, empty, field, formAttrs, leader, receipt, rule } from '../src/web/pages/parts.mjs';
 import { formatDate } from '../src/web/pages/dates.mjs';
 import { errorPage, offlinePage } from '../src/web/pages/errors.mjs';
-import { overviewPage } from '../src/web/pages/overview.mjs';
 import { morePage } from '../src/web/pages/more.mjs';
 import { welcomePage } from '../src/web/pages/welcome.mjs';
+import { expenseFormPage, fewMembersPage } from '../src/web/pages/expense-form.mjs';
 import { isAnswer, json, page, redirect, download } from '../src/web/answers.mjs';
 
 const MEMBER = { name: 'Luca', short: 'LU' };
 const ALL = ['/', '/expenses', '/expenses/new', '/settle', '/more'];
-const NOW = new Date('2026-12-05T14:05:09Z');
 
 /** A frame with the navigation for `paths`, the fields not under test left at a plain value. */
 const frame = (paths, extra = {}) => appPage({
@@ -114,18 +113,6 @@ test('layout: the bare document names the language, the version path and one scr
   assert.equal(esc(`<a href="x">'&`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;');
   assert.equal(esc(null), '');
   assert.match(icon('<path d="M1 1"></path>', 30), /aria-hidden="true" focusable="false" width="30" height="30"/);
-});
-
-test('the overview in the frame: greeting receipt, the date in the person\'s language, the nav of the table, no version', () => {
-  const html = overviewPage({ member: MEMBER, language: 'de', version: '9.9.9', timeZone: 'Europe/Zurich', now: NOW, nav: navFor(ALL) });
-  assert.match(html, /<h2 class="hello">Hallo Luca<\/h2>/);
-  assert.match(html, /<span class="date">Samstag, 5\. Dezember<\/span>/);
-  assert.match(html, /<section class="receipt"/);
-  assert.match(html, /data-nav="overview" href="\/" aria-current="page"/);
-  assert.doesNotMatch(html, /9\.9\.9<\/span>|v9\.9\.9/, 'the version is on the more page');
-  const en = overviewPage({ member: MEMBER, language: 'en', version: '9.9.9', timeZone: 'Europe/Zurich', now: NOW, nav: navFor(ALL) });
-  assert.match(en, /Hello Luca/);
-  assert.match(en, /Saturday, 5 December/);
 });
 
 test('the more page: install hints, the reset button with its script, the version and the licence', () => {
@@ -233,4 +220,43 @@ test('answers: only what the constructors made is an answer, and a redirect only
   assert.equal(redirect('/a', 302).status, 302);
   for (const bad of ['//evil.example.com', '/\\evil', 'https://evil.example.com', 'x', '', '/a\r\nset-cookie: x', '/a\u0000', '/a\u007f', null, 1]) assert.throws(() => redirect(bad), TypeError, JSON.stringify(bad));
   for (const bad of [['text', 'a.csv'], ['text/csv', 'a b.csv'], ['text/csv', '../a.csv'], ['text/csv', ''], ['TEXT/csv', 'a.csv'], ['text/csv', 'a"x.csv']]) assert.throws(() => download(bad[0], bad[1], 'x'), TypeError, bad.join());
+});
+
+test('a member who meets an error gets the page inside the app frame, anybody else and every 403 the bare page', () => {
+  const nav = navFor(ALL);
+  const framed = errorPage({ language: 'de', version: '1.0.0', kind: 'not_found', member: MEMBER, nav });
+  assert.match(framed, /<body class="app-body">/);
+  assert.match(framed, /<nav class="nav" aria-label="Hauptnavigation">/);
+  assert.equal(framed.match(/<h1>/g).length, 1);
+  assert.match(framed, /<h1>Seite nicht gefunden<\/h1>/);
+  assert.match(framed, /<p data-error="not_found">Diese Seite gibt es nicht/);
+  assert.match(framed, /<a class="btn btn-secondary" href="\/">Zur Übersicht<\/a>/);
+  assert.doesNotMatch(framed, /aria-current/, 'no item of the navigation claims the page');
+  // No member known, or a 403: the bare page, with nothing personal.
+  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found' }), /<body class="bare">/);
+  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found', member: MEMBER }), /<body class="bare">/, 'the frame needs the navigation too');
+  const forbidden = errorPage({ language: 'de', version: '1.0.0', kind: 'forbidden', member: MEMBER, nav });
+  assert.match(forbidden, /<body class="bare">/);
+  assert.doesNotMatch(forbidden, /<nav|Luca/);
+});
+
+test('a banner can ask for its action to stand under the text on a phone', () => {
+  assert.match(banner({ text: 't', stack: true, action: { href: '/a', label: 'A' } }), /<div class="banner banner-info banner-stack" role="status">/);
+  assert.doesNotMatch(banner({ text: 't', action: { href: '/a', label: 'A' } }), /banner-stack/);
+});
+
+test('the expense form carries the texts for every required field, a hint with the amount format, and buttons with Save as the only primary', () => {
+  const members = [{ id: 1, name: 'Luca', short: 'LU', active: 1 }, { id: 2, name: 'Mara', short: 'MA', active: 1 }];
+  const args = { member: members[0], version: '1.0.0', nav: navFor(ALL), timeZone: 'Europe/Zurich', now: new Date('2026-12-06T10:00:00Z'), members, openMonth: '2026-10' };
+  for (const language of ['de', 'en']) {
+    const html = expenseFormPage({ ...args, language });
+    for (const name of ['amount', 'purpose', 'paid-by', 'day', 'category']) assert.match(html, new RegExp(` data-msg-${name}="[^"]+"`), `${language}: ${name}`);
+    assert.match(html, /<p class="hint" id="amount-hint">[^<]*18\.40\.[^<]*0,50[^<]*<\/p>/, `${language}: the hint names an example with a point and one with a comma`);
+    const actions = /<div class="form-actions">\n(.*)\n(.*)\n<\/div>/.exec(html);
+    assert.match(actions[1], /^<a class="btn btn-quiet" href="\/expenses">/, 'Cancel first, as a quiet link');
+    assert.match(actions[2], /^<button class="btn btn-primary" type="submit">/, 'Save last, the one primary button');
+    assert.equal(html.match(/btn-primary/g).length, 1);
+  }
+  const few = fewMembersPage({ ...args, language: 'de' });
+  assert.match(few, /<div class="banner banner-info banner-stack" role="status">/);
 });

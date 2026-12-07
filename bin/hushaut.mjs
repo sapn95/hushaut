@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { ConfigError, LOOPBACK, loadConfig } from '../src/config.mjs';
 import { log } from '../src/log.mjs';
 import { openDatabase } from '../src/store/db.mjs';
-import { createMembers } from '../src/store/members.mjs';
+import { createStores } from '../src/store/index.mjs';
 import { createAccessVerifier } from '../src/web/auth.mjs';
 import { startServer } from '../src/web/server.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
@@ -33,8 +33,14 @@ async function web() {
   let db;
   let server;
   let internal = null;
+  let problems = 0;
   try {
     db = openDatabase(config.dataDir);
+    // The household's row is made here and never by a request: its start
+    // month depends on the clock, and a GET must not write.
+    const stores = createStores(db, { timeZone: config.timeZone });
+    stores.household.init(new Date());
+    problems = stores.ledger.check().length;
     const verify = config.authMode === 'none' ? null : createAccessVerifier({
       teamDomain: config.teamDomain,
       audience: config.audience,
@@ -42,7 +48,7 @@ async function web() {
     });
     server = await startServer({
       verify,
-      stores: { members: createMembers(db) },
+      stores,
       allowedOrigin: config.publicOrigin,
       version,
       timeZone: config.timeZone,
@@ -61,8 +67,10 @@ async function web() {
 
   const where = s => `${s.address().address}:${s.address().port}`;
   log(`hushaut ${version} listening on ${where(server)}, internal ${internal ? where(internal) : 'off'}, auth ${config.authMode}`);
+  // The number only: what is wrong is found by its id, in the database.
+  log(problems ? `ledger: ${problems} problems` : 'ledger: ok');
   if (internal) log(config.dumpToken ? 'internal: /dump asks for the token in DUMP_TOKEN' : 'internal: there is no /dump, because DUMP_TOKEN is not set or empty');
-  if (config.authMode === 'none') log(`auth none: every request is ${config.allowedEmails[0]}; for a laptop only`);
+  if (config.authMode === 'none') log('auth none: every request is one made-up member; for a laptop only');
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');
 
   // On SIGTERM the servers stop taking requests, then the database is closed,

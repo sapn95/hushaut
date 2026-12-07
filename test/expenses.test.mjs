@@ -60,18 +60,35 @@ test('a repeat of the same client id by the same member books once and writes no
   const id = clientId();
   const first = stores.expenses.create(input({ client_id: id }), ctx.ctx(1));
   const before = counts(db);
-  // Even a retry that now differs, or that would be refused, answers with the stored row.
-  for (const over of [{}, { amount: 1 }, { day: '2020-01-01' }, { purpose: '' }, { category: 'nope' }, { paid_by: 99 }]) {
+  // The same values, written another way (padded text, the members in another order), are a repeat.
+  for (const over of [{}, { purpose: '  Example_Shop ' }, { split: { mode: 'equal', members: [2, 1] } }]) {
     const again = stores.expenses.create(input({ client_id: id, ...over }), ctx.ctx(1));
     assert.deepEqual(again, { expense: first.expense, created: false });
   }
   assert.deepEqual(counts(db), before);
-  // After an edit and a delete the repeat still answers with the stored row as it is now.
+  // After an edit and a delete the repeat of the same body still answers with the stored row.
   const edited = stores.expenses.update(1, input({ amount: 5000, version: 1 }), ctx.ctx(1));
-  assert.deepEqual(stores.expenses.create(input({ client_id: id }), ctx.ctx(1)), { expense: edited, created: false });
+  assert.deepEqual(stores.expenses.create(input({ client_id: id, amount: 5000 }), ctx.ctx(1)), { expense: edited, created: false });
   const gone = stores.expenses.remove(1, { version: 2 }, ctx.ctx(1));
-  assert.deepEqual(stores.expenses.create(input({ client_id: id }), ctx.ctx(1)), { expense: gone, created: false });
+  assert.deepEqual(stores.expenses.create(input({ client_id: id, amount: 5000 }), ctx.ctx(1)), { expense: gone, created: false });
   assert.equal(db.get('SELECT COUNT(*) AS n FROM expense').n, 1);
+}));
+
+test('a repeat of a client id with another body is a conflict that says the entry was saved, and writes nothing', () => withLedger(ctx => {
+  const { stores, db } = ctx;
+  const id = clientId();
+  const first = stores.expenses.create(input({ client_id: id }), ctx.ctx(1));
+  const before = counts(db);
+  const differing = [
+    { amount: 8140 }, { purpose: 'Example_Other' }, { purpose: '' }, { day: '2026-12-03' }, { day: '2020-01-01' }, { category: 'fixed' }, { category: 'nope' },
+    { paid_by: 2 }, { paid_by: 99 }, { split: { mode: 'equal', members: [1] } },
+    { split: { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } } }, { split: null },
+  ];
+  for (const over of differing) {
+    refusal(() => stores.expenses.create(input({ client_id: id, ...over }), ctx.ctx(1)), ConflictError, 'error.booking.saved_before', 'client_id');
+  }
+  assert.deepEqual(counts(db), before);
+  assert.deepEqual(stores.expenses.get(1), first.expense, 'the stored row is as it was');
 }));
 
 test('the same client id from another member is another booking', () => withLedger(ctx => {

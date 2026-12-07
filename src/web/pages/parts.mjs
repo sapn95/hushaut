@@ -86,13 +86,16 @@ ${hint ? `<p class="hint" id="${id}-hint">${esc(hint)}</p>\n` : ''}<p class="fie
 </div>`;
 }
 
-/** A notice. `kind` is info, error or undo; `action` is `{ href, label }` for a link or `{ label, id }` for a button. */
-export function banner({ kind = 'info', text, action }) {
+/**
+ * A notice. `kind` is info, error or undo; `action` is `{ href, label }` for a link or `{ label, id }` for a button.
+ * `stack` puts the action under the text on a phone, for a text long enough that a column beside the action would be narrow.
+ */
+export function banner({ kind = 'info', text, action, stack = false }) {
   if (!['info', 'error', 'undo'].includes(kind)) throw new Error(`banner kind "${kind}" is not known`);
   const act = !action ? '' : action.href
     ? `<a class="banner-action" href="${esc(action.href)}">${esc(action.label)}</a>`
     : `<button type="button" class="banner-action"${action.id ? ` id="${idOf(action.id)}"` : ''}>${esc(action.label)}</button>`;
-  return `<div class="banner banner-${kind}" role="${kind === 'error' ? 'alert' : 'status'}"><p class="banner-text">${esc(text)}</p>${act}</div>`;
+  return `<div class="banner banner-${kind}${stack ? ' banner-stack' : ''}" role="${kind === 'error' ? 'alert' : 'status'}"><p class="banner-text">${esc(text)}</p>${act}</div>`;
 }
 
 /** The empty, hidden banner a form's script fills when a call fails (see public/lib/form.js). */

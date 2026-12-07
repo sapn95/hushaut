@@ -209,7 +209,9 @@ test('404 and 405: a page or JSON by the path, in the person\'s language, with t
     member(members);
     const missing = await call('/nope');
     assert.equal(missing.status, 404);
-    assert.match(missing.body, /<main id="main" data-error="not_found">/);
+    // A member keeps the navigation on an error page.
+    assert.match(missing.body, /data-error="not_found"/);
+    assert.match(missing.body, /<nav class="nav"/);
     assert.match(missing.body, /Seite nicht gefunden/);
     assert.match(missing.body, /<a class="btn btn-secondary" href="\/">Zur Übersicht<\/a>/);
     assertHeaders(missing, '404');
@@ -547,7 +549,8 @@ test('a store error thrown while a page is read is an error page, not raw JSON; 
     const res = await call('/month?month=2026-13', { language: 'de' });
     assert.equal(res.status, 400);
     assert.match(res.headers['content-type'], /^text\/html/);
-    assert.match(res.body, /<main id="main" data-error="bad_request">/);
+    assert.match(res.body, /data-error="bad_request"/);
+    assert.match(res.body, /<nav class="nav"/);
     assert.match(res.body, /Request not possible/);
     assertHeaders(res, 'page with a store error');
     const api = await call('/api/month');
