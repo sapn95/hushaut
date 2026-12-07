@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
-import { byDay, hueMap, hueOf, relativeLabel, timeText, weekSlots } from '../src/web/pages/calendar-parts.mjs';
+import { badges, byDay, hueMap, relativeLabel, timeText, weekNumber, weekSlots } from '../src/web/pages/calendar-parts.mjs';
 
 const jwt = token({ email: LUCA });
 const jwtMara = token({ email: MARA });
@@ -40,7 +40,7 @@ test('a weekly Tuesday evening that ends at 02:00 is one chip on each Tuesday an
     const html = (await call('/calendar?month=2026-12&day=2026-12-09', { jwt: jwtMara })).body;
     const cells = grid(html);
     // Four Tuesdays in December: 8, 15, 22, 29, each with the start time and the title.
-    assert.equal([...cells.matchAll(/<span class="cal-t">16:00<\/span> Example_Evening/g)].length, 4);
+    assert.equal([...cells.matchAll(/<span class="cal-t">16:00<\/span><\/span><span class="cal-chip-text">Example_Evening<\/span>/g)].length, 4);
     assert.match(cells, /aria-label="Tue 8 Dec 2026, events: 1"/);
     assert.match(cells, /aria-label="Wed 9 Dec 2026, events: 0"/);
     assert.doesNotMatch(cells, /02:00/);
@@ -93,15 +93,15 @@ test('a bar over several days has a start, middle and end piece, and the chips o
     await create(call, { title: 'Example_Holiday', start_day: '2026-12-15', end_day: '2026-12-17', start_time: null });
     await create(call, { title: 'Example_Single', start_day: '2026-12-16' });
     const cells = grid((await call('/calendar?month=2026-12&day=2026-12-16', { jwt: jwtMara })).body);
-    assert.match(cells, /cal-chip cal-hue-neutral cal-bar cal-start">Example_Holiday/);
-    assert.match(cells, /cal-chip cal-hue-neutral cal-bar cal-middle">&nbsp;/);
-    assert.match(cells, /cal-chip cal-hue-neutral cal-bar cal-end">&nbsp;/);
+    assert.match(cells, /cal-chip cal-cat-other cal-bar cal-start[^"]*"><span class="cal-chip-text"><span class="cal-chip-icon">[\s\S]*?<\/span>Example_Holiday<\/span>/);
+    assert.match(cells, /cal-chip cal-cat-other cal-bar cal-middle">&nbsp;/);
+    assert.match(cells, /cal-chip cal-cat-other cal-bar cal-end">&nbsp;/);
     // On the middle day the single event comes after the bar's line, and the day's chip order is bar then single.
     const wednesday = cells.slice(cells.indexOf('day=2026-12-16'), cells.indexOf('day=2026-12-17'));
     assert.ok(wednesday.indexOf('cal-middle') < wednesday.indexOf('Example_Single'));
     // An all-day event of one day is a bar of its own with rounded ends.
     await create(call, { title: 'Example_Day', start_day: '2026-12-20', start_time: null });
-    assert.match(grid((await call('/calendar?month=2026-12', { jwt: jwtMara })).body), /cal-bar cal-single">Example_Day/);
+    assert.match(grid((await call('/calendar?month=2026-12', { jwt: jwtMara })).body), /cal-bar cal-single">[\s\S]*?Example_Day<\/span>/);
   });
 });
 
@@ -110,28 +110,93 @@ test('a bar that goes on into the next week writes its title again on the Monday
     people(members);
     await create(call, { title: 'Example_Long', start_day: '2026-12-12', end_day: '2026-12-15', start_time: null });
     const cells = grid((await call('/calendar?month=2026-12', { jwt: jwtMara })).body);
-    assert.match(cells, /cal-bar cal-start">Example_Long/, 'Saturday');
+    assert.match(cells, /cal-bar cal-start[^"]*">[\s\S]*?Example_Long/, 'Saturday');
     assert.match(cells, /cal-bar cal-middle cal-on-after">&nbsp;/, 'Sunday');
-    assert.match(cells, /cal-bar cal-middle cal-from-before">Example_Long/, 'Monday');
+    assert.match(cells, /cal-bar cal-middle cal-from-before[^"]*">[\s\S]*?Example_Long/, 'Monday');
     assert.match(cells, /cal-bar cal-end">&nbsp;/, 'Tuesday');
   });
 });
 
-test('an event of one person has that person\'s colour, one for nobody or for several is neutral, and a legend names the colours', async () => {
+test('a chip has the colour of its category and the initials of its people at the end: one or two badges, "+n" past two, none for everybody', async () => {
   await withHome(async ({ call, members }) => {
     people(members);
-    await create(call, { title: 'Example_Luca', members: [1], start_time: '09:00', end_time: '10:00' });
-    await create(call, { title: 'Example_Mara', members: [2], start_time: '09:00', end_time: '10:00' });
-    await create(call, { title: 'Example_Both', members: [1, 2], start_time: '09:00', end_time: '10:00' });
-    await create(call, { title: 'Example_Nobody' });
+    members.create({ email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'de' });
+    await create(call, { title: 'Example_Luca', category: 'appointment', members: [1], start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Mara', category: 'outing', members: [2], start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Both', category: 'city', members: [1, 2], start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Three', category: 'holiday', members: [1, 2, 3], start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Nobody', start_day: '2026-12-11', start_time: '09:00', end_time: '10:00' });
     const html = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
-    assert.match(html, /cal-hue-blue cal-timed[^>]*>[^<]*<span class="cal-t">[^<]*<\/span> Example_Luca/);
-    assert.match(html, /cal-hue-green cal-timed[^>]*>[^<]*<span class="cal-t">[^<]*<\/span> Example_Mara/);
-    assert.match(html, /cal-hue-neutral cal-timed[^>]*>[^<]*<span class="cal-t">[^<]*<\/span> Example_Both/);
-    assert.match(panel(html), /<li class="cal-row cal-hue-green">[\s\S]*?Example_Mara[\s\S]*?<span class="cal-who">MA<\/span>/);
-    assert.match(html, /<ul class="cal-legend" aria-label="Colours">[\s\S]*?cal-hue-blue"><span class="cal-swatch" aria-hidden="true"><\/span>LU Luca<\/li>[\s\S]*?cal-hue-green[\s\S]*?MA Mara[\s\S]*?cal-hue-neutral[\s\S]*?Everyone/);
-    // The dots of a phone take the colour too.
-    assert.match(html, /<span class="cal-dot cal-hue-blue"><\/span>/);
+    // The text of one chip: from its opening tag to the next one.
+    const chip = title => grid(html).split('<span class="cal-chip ').find(part => part.includes(title)) ?? '';
+    assert.match(chip('Example_Luca'), /cal-cat-appointment cal-timed/);
+    assert.match(chip('Example_Luca'), /<span class="cal-badges" aria-hidden="true"><span class="cal-badge cal-hue-blue">LU<\/span><\/span><\/span><span class="cal-chip-text">Example_Luca<\/span><\/span>$/);
+    assert.match(chip('Example_Mara'), /cal-cat-outing cal-timed[\s\S]*cal-badge cal-hue-green">MA</);
+    assert.match(chip('Example_Both'), /cal-cat-city[\s\S]*cal-hue-blue">LU<\/span><span class="cal-badge cal-hue-green">MA<\/span><\/span><\/span><span class="cal-chip-text">Example_Both<\/span><\/span>$/);
+    assert.match(chip('Example_Three'), /cal-hue-green">MA<\/span><span class="cal-badge cal-badge-more">\+1<\/span>/);
+    assert.match(chip('Example_Nobody'), /cal-cat-other cal-timed/);
+    assert.doesNotMatch(chip('Example_Nobody'), /cal-badge/);
+    // The panel row carries the icon, the time, the title as the link of the whole card, and the people by name for a screen reader.
+    assert.match(panel(html), /<li class="cal-row cal-cat-outing" data-cat="outing">\s*<span class="cal-kind" role="img" aria-label="Going out">[\s\S]*?<a class="cal-title" href="\/h\/1\/calendar\/\d+">Example_Mara<\/a>[\s\S]*?<span class="cal-who"><span class="cal-badges" aria-hidden="true"><span class="cal-badge cal-hue-green">MA<\/span><\/span><span class="sr-only">Mara<\/span><\/span>/);
+    // A phone shows the icon of the category, a shape and not a colour alone.
+    assert.match(html, /<span class="cal-dot cal-cat-appointment"><svg class="icon"[^>]*><circle cx="12" cy="12" r="8"><\/circle>/);
+  });
+});
+
+test('a phone cell shows up to three kind icons, and from the fourth event on two icons and the count of the rest', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    for (const category of ['appointment', 'outing', 'city']) await create(call, { title: `Example_${category}`, category, start_day: '2026-12-10', start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Other', category: 'holiday', start_day: '2026-12-11', start_time: '09:00', end_time: '10:00' });
+    const cells = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
+    const dots = (html, day) => html.split(`&amp;day=2026-12-${day}" aria-label=`)[1].split('<span class="cal-chips"')[0];
+    // Three events: three icons, no count.
+    assert.equal([...dots(cells, 10).matchAll(/class="cal-dot /g)].length, 3);
+    assert.doesNotMatch(dots(cells, 10), /cal-dots-n/);
+    await create(call, { title: 'Example_Fourth', category: 'other', start_day: '2026-12-10', start_time: '12:00', end_time: '13:00' });
+    await create(call, { title: 'Example_Fifth', category: 'other', start_day: '2026-12-10', start_time: '13:00', end_time: '14:00' });
+    const more = dots((await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body, 10);
+    assert.equal([...more.matchAll(/class="cal-dot /g)].length, 2);
+    assert.match(more, /<span class="cal-dots-n">\+3<\/span>/);
+  });
+});
+
+test('a timed chip has the time and the people on a line of their own above the title', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    await create(call, { title: 'Example_Both', members: [1, 2], start_time: '09:00', end_time: '10:00' });
+    const html = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
+    assert.match(grid(html), /<span class="cal-chip-head"><span class="cal-chip-icon">[\s\S]*?<\/span><span class="cal-t">09:00<\/span><span class="cal-badges"[\s\S]*?<\/span><\/span><\/span><span class="cal-chip-text">Example_Both<\/span>/);
+  });
+});
+
+test('the title of a bar that reaches its last piece in the week leaves room for the people there, one without people does not', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    await create(call, { title: 'Example_With', start_day: '2026-12-08', end_day: '2026-12-10', members: [1, 2] });
+    await create(call, { title: 'Example_Without', start_day: '2026-12-15', end_day: '2026-12-17' });
+    const html = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
+    const chip = title => grid(html).split('<span class="cal-chip ').find(part => part.includes(title)) ?? '';
+    assert.match(chip('Example_With'), /^cal-cat-other cal-bar cal-start cal-run cal-run-3 cal-run-who"/);
+    assert.match(chip('Example_Without'), /^cal-cat-other cal-bar cal-start cal-run cal-run-3"/);
+  });
+});
+
+test('the filter row holds a chip for each category in the shown days and each person, and replaces the legend', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    await create(call, { title: 'Example_Luca', category: 'appointment', members: [1], start_time: '09:00', end_time: '10:00' });
+    await create(call, { title: 'Example_Out', category: 'outing' });
+    const html = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
+    assert.doesNotMatch(html, /cal-legend|cal-swatch/);
+    const row = html.slice(html.indexOf('<div class="cal-filter"'), html.indexOf('<div class="cal-frame">'));
+    assert.match(row, /aria-label="Categories and people"/);
+    // Only the categories that occur: appointment and going out, in the order of the list; and both people.
+    assert.deepEqual([...row.matchAll(/data-filter="(cat:[a-z]+)"/g)].map(m => m[1]), ['cat:appointment', 'cat:outing']);
+    assert.deepEqual([...row.matchAll(/data-filter="(who:\d+)"/g)].map(m => m[1]), ['who:1', 'who:2']);
+    assert.match(row, /<a class="cal-fchip cal-cat-appointment" role="button" aria-pressed="false" data-filter="cat:appointment" href="\/h\/1\/calendar\?month=2026-12&amp;day=2026-12-10&amp;cat=appointment">[\s\S]*?<span>Appointment<\/span><\/a>/);
+    assert.match(row, /<a class="cal-fchip cal-hue-blue" role="button" aria-pressed="false" data-filter="who:1"[^>]*>[\s\S]*?cal-badge" aria-hidden="true">LU<\/span><span>Luca<\/span>/);
+    assert.doesNotMatch(row, /cal-freset/, 'no filter, nothing to reset');
   });
 });
 
@@ -142,10 +207,10 @@ test('a day with more events than lines says how many are left, and every day ha
     const html = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt: jwtMara })).body;
     assert.match(html, /<span class="cal-more">\+2 more<\/span>/);
     assert.equal([...html.matchAll(/Example_Many_/g)].length, 4 + 6, 'four chips in the grid and six rows in the panel');
-    assert.match(panel(html), /<a class="btn btn-secondary btn-block" href="\/h\/1\/calendar\/new\?day=2026-12-10">New event on this day<\/a>/);
+    assert.match(panel(html), /<a class="btn btn-secondary btn-block" href="\/h\/1\/calendar\/new\?day=2026-12-10" aria-label="New event on Thursday, 10 December">New event<\/a>/);
     // An empty day gets the same action as the main one.
     const empty = (await call('/calendar?month=2026-12&day=2026-12-11', { jwt: jwtMara })).body;
-    assert.match(panel(empty), /<a class="btn btn-primary btn-block" href="\/h\/1\/calendar\/new\?day=2026-12-11">New event on this day<\/a>/);
+    assert.match(panel(empty), /<a class="btn btn-primary btn-block" href="\/h\/1\/calendar\/new\?day=2026-12-11" aria-label="New event on Friday, 11 December">New event<\/a>/);
     assert.match(empty, /class="cal-cell cal-empty"[^>]*href="[^"]*day=2026-12-11"|class="cal-cell[^"]*cal-empty[^"]*" href="[^"]*day=2026-12-11"/);
   });
 });
@@ -157,14 +222,14 @@ test('the agenda names today and tomorrow, shows the place and says whom an even
     await create(call, { title: 'Example_Next', start_day: '2026-12-06' });
     await create(call, { title: 'Example_Later', start_day: '2026-12-09' });
     const html = (await call('/calendar/agenda', { jwt: jwtMara })).body;
-    assert.match(html, /<span class="cal-rel">Today<\/span><h2 class="cal-day-title">Saturday, 5 December<\/h2>/);
-    assert.match(html, /<span class="cal-rel">Tomorrow<\/span><h2 class="cal-day-title">Sunday, 6 December<\/h2>/);
-    assert.match(html, /<div class="cal-day-head"><h2 class="cal-day-title">Wednesday, 9 December<\/h2><\/div>/);
+    assert.match(html, /<h2 class="cal-day-title" id="day-2026-12-05">Saturday, 5 December<\/h2><span class="cal-rel">Today<\/span>/);
+    assert.match(html, /<h2 class="cal-day-title" id="day-2026-12-06">Sunday, 6 December<\/h2><span class="cal-rel">Tomorrow<\/span>/);
+    assert.match(html, /<div class="cal-day-head"><h2 class="cal-day-title" id="day-2026-12-09">Wednesday, 9 December<\/h2><\/div>/);
     assert.match(html, /<span class="cal-meta cal-place">Example_Place<\/span>/);
-    assert.match(html, /<span class="cal-who">LU<\/span>/);
+    assert.match(html, /<span class="cal-badge cal-hue-blue">LU<\/span>/);
     assert.match((await call('/calendar/agenda', { jwt })).body, /<span class="cal-rel">Heute<\/span>[\s\S]*<span class="cal-rel">Morgen<\/span>/);
     // Seen from the next day, the day before is yesterday.
-    assert.match((await call('/calendar/agenda?from=2026-12-04', { jwt: jwtMara })).body, /<span class="cal-rel">Today<\/span>[^]*?Saturday/, 'today is still the 5th');
+    assert.match((await call('/calendar/agenda?from=2026-12-04', { jwt: jwtMara })).body, /Saturday, 5 December<\/h2><span class="cal-rel">Today<\/span>/, 'today is still the 5th');
   });
 });
 
@@ -216,13 +281,19 @@ test('the German subscription page has the same buttons and the steps in du-form
   });
 });
 
-test('the colour of a member follows the place among the household, and an occurrence has the colour of its one member', () => {
-  const six = [1, 2, 3, 4, 5, 6, 7].map(id => ({ id }));
+test('the colour of a member follows the place among the household, and the badges are the initials in that colour', () => {
+  const six = [1, 2, 3, 4, 5, 6, 7].map(id => ({ id, short: `M${id}`, name: `Example_${id}` }));
   const hues = hueMap(six);
   assert.deepEqual(six.map(m => hues.get(m.id)), ['blue', 'green', 'violet', 'teal', 'rose', 'olive', 'blue']);
-  assert.equal(hueOf({ members: [3] }, hues), 'violet');
-  assert.equal(hueOf({ members: [] }, hues), 'neutral');
-  assert.equal(hueOf({ members: [1, 2] }, hues), 'neutral');
+  const people = { shorts: new Map(six.map(m => [m.id, m.short])), hues, names: new Map(six.map(m => [m.id, m.name])) };
+  assert.equal(badges({ members: [] }, people), '', 'everybody has no badge');
+  assert.match(badges({ members: [3] }, people), /^<span class="cal-badges" aria-hidden="true"><span class="cal-badge cal-hue-violet">M3<\/span><\/span><span class="sr-only">Example_3<\/span>$/);
+  assert.match(badges({ members: [1, 2, 3, 4] }, people), /cal-hue-blue">M1<\/span><span class="cal-badge cal-hue-green">M2<\/span><span class="cal-badge cal-badge-more">\+2<\/span>/);
+  assert.doesNotMatch(badges({ members: [1] }, { ...people, hidden: true }), /sr-only/, 'in a hidden chip the names are not repeated');
+});
+
+test('the week number is the ISO one, across the turn of the year', () => {
+  assert.deepEqual(['2026-12-07', '2026-12-28', '2027-01-04', '2027-01-01', '2021-01-03', '2024-12-30', '2026-01-01'].map(weekNumber), [50, 53, 1, 53, 53, 1, 1]);
 });
 
 test('members whose ids are far apart, as in a database of many households, still get different colours', () => {
@@ -232,17 +303,17 @@ test('members whose ids are far apart, as in a database of many households, stil
   assert.deepEqual([1, 7, 14].map(id => hues.get(id)), ['blue', 'green', 'violet']);
 });
 
-test('a switched-off member keeps the colour of their events and a legend entry while those are shown, and loses it when none is', async () => {
+test('a switched-off member keeps the badge colour of their events and a filter chip while those are shown, and loses it when none is', async () => {
   await withHome(async ({ call, members }) => {
     people(members);
     await create(call, { title: 'Example_Mara', members: [2], start_time: '09:00', end_time: '10:00' });
     const res = await call('/api/members/2/active', { method: 'POST', jwt, body: { active: false, version: 1 } });
     assert.equal(res.status, 200, res.body);
     const shown = (await call('/calendar?month=2026-12&day=2026-12-10', { jwt })).body;
-    assert.match(shown, /cal-hue-green cal-timed/);
-    assert.match(shown, /cal-hue-green"><span class="cal-swatch" aria-hidden="true"><\/span>MA Mara<\/li>/);
+    assert.match(shown, /cal-badge cal-hue-green">MA</);
+    assert.match(shown, /data-filter="who:2"[^>]*>[\s\S]*?<span>Mara<\/span>/);
     const empty = (await call('/calendar?month=2027-03', { jwt })).body;
-    assert.doesNotMatch(empty, /MA Mara/);
+    assert.doesNotMatch(empty, /<span>Mara<\/span>/);
   });
 });
 

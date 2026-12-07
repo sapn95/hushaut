@@ -30,7 +30,7 @@ export default [
       sourceType: 'module',
       globals: {
         document: 'readonly', location: 'readonly', window: 'readonly', fetch: 'readonly', navigator: 'readonly', caches: 'readonly',
-        AbortController: 'readonly', crypto: 'readonly', btoa: 'readonly', createImageBitmap: 'readonly', BarcodeDetector: 'readonly', Event: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
+        AbortController: 'readonly', crypto: 'readonly', btoa: 'readonly', createImageBitmap: 'readonly', BarcodeDetector: 'readonly', Event: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', DOMParser: 'readonly', history: 'readonly',
       },
     },
   },

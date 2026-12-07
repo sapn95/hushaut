@@ -3,6 +3,7 @@
 // /cal/ without a sign-in and is served by the dispatcher (see calendar() in
 // server.mjs). A GET reads and never writes: the "Deleted. Undo" line is made
 // from a stored row, not from anything the address changes.
+import { expand } from '../../cal/occurrences.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
 import { NotFoundError, ValidationError } from '../../store/errors.mjs';
 import { FIRST_DAY, LAST_DAY } from '../../store/events.mjs';
@@ -99,7 +100,10 @@ export const routes = [
     handler: ctx => {
       const { stores, params } = ctx;
       const event = stores.events.get(params.id);
-      return page(eventDetailPage({ ...ctx, event, history: stores.events.history(params.id), members: stores.members.list(), saved: ctx.query.get('saved') === '1' }));
+      // The day of one occurrence, for the button that leaves it out. A day that is none (an old link, a series that changed since) is no error: the page is the whole event's.
+      const asked = ctx.query.get('day');
+      const day = isDay(asked) && event.recurrence !== 'none' && expand(event, asked, asked).some(o => o.start_day === asked) ? asked : null;
+      return page(eventDetailPage({ ...ctx, event, day, history: stores.events.history(params.id), members: stores.members.list(), saved: ctx.query.get('saved') === '1' }));
     },
   },
   {
@@ -125,6 +129,16 @@ export const routes = [
     method: 'PUT',
     path: '/api/events/:id',
     handler: ctx => json(200, ctx.stores.events.update(ctx.params.id, ctx.body, writer(ctx))),
+  },
+  {
+    method: 'POST',
+    path: '/api/events/:id/skip',
+    handler: ctx => json(200, ctx.stores.events.skip(ctx.params.id, ctx.body, writer(ctx))),
+  },
+  {
+    method: 'POST',
+    path: '/api/events/:id/unskip',
+    handler: ctx => json(200, ctx.stores.events.unskip(ctx.params.id, ctx.body, writer(ctx))),
   },
   {
     method: 'POST',

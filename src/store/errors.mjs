@@ -126,6 +126,12 @@ export const ERROR_KEYS = [...new Set([
   'error.event.window',
   'error.event.deleted',
   'error.event.not_deleted',
+  'error.event.category',
+  'error.event.reason',
+  'error.event.skip_day',
+  'error.event.skip_limit',
+  'error.event.skipped',
+  'error.event.not_skipped',
   // start balance
   'error.start.month',
   'error.start.balances',

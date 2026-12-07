@@ -3,8 +3,10 @@
 // what does not apply (the times of an all-day event, the end of a repetition
 // that never ends) and sends the result.
 import { t } from '../../i18n/index.mjs';
-import { appPage, esc } from './layout.mjs';
+import { appPage, esc, icon } from './layout.mjs';
+import { CATEGORIES } from '../../cal/categories.mjs';
 import { bannerSlot, button, card, field } from './parts.mjs';
+import { categoryIcon, categoryName } from './calendar-categories.mjs';
 
 /** The texts the script shows, as data attributes of the form. */
 function textAttrs(language) {
@@ -49,9 +51,19 @@ export function eventFormPage({ member, language, version, nav, base = '', event
   const startDay = event?.start_day ?? day;
   const timeBox = body => `<div data-time${allDay ? ' hidden' : ''}>${body}</div>`;
 
+  const category = event?.category ?? 'other';
+  // The kinds are a row of choices that each show their icon, their name and their colour, so that none is hidden behind a select. The chosen one has a tick and a thicker edge: not the colour alone. The radio itself covers its label, so the whole choice is the tap target.
+  const tick = icon('<path d="m5 12.5 4.5 4.5L19 7.5"></path>', 16);
+  const choices = CATEGORIES.map(c => `<label class="cal-cat-choice cal-cat-${c}"><input type="radio" name="category" value="${c}"${c === category ? ' checked' : ''}><span class="cal-cat-face">${categoryIcon(c, 18)}<span class="cal-cat-name">${esc(categoryName(c, language))}</span><span class="cal-cat-tick" aria-hidden="true">${tick}</span></span></label>`).join('');
+  const kind = `<fieldset class="field cal-cats" id="category" aria-describedby="category-error">
+<legend>${esc(text('cal.f_category'))}</legend>
+<div class="cal-cat-row">${choices}</div>
+<p class="field-error" id="category-error" aria-live="polite" hidden></p>
+</fieldset>`;
   const people = rows.map(m => `<label class="cal-check" for="member-${m.id}"><input type="checkbox" id="member-${m.id}" name="member_${m.id}"${chosen.has(m.id) ? ' checked' : ''}><span>${esc(m.name)}</span></label>`).join('\n');
   const left = card({
     body: `${field({ id: 'title', label: text('cal.f_title'), value: event?.title ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
+${kind}
 <div class="field"><label class="cal-check" for="all_day"><input type="checkbox" id="all_day" name="all_day"${allDay ? ' checked' : ''}><span>${esc(text('cal.f_all_day'))}</span></label></div>
 <div class="cal-pair">
 ${field({ id: 'start_day', label: text('cal.f_start'), type: 'date', value: startDay, extra: { 'aria-required': 'true' } })}

@@ -147,6 +147,39 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   all go through `byDay` in `calendar-parts.mjs`. The feed does not: it stays
   exact. A bar over several days keeps one line over its week
   (`weekSlots`), so its pieces meet.
+- Left-out days (migration 8, table `event_skip`, one row per event and day with
+  an optional reason of at most 40 characters). A day can only be left out if
+  it is an occurrence of the event (`isOccurrenceDay`), and each skip or unskip
+  is one version bump with a history row, so a stale page gets a conflict.
+  Editing the series deletes the skips that are no longer an occurrence in the
+  same transaction and says how many (`cal.h_skips_dropped`). `occurrences()`
+  returns left-out days with `skipped: true` and the views draw them as a
+  struck-through line, never as a chip. The feed writes one VEVENT per
+  occurrence and has no RRULE, so a left-out day is simply no entry. An
+  `EXDATE` would need the matching `RRULE` and a `DTSTART` of the same form,
+  which the feed does not write, so the feed omits the day on purpose.
+- Categories live in `src/cal/categories.mjs` (`CATEGORIES`, `DEFAULT_CATEGORY`,
+  `ROUTINE`, `NAME_KEYS`). A new one needs its name keys in both languages, an
+  icon in `pages/calendar-categories.mjs`, and a `--c-*` colour pair for both
+  themes in `public/app.css`. `test/css.test.mjs` checks 4.5:1 for each pair.
+  The category colour (`--c-*`) belongs to chips, rows, the icons of a phone cell and bands, the
+  person hue (`--h-*`) only to the initials badge. Routine categories (`ROUTINE`)
+  are drawn in the month grid as an icon mark with a count, never as chips.
+- The filter is `?cat=` and `?who=` (parsed in `pages/calendar-filter.mjs`, a
+  bad value is ignored). Chips are links that work without script, and
+  `public/calendar-filter.js` swaps `#cal-live` from the fetched page and
+  falls back to following the link on any failure. The month grid asks a
+  container query at 46rem (the grid, not the window) to hide chip icons in
+  narrow cells.
+  The day panel stands beside the grid only from 100rem; below that it is under
+  the grid, because a cell narrower than about 125px cannot hold a title. A
+  timed chip has the icon, the time and the people on its first line and the
+  title below, never hyphenated. A phone cell shows the icon of each kind (the
+  shape tells the kind) and, from a fourth event, two icons and the count. The
+  title of a bar over several days ends where its ribbon ends (`--day` is a
+  seventh of the grid in container units), so its ellipsis is on the colour.
+  Touch targets are 44px: filter chips on a phone, the kind choices of the form
+  (radio buttons with icon, name and a tick), person toggles, the left-out days.
 - A person's colour is a class `cal-hue-<name>` set by the member's place among
   the household's members by id (`hueMap`, six hues, then they repeat; ids are
   global, so the id itself would clash), with its three variables
@@ -225,7 +258,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   source and on a full run. Payload text goes in with `textContent`. The page
   asks only `scanCard()` and `scanBox()` in `pages/scan.mjs`, on a new expense
   and not on an edit or a repeating entry. Nothing of a bill is stored in this
-  release, so no migration: a later release that stores it takes migration 8.
+  release, so no migration for it: a later release that stores it takes migration 9 (migration 8 is the calendar one).
   `BarcodeDetector` is feature-detected, with no polyfill.
 - The camera is allowed by the `Permissions-Policy` that `send()` writes on
   every answer (`camera=(self)`, the rest off). The header is not per page, so
@@ -293,7 +326,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view. `choice.mjs` picks the household for a path without one |
 | `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
-| `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the test feed |
+| `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item), fonts, icon source |
 | `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |

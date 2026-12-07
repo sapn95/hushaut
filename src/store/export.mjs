@@ -14,7 +14,7 @@ export function createExporter(db, { householdId, household }) {
    * its shares carry `days` with a period. A settlement carries the last two as
    * well. `repeating` is the entries, without the retry key. `budgets` is every budget change, `[{ category, from_month, amount, set_by, set_at }]`: the budget of a month is the latest row not after it. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
-   * plus `members`: the ids it concerns, empty for everybody. No feed and no
+   * plus `members`: the ids it concerns, empty for everybody, and `skips`: the days of a repeating event that are left out, `[{ day, reason }]`. No feed and no
    * token hash leave the store.
    */
   function data({ includeDeleted = false } = {}) {
@@ -35,6 +35,14 @@ export function createExporter(db, { householdId, household }) {
     )) {
       if (!concerned.has(id)) concerned.set(id, []);
       concerned.get(id).push(member);
+    }
+    const skipped = new Map();
+    for (const { event_id: id, day, reason } of db.all(
+      `SELECT es.event_id, es.day, es.reason FROM event_skip es JOIN event e ON e.id = es.event_id
+        WHERE e.household_id = ? AND es.household_id = e.household_id ORDER BY es.event_id, es.day`, householdId,
+    )) {
+      if (!skipped.has(id)) skipped.set(id, []);
+      skipped.get(id).push({ day, reason });
     }
     return {
       household: { name: household.get().name },
@@ -59,9 +67,9 @@ export function createExporter(db, { householdId, household }) {
         'SELECT category, from_month, amount, set_by, set_at FROM budget WHERE household_id = ? ORDER BY category, from_month', householdId,
       ),
       events: db.all(
-        `SELECT id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, version, created_by, created_at, deleted_at
+        `SELECT id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, category, version, created_by, created_at, deleted_at
            FROM event WHERE household_id = ? ${live} ORDER BY start_day, id`, householdId,
-      ).map(row => ({ ...row, members: concerned.get(row.id) ?? [] })),
+      ).map(row => ({ ...row, members: concerned.get(row.id) ?? [], skips: skipped.get(row.id) ?? [] })),
     };
   }
 

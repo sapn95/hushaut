@@ -40,7 +40,7 @@ test('a database filled at version 1 (0.1.1) comes through migrations 2 and 3 un
   version1(dir).close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.deepEqual(db.all('SELECT id, household_id, name, short, active, role FROM member ORDER BY id'), [
       { id: 1, household_id: 1, name: 'Luca', short: 'LU', active: 1, role: 'admin' },
       { id: 2, household_id: 1, name: 'Mara', short: 'MA', active: 0, role: 'member' },
@@ -71,8 +71,8 @@ function rawBalances(db) {
   );
 }
 
-/** A row without the columns migrations 5 and 7 add, so that a snapshot taken before them compares with the row after. */
-const withoutRelease5 = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['moved_in', 'moved_out', 'period_from', 'period_to', 'days', 'stay_in', 'stay_out', 'repeating_id', 'due_day', 'signin_picture'].includes(name)));
+/** A row without the columns migrations 5, 7 and 8 add (an event's category, not an expense's), so that a snapshot taken before them compares with the row after. */
+const withoutRelease5 = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['moved_in', 'moved_out', 'period_from', 'period_to', 'days', 'stay_in', 'stay_out', 'repeating_id', 'due_day', 'signin_picture'].includes(name) && !(name === 'category' && 'recur_until' in row)));
 
 const TABLES = ['member', 'member_email', 'expense', 'share', 'settlement', 'carry', 'op'];
 
@@ -115,7 +115,7 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1, 'the keys are on again');
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     assert.deepEqual(db.all('SELECT id, name, start_month, open_month, created_at FROM household'), [
@@ -231,7 +231,7 @@ test('running the program again on a migrated database changes nothing', () => w
   openDatabase(dir).close();
   const again = openDatabase(dir);
   try {
-    assert.equal(again.version(), 7);
+    assert.equal(again.version(), 8);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM member').n, 3);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM expense').n, 2);
   } finally {
@@ -526,7 +526,7 @@ test('a 0.3.0 database (version 3) upgrades to the calendar and keeps every row'
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.equal(MIGRATIONS[3].rebuild, undefined, 'the calendar tables are new, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -548,9 +548,9 @@ test('migration 4 is not edited after release: its tables, triggers and indexes 
   const db = openDatabase(dir);
   try {
     const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND name GLOB '*event*' OR type = ? AND name GLOB '*cal_feed*' ORDER BY name", type, type).map(r => r.name);
-    assert.deepEqual(names('table'), ['cal_feed', 'event', 'event_member']);
+    assert.deepEqual(names('table'), ['cal_feed', 'event', 'event_member', 'event_skip'], 'event_skip is the one table migration 8 adds to these');
     assert.deepEqual(names('trigger'), [
-      'cal_feed_household_insert', 'cal_feed_household_update', 'event_author_insert', 'event_author_update', 'event_member_household_insert', 'event_member_household_update',
+      'cal_feed_household_insert', 'cal_feed_household_update', 'event_author_insert', 'event_author_update', 'event_member_household_insert', 'event_member_household_update', 'event_skip_household_insert', 'event_skip_household_update',
     ]);
     assert.deepEqual(names('index').filter(n => !n.startsWith('sqlite_')), ['event_client', 'event_member_member', 'event_range']);
   } finally {
@@ -576,7 +576,7 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.equal(MIGRATIONS[4].rebuild, undefined, 'only columns and tables are added, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -605,7 +605,7 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 }));
 
 test('migration 5 holds the columns, tables, triggers and indexes that are listed, and the versions count up without a gap', () => withDir(dir => {
-  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7, 8]);
   const db = openDatabase(dir);
   try {
     const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND (name GLOB '*repeat*' OR name GLOB '*stay*' OR name GLOB '*period*') ORDER BY name", type).map(r => r.name);
@@ -678,7 +678,7 @@ test('a 0.5.0 database (version 5) upgrades to rent paid ahead, the weekend rule
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.equal(MIGRATIONS[5].rebuild, undefined, 'only columns and a table are added, so no table is rebuilt');
     // Every old column keeps its value; the two new ones of an old entry say what 0.5.0 did.
     const added = new Set(['period_of', 'weekend', 'signin_picture']);
@@ -759,7 +759,7 @@ test('a 0.6.0 database (version 6) upgrades to budgets and the sign-in picture, 
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 7);
+    assert.equal(db.version(), 8);
     assert.equal(MIGRATIONS[6].rebuild, undefined, 'only a column and two tables are added, so no table is rebuilt');
     for (const table of tables) {
       const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'signin_picture')));
@@ -787,6 +787,46 @@ test('a 0.6.0 database (version 6) upgrades to budgets and the sign-in picture, 
     home.pictures.setSignIn(2, Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 7)]), { by: 2, now });
     assert.equal(home.pictures.source(2), 'sign_in');
     assert.deepEqual(home.ledger.check(), []);
+  } finally {
+    db.close();
+  }
+}));
+
+test('a 0.8.0 database (version 7) upgrades to categories and left-out days, and every event is unchanged', () => withDir(dir => {
+  const old = openDatabase(dir, MIGRATIONS.slice(0, 7));
+  assert.equal(old.version(), 7);
+  old.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Example_Home', '2026-11', '2026-11', '2026-11-01T08:00:00.000Z'), (2, 'Example_Other', '2026-11', '2026-11', '2026-11-02T08:00:00.000Z')");
+  old.run("INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (1, 1, 'Luca', 'LU', 'de', 'admin', 'now'), (2, 1, 'Mara', 'MA', 'en', 'member', 'now'), (3, 2, 'Noah', 'NO', 'de', 'admin', 'now')");
+  old.run("INSERT INTO event (id, household_id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, version, client_id, created_by, created_at) VALUES (1, 1, 'Example_Bins', '', '', '2026-12-04', '06:00', '2026-12-04', '09:00', 'weekly', NULL, 3, 'migration-client-0001', 1, 'now'), (2, 1, 'Example_Party', 'Example_Bar', 'Bring a cake', '2026-12-19', '20:00', '2026-12-20', '02:00', 'none', NULL, 1, NULL, 2, 'now'), (3, 2, 'Example_Other', '', '', '2026-12-24', NULL, '2026-12-26', NULL, 'yearly', NULL, 1, NULL, 3, 'now')");
+  old.run('INSERT INTO event_member (household_id, event_id, member_id) VALUES (1, 2, 1), (1, 2, 2)');
+  old.run("INSERT INTO op (household_id, at, member_id, entity, entity_id, action, after) VALUES (1, 't1', 1, 'event', 1, 'create', '{}')");
+  const tables = ['household', 'member', 'event_member', 'op'];
+  const snapshot = Object.fromEntries(tables.map(table => [table, old.all(`SELECT * FROM ${table} ORDER BY 1, 2`)]));
+  const events = old.all('SELECT * FROM event ORDER BY id');
+  old.close();
+
+  const db = openDatabase(dir);
+  try {
+    assert.equal(db.version(), 8);
+    assert.equal(MIGRATIONS[7].rebuild, undefined, 'a column and a table are added, so no table is rebuilt');
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
+    // Every old column of every event is what it was; the new one says "other".
+    assert.deepEqual(db.all('SELECT * FROM event ORDER BY id').map(({ category, ...row }) => [category, row]), events.map(row => ['other', row]));
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM event_skip').n, 0);
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
+    // The old events read as before, with no left-out day, and the new feature works on them.
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    const home = stores.forHousehold(1);
+    assert.deepEqual(home.events.get(1).skips, []);
+    assert.equal(home.events.get(2).category, 'other');
+    const ctx = { by: 1, now: new Date('2026-12-05T14:00:00Z') };
+    const left = home.events.skip(1, { version: 3, day: '2026-12-25', reason: 'Example_Christmas' }, ctx);
+    assert.deepEqual(left.skips, [{ day: '2026-12-25', reason: 'Example_Christmas' }]);
+    assert.equal(left.version, 4);
+    // A left-out day never points at an event of another household.
+    assert.match(thrown(() => db.run("INSERT INTO event_skip (household_id, event_id, day) VALUES (2, 1, '2026-12-11')")).message, /another household/);
+    assert.match(thrown(() => db.run("UPDATE event_skip SET household_id = 2 WHERE event_id = 1")).message, /another household/);
+    assert.match(thrown(() => db.run("INSERT INTO event_skip (household_id, event_id, day) VALUES (1, 1, 'not a day')")).message, /CHECK/);
   } finally {
     db.close();
   }

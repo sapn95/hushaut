@@ -2,7 +2,9 @@
 // series (one row, an optional repetition), so editing or deleting changes all
 // of it. A write runs in one transaction that holds its checks, the rows and
 // the history row, and nothing is awaited between a read and a write.
+import { CATEGORIES, DEFAULT_CATEGORY } from '../cal/categories.mjs';
 import { RECURRENCES, daysBetween, expand } from '../cal/occurrences.mjs';
+import { addDays } from '../cal/zone.mjs';
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
 import {
   checkContext, checkVersion, cleanText, isActiveMember, isDay, parseOp, requireId, requireVersion, writeOp,
@@ -21,10 +23,13 @@ export const MAX_REPEAT_SPAN = 6;
 export const MAX_WINDOW = 62;
 /** The most people one event can name. */
 export const MAX_MEMBERS = 12;
+/** The longest reason for a left-out day, and the most left-out days one event keeps. */
+export const MAX_REASON = 40;
+export const MAX_SKIPS = 400;
 
 // The columns a caller may see. `client_id` is the retry key of one device
 // and says nothing to anybody else, so it never leaves the store.
-const COLUMNS = 'id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, version, created_by, created_at, deleted_at';
+const COLUMNS = 'id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, category, version, created_by, created_at, deleted_at';
 
 const inRange = day => isDay(day) && day >= FIRST_DAY && day <= LAST_DAY;
 
@@ -39,6 +44,9 @@ function optionalText(value, max, field, key) {
   return text;
 }
 
+/** Whether `day` is the start day of an occurrence of a repeating event (`event` needs the fields `expand` reads). */
+const isOccurrenceDay = (event, day) => event.recurrence !== 'none' && expand(event, day, day).some(o => o.start_day === day);
+
 const missing = value => value === undefined || value === null || value === '';
 
 /**
@@ -46,7 +54,7 @@ const missing = value => value === undefined || value === null || value === '';
  * the error keys, and returns the clean fields (without `members`, which
  * needs the household). Throws a ValidationError for the first wrong field.
  */
-function parseFields(input) {
+function parseFields(input, fallbackCategory = DEFAULT_CATEGORY) {
   const f = typeof input === 'object' && input !== null ? input : {};
   const title = cleanText(f.title, 80);
   if (title === null) throw new ValidationError('title', 'error.event.title');
@@ -71,16 +79,24 @@ function parseFields(input) {
     until = f.recur_until;
   }
   if (recurrence !== 'none' && span > MAX_REPEAT_SPAN) throw new ValidationError('end_day', 'error.event.repeat_span');
+  // A caller that does not know categories (an older client) keeps what the event has.
+  const category = f.category ?? fallbackCategory;
+  if (!CATEGORIES.includes(category)) throw new ValidationError('category', 'error.event.category');
   const members = f.members ?? [];
   if (!Array.isArray(members) || members.length > MAX_MEMBERS || !members.every(Number.isSafeInteger) || new Set(members).size !== members.length) {
     throw new ValidationError('members', 'error.event.members');
   }
   return {
-    title, place, note, start_day: f.start_day, start_time: startTime, end_day: f.end_day, end_time: endTime, recurrence, recur_until: until, members: [...members].sort((a, b) => a - b),
+    title, place, note, start_day: f.start_day, start_time: startTime, end_day: f.end_day, end_time: endTime, recurrence, recur_until: until, category, members: [...members].sort((a, b) => a - b),
   };
 }
 
 export function createEvents(db, { householdId }) {
+  /** The days an event leaves out, oldest first, as `[{ day, reason }]`. */
+  function skipsOf(id) {
+    return db.all('SELECT day, reason FROM event_skip WHERE household_id = ? AND event_id = ? ORDER BY day', householdId, id);
+  }
+
   /** The event with its concerned members, deleted or not, or undefined. */
   function load(id) {
     const row = db.get(`SELECT ${COLUMNS} FROM event WHERE id = ? AND household_id = ?`, id, householdId);
@@ -89,7 +105,7 @@ export function createEvents(db, { householdId }) {
       `SELECT em.member_id AS member FROM event_member em JOIN event e ON e.id = em.event_id
         WHERE e.id = ? AND e.household_id = ? AND em.household_id = e.household_id ORDER BY em.member_id`, id, householdId,
     ).map(r => r.member);
-    return { ...row, members };
+    return { ...row, members, skips: skipsOf(id) };
   }
 
   /** The event, deleted ones included, or NotFoundError. An id of another household is the same error. */
@@ -105,7 +121,7 @@ export function createEvents(db, { householdId }) {
    * already names them, because the edit does not pull anybody in.
    */
   function checkFields(input, stored) {
-    const fields = parseFields(input);
+    const fields = parseFields(input, stored?.category);
     for (const member of fields.members) {
       if (!isActiveMember(db, householdId, member) && !stored?.members.includes(member)) throw new ValidationError('members', 'error.event.members');
     }
@@ -153,9 +169,9 @@ export function createEvents(db, { householdId }) {
       }
       const f = checkFields(input, null);
       const { lastInsertRowid } = db.run(
-        `INSERT INTO event (household_id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, client_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        householdId, f.title, f.place, f.note, f.start_day, f.start_time, f.end_day, f.end_time, f.recurrence, f.recur_until, clientId, ctx.by, ctx.now.toISOString(),
+        `INSERT INTO event (household_id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, category, client_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        householdId, f.title, f.place, f.note, f.start_day, f.start_time, f.end_day, f.end_time, f.recurrence, f.recur_until, f.category, clientId, ctx.by, ctx.now.toISOString(),
       );
       const id = Number(lastInsertRowid);
       insertMembers(id, f.members);
@@ -191,14 +207,21 @@ export function createEvents(db, { householdId }) {
       guardEvent(stored, version, false);
       const f = checkFields(input, stored);
       const { changes } = db.run(
-        `UPDATE event SET title = ?, place = ?, note = ?, start_day = ?, start_time = ?, end_day = ?, end_time = ?, recurrence = ?, recur_until = ?, version = version + 1
+        `UPDATE event SET title = ?, place = ?, note = ?, start_day = ?, start_time = ?, end_day = ?, end_time = ?, recurrence = ?, recur_until = ?, category = ?, version = version + 1
           WHERE id = ? AND household_id = ? AND version = ?`,
-        f.title, f.place, f.note, f.start_day, f.start_time, f.end_day, f.end_time, f.recurrence, f.recur_until, id, householdId, version,
+        f.title, f.place, f.note, f.start_day, f.start_time, f.end_day, f.end_time, f.recurrence, f.recur_until, f.category, id, householdId, version,
       );
       // The guard read the same version in the same transaction.
       if (changes !== 1) throw new Error('an event changed under its own transaction');
       db.run('DELETE FROM event_member WHERE household_id = ? AND event_id = ?', householdId, id);
       insertMembers(id, f.members);
+      // Left-out days stay while they still are an occurrence of the changed
+      // series and go when they are not: a day that is no occurrence any more
+      // has nothing to leave out, and keeping it would take the day off if the
+      // series later came back to it. The history row shows the difference.
+      for (const { day } of stored.skips) {
+        if (!isOccurrenceDay(f, day)) db.run('DELETE FROM event_skip WHERE household_id = ? AND event_id = ? AND day = ?', householdId, id, day);
+      }
       const event = load(id);
       writeOp(db, householdId, ctx, { entity: 'event', entityId: id, action: 'update', before: stored, after: event });
       return event;
@@ -233,6 +256,46 @@ export function createEvents(db, { householdId }) {
     });
   }
 
+  /**
+   * Leaves one occurrence out, or takes it back: `input` is `{ version, day,
+   * reason }` (`reason` is optional, `skip` only). The day is the start day of
+   * an occurrence of a repeating event. The event's version rises, so a client
+   * that holds the old one is refused and the feed's SEQUENCE follows. The
+   * event is returned.
+   */
+  function toggleSkip(id, input, ctx, { leaving }) {
+    checkContext(ctx, db, householdId);
+    requireId(id);
+    const version = requireVersion(input);
+    const day = input?.day;
+    if (!inRange(day)) throw new ValidationError('day', 'error.event.day');
+    const reason = leaving ? optionalText(input.reason, MAX_REASON, 'reason', 'error.event.reason') : '';
+    return db.transaction(() => {
+      const stored = load(id);
+      guardEvent(stored, version, false);
+      const was = stored.skips.some(s => s.day === day);
+      if (leaving) {
+        if (!isOccurrenceDay(stored, day)) throw new ValidationError('day', 'error.event.skip_day');
+        if (was) throw new ConflictError('day', 'error.event.skipped');
+        if (stored.skips.length >= MAX_SKIPS) throw new ValidationError('day', 'error.event.skip_limit');
+        db.run('INSERT INTO event_skip (household_id, event_id, day, reason) VALUES (?, ?, ?, ?)', householdId, id, day, reason);
+      } else {
+        if (!was) throw new ConflictError('day', 'error.event.not_skipped');
+        db.run('DELETE FROM event_skip WHERE household_id = ? AND event_id = ? AND day = ?', householdId, id, day);
+      }
+      db.run('UPDATE event SET version = version + 1 WHERE id = ? AND household_id = ?', id, householdId);
+      const event = load(id);
+      writeOp(db, householdId, ctx, { entity: 'event', entityId: id, action: leaving ? 'skip' : 'unskip', before: stored, after: event });
+      return event;
+    });
+  }
+
+  /** Leaves out the occurrence that starts on `input.day`. */
+  const skip = (id, input, ctx) => toggleSkip(id, input, ctx, { leaving: true });
+
+  /** Takes a left-out day back: the occurrence takes place again. */
+  const unskip = (id, input, ctx) => toggleSkip(id, input, ctx, { leaving: false });
+
   /** Deletes an event softly: the row stays, `deleted_at` is set, and a restore brings it back. */
   const remove = (id, input, ctx) => toggle(id, input, ctx, { restoring: false });
 
@@ -258,7 +321,20 @@ export function createEvents(db, { householdId }) {
     return byEvent;
   }
 
-  const withMembers = (rows, byEvent) => rows.map(row => ({ ...row, members: byEvent.get(row.id) ?? [] }));
+  /** The left-out days of each live event from `from` on, or of all of them: `Map` of event id to `[{ day, reason }]`. */
+  function skipsByEvent(from) {
+    const byEvent = new Map();
+    for (const { event_id: id, day, reason } of db.all(
+      `SELECT es.event_id, es.day, es.reason FROM event_skip es JOIN event e ON e.id = es.event_id
+        WHERE e.household_id = ? AND es.household_id = e.household_id AND e.deleted_at IS NULL AND es.day >= ? ORDER BY es.day`, householdId, from,
+    )) {
+      if (!byEvent.has(id)) byEvent.set(id, []);
+      byEvent.get(id).push({ day, reason });
+    }
+    return byEvent;
+  }
+
+  const withMembers = (rows, byEvent, skips = new Map()) => rows.map(row => ({ ...row, members: byEvent.get(row.id) ?? [], skips: skips.get(row.id) ?? [] }));
 
   /**
    * Every live event, with its people, oldest start day first: what the export
@@ -266,7 +342,7 @@ export function createEvents(db, { householdId }) {
    */
   function listEvents() {
     const rows = db.all(`SELECT ${COLUMNS} FROM event WHERE household_id = ? AND deleted_at IS NULL ORDER BY start_day, id`, householdId);
-    return withMembers(rows, membersByEvent());
+    return withMembers(rows, membersByEvent(), skipsByEvent(FIRST_DAY));
   }
 
   /**
@@ -288,12 +364,16 @@ export function createEvents(db, { householdId }) {
       householdId, to, from, from, `-${MAX_REPEAT_SPAN} days`,
     );
     const found = [];
-    for (const event of withMembers(rows, membersByEvent())) {
+    // A left-out day is the start day of its occurrence, which may begin up to a week before the window.
+    const skips = skipsByEvent(addDays(from, -MAX_REPEAT_SPAN));
+    for (const event of withMembers(rows, membersByEvent(), skips)) {
+      const left = new Map(event.skips.map(s => [s.day, s.reason]));
       if (member !== undefined && event.members.length > 0 && !event.members.includes(member)) continue;
       for (const o of expand(event, from, to)) {
         found.push({
           event_id: event.id, title: event.title, place: event.place, note: event.note, members: event.members, all_day: o.start_time === null,
           start_day: o.start_day, start_time: o.start_time, end_day: o.end_day, end_time: o.end_time, recurrence: event.recurrence, version: event.version,
+          category: event.category, skipped: left.has(o.start_day), skip_reason: left.get(o.start_day) ?? '',
         });
       }
     }
@@ -303,5 +383,5 @@ export function createEvents(db, { householdId }) {
       || a.event_id - b.event_id);
   }
 
-  return { create, update, remove, restore, get, history, occurrences, listEvents };
+  return { create, update, skip, unskip, remove, restore, get, history, occurrences, listEvents };
 }

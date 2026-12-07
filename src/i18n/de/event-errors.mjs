@@ -15,4 +15,10 @@ export default {
   'error.event.window': 'Frage höchstens 62 Tage auf einmal ab, und der erste Tag darf nicht nach dem letzten liegen.',
   'error.event.deleted': 'Dieser Termin ist gelöscht. Stelle ihn zuerst wieder her.',
   'error.event.not_deleted': 'Dieser Termin ist nicht gelöscht.',
+  'error.event.category': 'Wähle eine der Arten: Termin, Ausgang, Haushalt, Stadt, Feiertag oder Sonstiges.',
+  'error.event.reason': 'Der Grund darf bis zu 40 Zeichen haben.',
+  'error.event.skip_day': 'Nur ein Tag, an dem sich ein wiederkehrender Termin wiederholt, kann ausfallen.',
+  'error.event.skip_limit': 'Ein Termin kann höchstens 400 ausgefallene Tage haben.',
+  'error.event.skipped': 'Dieser Tag fällt schon aus.',
+  'error.event.not_skipped': 'Dieser Tag fällt nicht aus.',
 };
