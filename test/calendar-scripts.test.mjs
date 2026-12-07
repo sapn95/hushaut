@@ -23,13 +23,13 @@ function network(answer) {
 const location = () => ({ origin: ORIGIN, assigned: [], assign(url) { this.assigned.push(url); } });
 const crypto = () => ({ n: 0, randomUUID() { this.n += 1; return `Example-uuid-${String(this.n).padStart(8, '0')}`; } });
 
-const FIELDS = ['title', 'place', 'note', 'start_day', 'start_time', 'end_day', 'end_time', 'recurrence', 'recur_until', 'members'];
+const FIELDS = ['title', 'category', 'place', 'note', 'start_day', 'start_time', 'end_day', 'end_time', 'recurrence', 'recur_until', 'members'];
 
 /** The event form as the server writes it, with the people `[1, 2]`. */
 function formWorld({ answer = () => ({ status: 201, data: { id: 7 } }), dataset = {}, values = {}, ticked = [], allDay = false } = {}) {
   const page = fakeForm({
     names: FIELDS,
-    values: { title: 'Example_Bins', place: '', note: '', start_day: '2026-12-10', start_time: '18:00', end_day: '2026-12-10', end_time: '19:00', recurrence: 'none', recur_until: '', ...values },
+    values: { title: 'Example_Bins', category: 'appointment', place: '', note: '', start_day: '2026-12-10', start_time: '18:00', end_day: '2026-12-10', end_time: '19:00', recurrence: 'none', recur_until: '', ...values },
     dataset: { members: '1,2', msgTitle: 'Title needed.', msgDay: 'Day needed.', msgTime: 'Time needed.', msgStale: 'Stale.', msgSaveAnyway: 'Save anyway', ...dataset },
   });
   const extra = {
@@ -39,6 +39,9 @@ function formWorld({ answer = () => ({ status: 201, data: { id: 7 } }), dataset 
     'member-2': element({ checked: ticked.includes(2) }),
   };
   const timeBoxes = [element({ hidden: false }), element({ hidden: false })];
+  // The kind is a group of radio buttons: the script asks the form for the chosen one.
+  const realQuery = page.form.querySelector;
+  page.form.querySelector = selector => (selector === 'input[name="category"]:checked' ? { value: page.fields.category.value } : realQuery(selector));
   const real = page.form.querySelectorAll;
   page.form.querySelectorAll = selector => (selector === '[data-time]' ? timeBoxes : real(selector));
   const byId = id => page.fields[id] ?? page.slots[id] ?? extra[id] ?? (id === 'event-form' ? page.form : null);
@@ -62,7 +65,7 @@ test('the form sends the fields as they stand, with a client id, and goes to the
   const w = formWorld({ ticked: [2], values: { place: 'Example_Place', note: 'Example_Note' } });
   await w.submit();
   assert.deepEqual(plain(w.net.body()), {
-    title: 'Example_Bins', place: 'Example_Place', note: 'Example_Note', start_day: '2026-12-10', end_day: '2026-12-10', start_time: '18:00', end_time: '19:00', recurrence: 'none', recur_until: null, members: [2], client_id: 'Example-uuid-00000001',
+    title: 'Example_Bins', category: 'appointment', place: 'Example_Place', note: 'Example_Note', start_day: '2026-12-10', end_day: '2026-12-10', start_time: '18:00', end_time: '19:00', recurrence: 'none', recur_until: null, members: [2], client_id: 'Example-uuid-00000001',
   });
   assert.equal(w.net.sent.at(-1)[0], '/h/1/api/events');
   assert.equal(w.net.sent.at(-1)[1].method, 'POST');
@@ -343,4 +346,122 @@ test('copy uses the clipboard, falls back to the selection, and says nothing whe
   await settle();
   assert.equal(refused.ids['feed-copied'].hidden, true);
   assert.equal(refused.ids.feed_url.selected, 1, 'the link stays selected for the person to copy by hand');
+});
+
+/** The detail page of one occurrence: the leave-out dialog and the way back, each a form of its own. */
+function skipWorld({ answer = () => ({ status: 200, data: {} }) } = {}) {
+  const dialog = element({ shown: 0, closed: 0, showModal() { this.shown += 1; }, close() { this.closed += 1; } });
+  const dataset = { id: '7', version: '3', day: '2026-12-18', next: '/h/1/calendar?month=2026-12&day=2026-12-18' };
+  const skip = fakeForm({ names: ['reason'], values: { reason: 'Example_Holiday' }, dataset });
+  const unskip = fakeForm({ names: [], dataset });
+  const open = element();
+  const cancel = element();
+  const ids = { 'skip-dialog': dialog, 'skip-form': skip.form, 'unskip-form': unskip.form, 'skip-open': open, 'skip-cancel': cancel, reason: skip.fields.reason };
+  const net = network(answer);
+  const loc = location();
+  run(['lib/api.js', 'lib/form.js', 'calendar-restore.js', 'calendar-detail.js'], {
+    document: { body: { dataset: { base: '/h/1' } }, getElementById: id => ids[id] ?? null, createElement: skip.document.createElement, activeElement: null },
+    fetch: net.fetch,
+    location: loc,
+  });
+  const submit = async form => { await form.listeners.submit({ preventDefault() {} }); await settle(); };
+  return { dialog, open, cancel, skip, unskip, net, loc, submit };
+}
+
+test('the leave-out dialog opens and closes, and a confirmed one sends the version, the day and the reason, then goes to the day', async () => {
+  const w = skipWorld();
+  w.open.listeners.click();
+  assert.equal(w.dialog.shown, 1);
+  w.cancel.listeners.click();
+  assert.equal(w.dialog.closed, 1);
+  await w.submit(w.skip.form);
+  assert.equal(w.net.sent[0][0], '/h/1/api/events/7/skip');
+  assert.deepEqual(w.net.body(), { version: 3, day: '2026-12-18', reason: 'Example_Holiday' });
+  assert.deepEqual(w.loc.assigned, ['/h/1/calendar?month=2026-12&day=2026-12-18']);
+});
+
+test('taking a day back sends the version and the day and no reason, and a refusal shows the server text and stays', async () => {
+  const w = skipWorld();
+  await w.submit(w.unskip.form);
+  assert.equal(w.net.sent[0][0], '/h/1/api/events/7/unskip');
+  assert.deepEqual(w.net.body(), { version: 3, day: '2026-12-18' });
+  assert.equal(w.loc.assigned.length, 1);
+  const refused = skipWorld({ answer: () => ({ status: 409, data: { error: 'Changed meanwhile.', field: 'version' } }) });
+  await refused.submit(refused.skip.form);
+  assert.equal(refused.skip.banner.textContent, 'Changed meanwhile.');
+  assert.deepEqual(refused.loc.assigned, []);
+});
+
+/** The filter row: a live box with chip links, a fetch for the page and a parsed document to take the box from. */
+function filterWorld({ answer = () => ({ ok: true, text: '' }), live = true } = {}) {
+  const listeners = {};
+  const chip = { dataset: { filter: 'cat-household' }, getAttribute: () => '/h/1/calendar/agenda?cat=household' };
+  const focused = [];
+  const box = element({
+    replaced: null,
+    replaceChildren(...nodes) { this.replaced = nodes; },
+    querySelector: selector => (selector === '[data-filter="cat-household"]' ? { focus: () => focused.push('chip') } : null),
+  });
+  box.addEventListener = (type, fn) => { listeners[type] = fn; };
+  const next = { childNodes: ['a', 'b'] };
+  const loc = location();
+  const history = { replaced: [], replaceState(...args) { this.replaced.push(args); } };
+  const sent = [];
+  run(['calendar-filter.js'], {
+    document: { getElementById: id => (id === 'cal-live' && live ? box : null), importNode: node => `imported-${node}` },
+    DOMParser: class { parseFromString() { return { getElementById: () => ('page' in answer() ? answer().page : next) }; } },
+    fetch: async (url, options) => { sent.push([url, options]); const a = answer(); return { ok: a.ok, text: async () => a.text }; },
+    history,
+    location: loc,
+  });
+  const target = { closest: () => chip };
+  return { listeners, box, loc, history, sent, focused, target };
+}
+
+test('a click on a chip fetches the page, swaps the calendar part, keeps the address and puts the focus back', async () => {
+  const w = filterWorld();
+  let stopped = 0;
+  w.listeners.click({ target: w.target, button: 0, preventDefault() { stopped += 1; } });
+  await settle();
+  assert.equal(stopped, 1);
+  assert.equal(w.sent[0][0], '/h/1/calendar/agenda?cat=household');
+  assert.deepEqual(w.box.replaced, ['imported-a', 'imported-b']);
+  assert.equal(w.history.replaced[0][2], '/h/1/calendar/agenda?cat=household');
+  assert.deepEqual(w.focused, ['chip']);
+  assert.deepEqual(w.loc.assigned, []);
+});
+
+test('a click with a modifier, on something else or already handled is left to the link', async () => {
+  const w = filterWorld();
+  for (const event of [{ target: w.target, button: 1 }, { target: w.target, button: 0, metaKey: true }, { target: w.target, button: 0, ctrlKey: true }, { target: w.target, button: 0, shiftKey: true }, { target: w.target, button: 0, altKey: true }, { target: w.target, button: 0, defaultPrevented: true }, { target: { closest: () => null }, button: 0 }, { button: 0 }]) {
+    w.listeners.click({ ...event, preventDefault() { throw new Error('must not prevent'); } });
+  }
+  await settle();
+  assert.equal(w.sent.length, 0);
+});
+
+test('the space bar on a chip does what the click does, and any other key does nothing', async () => {
+  const w = filterWorld();
+  w.listeners.keydown({ target: w.target, key: 'Enter', preventDefault() { throw new Error('must not prevent'); } });
+  w.listeners.keydown({ target: { closest: () => null }, key: ' ', preventDefault() { throw new Error('must not prevent'); } });
+  let stopped = 0;
+  w.listeners.keydown({ target: w.target, key: ' ', preventDefault() { stopped += 1; } });
+  await settle();
+  assert.equal(stopped, 1);
+  assert.equal(w.sent.length, 1);
+});
+
+test('a failed fetch, an answer that is not ok or not the calendar falls back to following the link', async () => {
+  for (const answer of [() => ({ ok: false, text: '' }), () => ({ ok: true, text: '', page: null }), () => { throw new Error('offline'); }]) {
+    const w = filterWorld({ answer });
+    w.listeners.click({ target: w.target, button: 0, preventDefault() {} });
+    await settle();
+    assert.deepEqual(w.loc.assigned, ['/h/1/calendar/agenda?cat=household']);
+    assert.equal(w.box.replaced, null);
+  }
+});
+
+test('a page without the live box leaves the script idle', () => {
+  const w = filterWorld({ live: false });
+  assert.deepEqual(w.listeners, {});
 });

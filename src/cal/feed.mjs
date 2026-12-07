@@ -2,12 +2,20 @@
 // everybody, from a month before today to a year after, each occurrence of a
 // repeating event written as an entry of its own.
 //
+// A day of a repeating event that is left out has no entry. The feed writes
+// no RRULE, so there is no recurrence set for an EXDATE to take a date out
+// of, and a client ignores an EXDATE on a stand-alone entry. The entry that is
+// not written is what makes the day vanish from a subscribed calendar, and it
+// needs no value type or zone form of its own.
+//
 // No RRULE and no VTIMEZONE, as ical.mjs says: expanding here keeps 07:00 at
 // 07:00 over a clock change, because each occurrence goes through the zone on
 // its own date. Nothing that names a person is written except the short code
 // of the people an event concerns: no name, no sign-in address, no organizer,
 // no attendee, and not the note, which stays in the app because calendar
 // services keep a copy of a feed on their own servers.
+import { t } from '../i18n/index.mjs';
+import { NAME_KEYS } from './categories.mjs';
 import { instants, expand } from './occurrences.mjs';
 import { buildCalendar } from './ical.mjs';
 import { addDays, localDate } from './zone.mjs';
@@ -28,7 +36,10 @@ export const MAX_ENTRIES = 1000;
  */
 export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' }) {
   const bound = stores.forHousehold(found.household);
-  const shorts = new Map(bound.members.list().map(m => [m.id, m.short]));
+  const members = bound.members.list();
+  const shorts = new Map(members.map(m => [m.id, m.short]));
+  // The category is written in the language of the person the feed is for.
+  const language = members.find(m => m.id === found.member)?.language ?? 'de';
   const today = localDate(now, timeZone);
   const from = addDays(today, -DAYS_BACK);
   const to = addDays(today, DAYS_AHEAD);
@@ -39,7 +50,9 @@ export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' 
     // Short codes only, in the order of the member ids (listEvents sorts them).
     const who = event.members.map(id => shorts.get(id)).filter(Boolean);
     const summary = who.length > 0 ? `${event.title} (${who.join(', ')})` : event.title;
+    const left = new Set(event.skips.map(skip => skip.day));
     for (const occurrence of expand(event, from, to)) {
+      if (left.has(occurrence.start_day)) continue;
       const when = instants(occurrence, timeZone);
       entries.push({
         sort: `${occurrence.start_day} ${occurrence.start_time ?? ''}`,
@@ -47,6 +60,7 @@ export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' 
           uid: `e${event.id}-${occurrence.start_day.replaceAll('-', '')}@${host}`,
           summary,
           location: event.place,
+          category: t(language, NAME_KEYS[event.category]),
           // A client takes an edit when the sequence is higher than before.
           sequence: event.version - 1,
           ...(when.allDay

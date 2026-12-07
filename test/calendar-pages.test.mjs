@@ -144,7 +144,7 @@ test('the agenda lists the days that have something, with a link 60 days each wa
     await create(call, { title: 'Example_Late', start_day: '2027-01-20' });
     await create(call, { title: 'Example_Beyond', start_day: '2027-03-01' });
     const html = (await call('/calendar/agenda', { jwt: jwtMara })).body;
-    assert.deepEqual([...html.matchAll(/<h2 class="cal-day-title">([^<]*)<\/h2>/g)].map(m => m[1]), ['Monday, 7 December', 'Wednesday, 20 January']);
+    assert.deepEqual([...html.matchAll(/<h2 class="cal-day-title" id="day-[0-9-]+">([^<]*)<\/h2>/g)].map(m => m[1]), ['Monday, 7 December', 'Wednesday, 20 January']);
     assert.ok(!html.includes('Example_Beyond'));
     assert.match(html, /href="\/h\/1\/calendar\/agenda\?from=2026-10-06"/, 'Earlier');
     assert.match(html, /href="\/h\/1\/calendar\/agenda\?from=2027-02-03"/, 'Later');
@@ -152,7 +152,8 @@ test('the agenda lists the days that have something, with a link 60 days each wa
     assert.ok(later.includes('Example_Beyond'));
     // An empty stretch says so once and offers the way to add something.
     const empty = (await call('/calendar/agenda?from=2030-01-01', { jwt: jwtMara })).body;
-    assert.match(empty, /Nothing planned in the next 60 days\./);
+    assert.match(empty, /Nothing is planned for the next 60 days\./);
+    assert.match(empty, /All clear/);
     assert.match(empty, /href="\/h\/1\/calendar\/new"/);
     // Today's own events are shown although their time has passed: the page is for the day.
     await create(call, { title: 'Example_Earlier_Today', start_day: '2026-12-05', start_time: '06:00', end_time: '07:00' });
@@ -346,4 +347,35 @@ test('the More page ends the session through Access, and shows no such link with
     assert.equal(more.status, 200);
     assert.doesNotMatch(more.body, /cdn-cgi|Sign out/);
   }, { auth: 'none' });
+});
+
+test('the form offers the six categories as radio choices with icon and name, the default or the stored one is checked, and there is no select', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    const fresh = (await call('/calendar/new', { jwt: jwtMara })).body;
+    assert.doesNotMatch(fresh, /<select id="category"/);
+    assert.deepEqual([...fresh.matchAll(/<input type="radio" name="category" value="([a-z]+)"( checked)?>/g)].map(m => [m[1], Boolean(m[2])]), [
+      ['appointment', false], ['outing', false], ['household', false], ['city', false], ['holiday', false], ['other', true],
+    ]);
+    // Each choice has its icon, its name and a tick the stylesheet shows for the chosen one, so that the colour is not the only sign.
+    assert.equal([...fresh.matchAll(/<span class="cal-cat-face"><svg class="icon"[\s\S]*?<span class="cal-cat-name">[^<]+<\/span><span class="cal-cat-tick" aria-hidden="true"><svg/g)].length, 6);
+    const event = await create(call, { category: 'city' });
+    const edit = (await call(`/calendar/${event.id}/edit`, { jwt: jwtMara })).body;
+    assert.match(edit, /<input type="radio" name="category" value="city" checked>/);
+    assert.equal([...edit.matchAll(/name="category" value="[a-z]+" checked/g)].length, 1);
+  });
+});
+
+test('the page of an event has its title as the heading of the card, and a left-out day is one whole link with its reason inside', async () => {
+  await withHome(async ({ call, members }) => {
+    people(members);
+    const event = await create(call, { title: 'Example_Weekly', recurrence: 'weekly', start_day: '2026-12-10' });
+    const skipped = await call(`/api/events/${event.id}/skip`, { method: 'POST', jwt, body: { version: event.version, day: '2026-12-17', reason: 'Example_Trip' } });
+    assert.equal(skipped.status, 200, skipped.body);
+    const page = (await call(`/calendar/${event.id}?day=2026-12-10`, { jwt: jwtMara })).body;
+    assert.match(page, /<h2 class="cal-event-title">Example_Weekly<\/h2>/);
+    assert.doesNotMatch(page, /detail-purpose/);
+    assert.match(page, /<span class="cal-value">/, 'the values are in the app face, not the mono one');
+    assert.match(page, /<li><a href="\/h\/1\/calendar\/\d+\?day=2026-12-17"><span>[^<]+<\/span><span class="cal-meta">Example_Trip<\/span><\/a><\/li>/);
+  });
 });

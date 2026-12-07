@@ -643,4 +643,34 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
     `,
   },
+  {
+    version: 8,
+    // Calendar categories and left-out days (0.9.0).
+    //
+    // `category` is one of a fixed list that is checked in code, as the
+    // repetition is; every event that exists keeps its columns and gets
+    // 'other'. `event_skip` holds the days of a repeating event on which it does not
+    // take place: one row per event and occurrence start day, with an optional
+    // short reason. The day is the start day of the occurrence it leaves out,
+    // so it is a wall-clock day like every day the calendar stores. A row
+    // never points at an event of another household.
+    sql: `
+      ALTER TABLE event ADD COLUMN category TEXT NOT NULL DEFAULT 'other';
+
+      CREATE TABLE event_skip (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        event_id INTEGER NOT NULL REFERENCES event(id),
+        day TEXT NOT NULL CHECK (day IS date(day)),
+        reason TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (event_id, day)
+      ) STRICT;
+
+      CREATE TRIGGER event_skip_household_insert BEFORE INSERT ON event_skip
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      BEGIN SELECT RAISE(ABORT, 'a left-out day is for an event of another household'); END;
+      CREATE TRIGGER event_skip_household_update BEFORE UPDATE OF household_id, event_id ON event_skip
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      BEGIN SELECT RAISE(ABORT, 'a left-out day is for an event of another household'); END;
+    `,
+  },
 ];

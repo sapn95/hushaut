@@ -7,7 +7,9 @@ it has no runtime dependency.
 
 ## State
 
-0.7.0 adds budgets per category and, as an option that is off by default, the
+0.9.0 makes the calendar friendlier: single days of a repeating event can be
+left out, every event has a category, a filter row narrows the month and the
+agenda, and the month grid, the day panel and the agenda are redrawn. 0.7.0 adds budgets per category and, as an option that is off by default, the
 picture of the account a person signs in with. 0.6.0 polishes the calendar and adds member pictures, rent paid ahead and a weekend rule, 0.5.0 adds the expense period, repeating entries
 and the year view, 0.4.0 the calendar and 0.3.0 households and user administration. The app works in a phone
 browser, as an installed app, and in a desktop browser.
@@ -86,6 +88,30 @@ browser, as an installed app, and in a desktop browser.
   "Today" and "Tomorrow". The page "Show in my phone's calendar" has one big
   button each for Google Calendar, Apple Calendar and both kinds of Outlook,
   a copy button, and the steps for each app folded away.
+
+- Calendar (0.9.0): on the page of one occurrence ("Not on this day") a single
+  day of a repeating event can be left out, with an optional short reason of
+  up to 40 characters, and taken back ("Takes place after all"). A day that is
+  left out is a quiet struck-through line in the day panel and the agenda, and
+  a small muted mark in the month grid. Editing the series keeps the left-out
+  days that are still an occurrence of it and drops the others, and the
+  history says how many. The calendar feed has no entry on a left-out day.
+  Every event has a category (appointment, outing, household, city, holiday,
+  other; the default is other) with its own icon and a colour pair for both
+  themes, all at a contrast of at least 4.5:1. A person is an initials badge
+  at the end of a chip or row (two at most, then "+n", none for everybody).
+  A filter row of category chips and person chips sits above the month and
+  the agenda and replaces the legend. With the script a chip swaps the
+  calendar in place, without it the chip is a plain link, and the choice is
+  kept in the address (`?cat=` and `?who=`). Household entries (bins and the
+  like) are a small icon with a count in the corner of a day, not chips, and
+  show in full in the day panel. The day panel is wider, rows are small cards
+  with a category band and a visible repeat word, the month grid has week
+  numbers on a wide screen, and the agenda has sticky day headers, no empty
+  days and an empty state with an add button. The feed writes `CATEGORIES` in
+  the language of the member who owns the link. Export has `category` and
+  `skips` per event. A 0.8.0 database upgrades with every event unchanged
+  (category `other`, nothing left out).
 
 - Expense period (0.5.0): an expense can cover a span of days, such as an
   electricity bill or an insurance. Each day of the period carries the same

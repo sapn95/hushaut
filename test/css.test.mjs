@@ -123,11 +123,12 @@ test('every colour variable the stylesheet uses is set, and the dark theme only 
   for (const name of Object.keys(changes)) assert.ok(light[name], `${name} is changed in the dark theme but not set in the light one`);
 });
 
-test('the stylesheet names no pixel width for a screen: the frame changes at 48rem and 64rem, the list table at 54rem of its own width', () => {
+test('the stylesheet names no pixel width for a screen: the frame changes at 48rem and 64rem, the day panel of the month view moves beside the grid at 100rem, the list table at 54rem of its own width', () => {
   const widths = new Set([...CSS.matchAll(/@media[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]));
-  assert.deepEqual([...widths].sort(), ['47.99rem', '48rem', '64rem']);
+  assert.deepEqual([...widths].sort(), ['100rem', '47.99rem', '48rem', '64rem']);
   const containers = [...CSS.matchAll(/@container[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]);
-  assert.deepEqual(containers, ['54rem']);
+  // The list table asks at 54rem of its own width, the month grid at 46rem of its own: a laptop with the day panel beside the grid has cells of 90px.
+  assert.deepEqual(containers, ['54rem', '46rem']);
   assert.match(CSS, /\.rows \{ container-type: inline-size;/, 'the list is the container its table form asks');
 });
 
@@ -215,13 +216,19 @@ test('an amount field that is marked invalid shows it on its underline too', () 
   assert.match(rule('.input-amount[aria-invalid="true"]'), /border-bottom-color: var\(--negative\);/);
 });
 
-test('a help summary that is a flex box draws its own chevron, and the day panel stacks the time above the title', () => {
+test('a help summary that is a flex box draws its own chevron, and a day row is a card whose title link covers it', () => {
   // display:flex removes the browser's triangle, so without the ::after rule nothing says that the entry opens.
   assert.match(CSS, /\.cal-help summary\s*\{[^}]*display:\s*flex/);
   assert.match(CSS, /\.cal-help summary::after\s*\{[^}]*content:\s*''/);
-  // A narrow panel with the time beside the title cuts a long title in the middle of a word.
-  assert.match(CSS, /\.cal-day \.cal-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/);
-  assert.match(CSS, /\.cal-day \.cal-time\s*\{[^}]*grid-column:\s*1 \/ -1/);
+  // The time stands above the title in the main column, so a narrow panel does not cut a long title in the middle of a word.
+  assert.match(rule('.cal-main'), /flex-direction: column;/);
+  assert.match(rule('.cal-row'), /grid-template-columns: auto minmax\(0, 1fr\) auto;/);
+  assert.match(rule('.cal-row'), /border-left: 4px solid var\(--c-mark, var\(--line\)\);/, 'the colour of the kind is a band at the left');
+  // The title is plain text and its link covers the whole row, with its own focus ring.
+  assert.match(rule('.cal-title'), /text-decoration: none;/);
+  assert.match(rule('.cal-title::after, .cal-skip-line::after'), /position: absolute; inset: 0;/);
+  assert.match(CSS, /\.cal-title:focus-visible::after, \.cal-skip-line:focus-visible::after \{ outline: 2px solid var\(--focus\);/);
+  assert.match(rule('.cal-skip-line'), /text-decoration: line-through;/);
 });
 
 test('a select has a chevron of its own for each theme, room for it, a dimmed disabled state, and the browser\'s own control in forced colours', () => {
@@ -253,9 +260,11 @@ test('the date and time fields take the scheme of the theme, and the focus ring 
 test('the calendar month page is wide on a wide screen, and a page that does not ask keeps its width', () => {
   const wide = CSS.slice(CSS.indexOf('@media (min-width: 64rem)'));
   assert.match(wide, /\.app-wide \.top, \.app-wide main \{ max-width: 110rem; \}/);
-  assert.match(wide, /\.app-wide \.cal-layout \{ grid-template-columns: minmax\(0, 1fr\) 16rem;/);
-  assert.match(wide, /\.app-wide \.cal-chip \{[^}]*-webkit-line-clamp: 3/);
-  assert.match(wide, /\.app-wide \.cal-chip \{ min-height: calc\(3 \* 1\.4em \+ 2px\); \}/, 'every chip, a spacer and a continuation piece too, is three lines tall, so the pieces of a bar meet');
+  // The panel of the day is about 22rem on a desktop and gives way a little on a narrow one, so that the grid keeps its room.
+  assert.match(CSS, /@media \(min-width: 100rem\) \{\s*\.cal-layout \{ grid-template-columns: minmax\(0, 1fr\) clamp\(19rem, 24vw, 22rem\);/);
+  assert.match(wide, /\.app-wide \.cal-chip-text \{[^}]*-webkit-line-clamp: 2/);
+  assert.match(wide, /\.app-wide \.cal-bar, \.app-wide \.cal-spacer \{ min-height: calc\(2 \* 1\.35em \+ 6px\); \}/, 'every piece of a bar, a spacer and a continuation piece too, is two lines tall, so the pieces of a bar meet');
+  assert.match(wide, /\.app-wide \.cal-chip-text \{[^}]*hyphens: none;/, 'a title is never hyphenated');
   assert.equal(CSS.split('.app-wide').length > 1 && !/^\s*main \{[^}]*110rem/m.test(CSS), true, 'only the class widens the page');
 });
 
@@ -274,4 +283,84 @@ test('a bar with a budget has a fill for each state, and the words under it take
   assert.match(CSS, /\.bar-over \.bar-state \{ color: var\(--negative\)/);
   assert.match(CSS, /\.bar-warn \.bar-state \{ color: var\(--ink\)/);
   assert.match(CSS, /\.bar-state \{[^}]*color: var\(--muted\)/);
+});
+
+/** The colour pairs of each kind of event, in both themes. */
+const KINDS = ['appointment', 'outing', 'household', 'city', 'holiday', 'other'];
+
+test('each kind of event has a colour pair with the ink readable on its tint and its "on" colour readable on its mark, in both themes, and the mark seen on the card and on its own tint', () => {
+  const [light, changes] = blocks;
+  const themes = { light, dark: { ...light, ...changes } };
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const kind of KINDS) {
+      const [bg, mark, on] = ['bg', 'mark', 'on'].map(part => theme[`--cat-${kind}-${part}`]);
+      assert.ok(bg && mark && on, `${name} theme: ${kind} has its three colours`);
+      const onTint = contrast(theme['--ink'], bg);
+      assert.ok(onTint >= 4.5, `${name} theme: --ink on the ${kind} tint is ${onTint.toFixed(2)}:1`);
+      const onMark = contrast(on, mark);
+      assert.ok(onMark >= 4.5, `${name} theme: the text on the ${kind} bar is ${onMark.toFixed(2)}:1`);
+      // The band, the dot and the icon carry the kind where the tint is faint: 3:1 on the card, and on their own tint.
+      const onCard = contrast(mark, theme['--card']);
+      assert.ok(onCard >= 3, `${name} theme: the ${kind} mark on the card is ${onCard.toFixed(2)}:1`);
+      const onOwn = contrast(mark, bg);
+      assert.ok(onOwn >= 3, `${name} theme: the ${kind} icon on its tint is ${onOwn.toFixed(2)}:1`);
+      const tint = contrast(bg, theme['--card']);
+      assert.ok(tint >= 1.1, `${name} theme: the tint of ${kind} is lost on the card (${tint.toFixed(2)}:1)`);
+    }
+    // The six kinds are told apart by their marks as well: no two share one.
+    assert.equal(new Set(KINDS.map(kind => theme[`--cat-${kind}-mark`])).size, KINDS.length, `${name} theme: six different marks`);
+  }
+  for (const kind of KINDS) assert.match(CSS, new RegExp(`\\.cal-cat-${kind} \\{ --c-bg: var\\(--cat-${kind}-bg\\); --c-mark: var\\(--cat-${kind}-mark\\); --c-on: var\\(--cat-${kind}-on\\); \\}`), kind);
+});
+
+test('the initials badge of a person has its "on" colour readable on its mark, and the "+n" badge is readable too', () => {
+  const [light, changes] = blocks;
+  for (const theme of [light, { ...light, ...changes }]) {
+    assert.ok(contrast(theme['--on-ink'], theme['--muted']) >= 4.5, 'the +n badge');
+  }
+  assert.match(rule('.cal-badge-more'), /background: var\(--muted\); color: var\(--on-ink\);/);
+});
+
+test('the calendar moves only for a person who has not asked for less, and a cell and a chip show where the keyboard is', () => {
+  const motion = /@media \(prefers-reduced-motion: no-preference\) \{([^@]*)\}\s*(?:\n|$)/.exec(CSS);
+  assert.ok(motion, 'a block for motion');
+  assert.match(motion[1], /transition:/);
+  // No transition lives outside that block in the calendar part of the stylesheet.
+  const calendar = CSS.slice(CSS.indexOf('/* ---- the calendar'), CSS.indexOf('/* ---- repeating entries'));
+  assert.equal([...calendar.matchAll(/transition:/g)].length, 1);
+  assert.match(rule('.cal-cell:focus-visible'), /outline: 3px solid var\(--focus\);/);
+  assert.match(CSS, /\.cal-fchip\[aria-pressed="true"\] \{ border: 2px solid/, 'a chosen filter is more than a colour: the border is thicker and the text bolder');
+});
+
+test('the views are a segmented control, the month title row groups previous, today and next, the agenda head sticks, and the week numbers wait for 48rem', () => {
+  assert.match(rule('.cal-views > a[aria-current]'), /background: var\(--ink\); color: var\(--on-ink\);/);
+  assert.match(rule('.cal-nav'), /display: inline-flex;/);
+  assert.match(CSS, /\.cal-agenda-day \.cal-day-head \{ position: sticky; top: 0;/);
+  assert.match(rule('.cal-grid th.cal-wk'), /display: none;/);
+  assert.match(CSS, /@media \(min-width: 48rem\) \{\s*\.cal-grid \{ --wk: 2\.25rem; \}\s*\.cal-grid th\.cal-wk \{ display: table-cell;/);
+  assert.match(rule('.cal-rel'), /background: var\(--accent\); color: var\(--on-accent\);/);
+  // The routine mark of the corner sits under the number on a phone, so that a narrow cell does not overlap them.
+  assert.match(CSS, /\.cal-marks \{ position: absolute; top: 8px; right: 8px; \}/);
+});
+
+test('the touch targets of the calendar are 44px and its filter, badges and bars keep what the reviews asked for', () => {
+  // The filter chips are 44px high on a phone and with a coarse pointer, with a gap of 8px between them.
+  assert.match(CSS, /@media \(max-width: 47\.99rem\), \(pointer: coarse\) \{\s*\.cal-fchip \{ min-height: 44px;/);
+  assert.match(rule('.cal-fgroup'), /gap: 8px;/);
+  assert.match(rule('.cal-filter'), /gap: 8px 18px;/);
+  assert.match(rule('.cal-members .cal-check'), /min-height: 44px;/);
+  assert.match(rule('.cal-check'), /min-height: 44px;/);
+  assert.match(CSS, /\.cal-check:active \{/, 'a pressed label answers');
+  assert.match(rule('.cal-skip-list a'), /display: flex;[^}]*min-height: 44px;/);
+  assert.match(rule('.cal-cat-face'), /min-height: 44px;/);
+  assert.match(CSS, /\.cal-cat-choice input:checked \+ \.cal-cat-face \{[^}]*border: 2\.5px solid var\(--c-mark\)/, 'the chosen kind has a thicker edge, and a tick, and not only its colour');
+  // The initials stand side by side: nothing overlaps, so each one reads in full.
+  assert.doesNotMatch(CSS, /\.cal-badge \+ \.cal-badge \{ margin-left: -/);
+  // The last piece of a bar puts the people at the end of the ribbon, and a title ends where its ribbon ends.
+  assert.match(rule('.cal-bar.cal-end'), /justify-content: flex-end;/);
+  assert.match(rule('.cal-run .cal-chip-text'), /max-width: calc\(var\(--run\) \* var\(--day\) - var\(--inset\) - var\(--who\)\);/);
+  // In the dark theme a bar is its colour mixed into the card, and today has an edge and no lighter ground.
+  assert.match(CSS, /prefers-color-scheme: dark\) \{\s*\.cal-bar \{ background: color-mix\(in srgb, var\(--c-mark\) 42%, var\(--card\)\); color: var\(--ink\); \}/);
+  assert.doesNotMatch(rule('.cal-today'), /background/);
+  assert.match(rule('#cal-live'), /gap: 16px;/);
 });

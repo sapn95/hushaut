@@ -2,11 +2,14 @@
 // sentences, and the buttons (edit, delete, restore). A deleted event gets the
 // same page, read only, with the restore button in place of the others.
 import { t } from '../../i18n/index.mjs';
+import { addDays, localDate } from '../../cal/zone.mjs';
+import { daysBetween } from '../../cal/occurrences.mjs';
 import { appPage, esc } from './layout.mjs';
-import { banner, bannerSlot, button, card, formAttrs, leader } from './parts.mjs';
+import { banner, bannerSlot, button, card, field, formAttrs, leader } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 import { people, showDay } from './expenses.mjs';
-import { repeatLabel, repeatText } from './calendar-parts.mjs';
+import { categoryIcon, categoryName, skipIcon } from './calendar-categories.mjs';
+import { badges, hueMap, namesOf, repeatLabel, repeatText, shortsOf } from './calendar-parts.mjs';
 
 /** Names joined as a sentence does it: "Luca and Mara". */
 const list = (items, language) => new Intl.ListFormat(language === 'en' ? 'en-GB' : 'de-CH', { style: 'long', type: 'conjunction' }).format(items);
@@ -35,6 +38,15 @@ export function eventSentences(op, { who, language }) {
   if (op.action === 'create') return [text('cal.h_create', { title: op.after.title })];
   if (op.action === 'remove') return [text('cal.h_remove')];
   if (op.action === 'restore') return [text('cal.h_restore')];
+  const day = d => showDay(d, language, 'full');
+  if (op.action === 'skip') {
+    const left = op.after.skips.find(s => !op.before.skips.some(b => b.day === s.day));
+    return [left?.reason ? text('cal.h_skip_reason', { day: day(left.day), reason: left.reason }) : text('cal.h_skip', { day: day(left?.day ?? op.after.start_day) })];
+  }
+  if (op.action === 'unskip') {
+    const back = op.before.skips.find(b => !op.after.skips.some(s => s.day === b.day));
+    return [text('cal.h_unskip', { day: day(back?.day ?? op.after.start_day) })];
+  }
   const { before, after } = op;
   const empty = value => value || text('cal.h_none');
   const out = [];
@@ -46,6 +58,11 @@ export function eventSentences(op, { who, language }) {
   const concerns = e => concernsText(e, { who, language });
   if (concerns(before) !== concerns(after)) out.push(text('cal.h_concerns', { from: concerns(before), to: concerns(after) }));
   if (repeatLabel(before, language) !== repeatLabel(after, language)) out.push(text('cal.h_repeat', { from: repeatLabel(before, language), to: repeatLabel(after, language) }));
+  // Snapshots from before categories existed have none: they were "other".
+  const category = e => categoryName(e.category ?? 'other', language);
+  if (category(before) !== category(after)) out.push(text('cal.h_category', { from: category(before), to: category(after) }));
+  const dropped = (before.skips ?? []).filter(b => !(after.skips ?? []).some(s => s.day === b.day)).length;
+  if (dropped > 0) out.push(text('cal.h_skips_dropped', { n: dropped }));
   return out.length ? out : [text('cal.h_nothing')];
 }
 
@@ -76,11 +93,59 @@ ${button({ label: t(language, 'cal.delete'), kind: 'danger-fill', type: 'submit'
 </dialog>`;
 }
 
+/** The question before one day is left out, with the optional reason, in a dialog the script opens. */
+function skipDialog({ event, day, language, base }) {
+  const text = key => esc(t(language, key));
+  const next = `${base}/calendar?month=${day.slice(0, 7)}&day=${day}`;
+  const date = showDay(day, language, 'full');
+  return `<dialog class="dialog" id="skip-dialog" aria-labelledby="skip-title">
+<form id="skip-form" novalidate data-id="${event.id}" data-version="${event.version}" data-day="${day}" data-next="${esc(next)}"${formAttrs(language)}>
+<h2 class="dialog-title" id="skip-title">${esc(t(language, 'cal.skip_title', { date }))}</h2>
+<p class="hint">${text('cal.skip_note')}</p>
+${field({ id: 'reason', label: t(language, 'cal.f_reason'), hint: t(language, 'cal.f_reason_hint'), value: '', extra: { maxlength: 40, autocomplete: 'off' } })}
+${bannerSlot()}
+<div class="dialog-actions">
+${button({ label: t(language, 'cal.cancel'), kind: 'secondary', id: 'skip-cancel' })}
+${button({ label: t(language, 'cal.skip_confirm'), kind: 'primary', type: 'submit', id: 'skip-confirm' })}
+</div>
+</form>
+</dialog>`;
+}
+
+/**
+ * The card of one day of a repeating event: which day it is, in words, and the
+ * button that leaves it out, or the notice that it is left out and the button
+ * that takes it back. `skip` is the stored row of a left-out day, or undefined.
+ */
+function dayCard({ event, day, skip, language, base }) {
+  const date = showDay(day, language, 'full');
+  const next = `${base}/calendar?month=${day.slice(0, 7)}&day=${day}`;
+  const occurrence = { start_day: day, end_day: addDays(day, daysBetween(event.start_day, event.end_day)), start_time: event.start_time, end_time: event.end_time };
+  const notice = skip
+    ? banner({ kind: 'info', text: skip.reason ? t(language, 'cal.skipped_on_reason', { date, reason: skip.reason }) : t(language, 'cal.skipped_on', { date }) })
+    : '';
+  const action = skip
+    ? `<form id="unskip-form" data-id="${event.id}" data-version="${event.version}" data-day="${day}" data-next="${esc(next)}"${formAttrs(language)}>
+${bannerSlot()}
+${button({ label: t(language, 'cal.unskip_btn'), kind: 'primary', type: 'submit' })}
+</form>`
+    : button({ label: t(language, 'cal.skip_btn'), kind: 'secondary', id: 'skip-open', block: true, extra: { 'aria-label': t(language, 'cal.skip_title', { date }) } });
+  return card({ title: t(language, 'cal.this_day'), body: `<p class="cal-this-day">${esc(whenText(occurrence, language))}</p>\n${notice}\n${action}`, className: 'cal-day-card' });
+}
+
+/** The days a repeating event leaves out from today on, each a link to its own day. */
+function skipList({ event, today, language, base }) {
+  const upcoming = event.skips.filter(s => s.day >= today).slice(0, 8);
+  if (upcoming.length === 0) return '';
+  const items = upcoming.map(s => `<li><a href="${esc(base)}/calendar/${event.id}?day=${s.day}"><span>${esc(showDay(s.day, language, 'full'))}</span>${s.reason ? `<span class="cal-meta">${esc(s.reason)}</span>` : ''}</a></li>`).join('');
+  return card({ title: t(language, 'cal.skips'), body: `<ul class="cal-skip-list">${items}</ul>` });
+}
+
 /**
  * The event page. `history` is the store's, oldest first, `members` every
  * member of the household, `saved` is true after a save (`?saved=1`).
  */
-export function eventDetailPage({ member, language, version, nav, timeZone, base = '', event, history, members, saved = false }) {
+export function eventDetailPage({ member, language, version, nav, timeZone, now, base = '', event, history, members, saved = false, day = null }) {
   const text = key => t(language, key);
   const who = people({ members, viewer: member.id, language });
   const deleted = Boolean(event.deleted_at);
@@ -89,11 +154,16 @@ export function eventDetailPage({ member, language, version, nav, timeZone, base
   const when = stamp(created ?? { at: event.created_at });
   const byLine = event.created_by === member.id ? t(language, 'cal.created_by_you', { when }) : t(language, 'cal.created_by', { name: who.actor(event.created_by), when });
   const repeats = repeatText(event, language);
-  const paper = `<p class="detail-purpose">${esc(event.title)}</p>
-${leader({ label: text('cal.d_when'), value: whenText(event, language) })}
+  const badgeData = { shorts: shortsOf(members), hues: hueMap(members), names: namesOf(members) };
+  const concerned = badges(event, badgeData);
+  // The values are in the app's own face: this is a page to read, not a receipt of amounts.
+  const row = (label, value) => leader({ label, valueHtml: `<span class="cal-value">${esc(value)}</span>` });
+  const paper = `<div class="cal-event-head"><p class="cal-kind-line cal-cat-${event.category}">${categoryIcon(event.category, 18)}<span>${esc(categoryName(event.category, language))}</span></p>${concerned ? `<span class="cal-who">${concerned}</span>` : ''}</div>
+<h2 class="cal-event-title">${esc(event.title)}</h2>
+${row(text('cal.d_when'), whenText(event, language))}
 ${repeats ? `<p>${esc(repeats)}</p>` : ''}
-${event.place ? leader({ label: text('cal.f_place'), value: event.place }) : ''}
-${leader({ label: text('cal.f_concerns'), value: concernsText(event, { who, language }) })}
+${event.place ? row(text('cal.f_place'), event.place) : ''}
+${row(text('cal.f_concerns'), concernsText(event, { who, language }))}
 ${event.note ? `<div class="detail-split"><span class="eyebrow">${esc(text('cal.f_note'))}</span><p>${esc(event.note)}</p></div>` : ''}`;
   const actions = deleted
     ? `<form id="restore-form" data-id="${event.id}" data-version="${event.version}" data-next="${esc(base)}/calendar/${event.id}"${formAttrs(language)}>
@@ -108,8 +178,13 @@ ${button({ label: text('cal.edit'), kind: 'primary', href: `${base}/calendar/${e
     saved ? banner({ kind: 'info', text: text('cal.saved') }) : '',
     deleted ? banner({ kind: 'info', text: text('cal.deleted_notice') }) : '',
   ].filter(Boolean).join('\n');
+  const live = !deleted && day !== null;
+  const today = localDate(now, timeZone);
+  const hint = !deleted && event.recurrence !== 'none' && day === null ? `<p class="hint cal-skip-hint">${skipIcon(14)} ${esc(text('cal.skipped_none'))}</p>` : '';
   const left = `${notice}
-${card({ body: paper })}
+${live ? `${dayCard({ event, day, skip: event.skips.find(s => s.day === day), language, base })}\n` : ''}${card({ body: paper, className: `cal-detail-card cal-cat-${event.category}` })}
+${hint}
+${deleted ? '' : skipList({ event, today, language, base })}
 <div class="detail-meta"><p class="hint">${esc(byLine)}</p></div>
 ${actions}`;
   const right = card({ title: text('cal.history'), body: historyList({ history, who, language, timeZone }) });
@@ -120,8 +195,8 @@ ${actions}`;
     title: text('cal.detail_title'),
     current: 'calendar',
     exact: false,
-    header: { title: text('cal.detail_title'), back: `/calendar?month=${event.start_day.slice(0, 7)}&day=${event.start_day}` },
-    body: `<div class="page-grid">\n<div class="col">\n${left}\n</div>\n<div class="col">\n${right}\n</div>\n</div>\n${deleted ? '' : deleteDialog({ event, language, base })}`,
+    header: { title: text('cal.detail_title'), back: `/calendar?month=${(day ?? event.start_day).slice(0, 7)}&day=${day ?? event.start_day}` },
+    body: `<div class="page-grid cal-detail-grid">\n<div class="col">\n${left}\n</div>\n<div class="col">\n${right}\n</div>\n</div>\n${deleted ? '' : deleteDialog({ event, language, base })}${live && !event.skips.some(s => s.day === day) ? skipDialog({ event, day, language, base }) : ''}`,
     script: 'calendar-detail.js',
     nav,
   });

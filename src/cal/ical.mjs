@@ -66,6 +66,8 @@ function eventLines(event, stamp) {
   // Both are optional. A SEQUENCE that rises with an edit is what makes a
   // client take the changed entry instead of keeping its old copy.
   if (event.location) lines.push(`LOCATION:${escapeText(event.location)}`);
+  // One name, in the language of the person the feed is for: calendar apps show it as a tag or a colour group.
+  if (event.category) lines.push(`CATEGORIES:${escapeText(event.category)}`);
   if (Number.isInteger(event.sequence)) lines.push(`SEQUENCE:${event.sequence}`);
   lines.push('END:VEVENT');
   return lines;
@@ -74,7 +76,7 @@ function eventLines(event, stamp) {
 /**
  * The text of a calendar. `events` hold `uid`, `summary` and either
  * `allDay: true` with `start` and `end` as `YYYY-MM-DD` (end exclusive), or
- * `start` and `end` as Dates. `location` and `sequence` are optional. `stamp`
+ * `start` and `end` as Dates. `location`, `category` (the text of one category) and `sequence` are optional. `stamp`
  * is the DTSTAMP of every entry.
  */
 export function buildCalendar({ name, events, stamp }) {

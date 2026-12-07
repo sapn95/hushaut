@@ -28,7 +28,7 @@ test('create stores an all-day or a timed event with its people and one history 
   assert.equal(timed.created, true);
   assert.deepEqual(timed.event, {
     id: 1, title: 'Example_Bins out', place: 'Example_Yard', note: 'Example_Both bins', start_day: '2027-01-07', start_time: '07:00', end_day: '2027-01-07', end_time: '07:30',
-    recurrence: 'weekly', recur_until: null, version: 1, created_by: 1, created_at: NOW.toISOString(), deleted_at: null, members: [1, 2],
+    recurrence: 'weekly', recur_until: null, category: 'other', version: 1, created_by: 1, created_at: NOW.toISOString(), deleted_at: null, members: [1, 2], skips: [],
   });
   assert.equal('client_id' in timed.event, false);
   const allDay = create(ctx, { title: 'Example_Trip', place: undefined, note: undefined, start_time: null, end_time: undefined, end_day: '2027-02-03', start_day: '2027-02-01', recurrence: undefined }, 2);
@@ -232,7 +232,7 @@ test('occurrences: expanded, ordered by day, all-day first, then time, then id, 
     ['2027-01-14', 'Example_E weekly'],
   ]);
   assert.deepEqual(list[0], {
-    event_id: 3, title: 'Example_C whole day', place: 'Example_Yard', note: 'Example_Both bins', members: [], all_day: true, start_day: '2027-01-07', start_time: null, end_day: '2027-01-07', end_time: null, recurrence: 'none', version: 1,
+    event_id: 3, title: 'Example_C whole day', place: 'Example_Yard', note: 'Example_Both bins', members: [], all_day: true, start_day: '2027-01-07', start_time: null, end_day: '2027-01-07', end_time: null, recurrence: 'none', version: 1, category: 'other', skipped: false, skip_reason: '',
   });
   assert.equal(list[1].all_day, false);
   assert.deepEqual(stores.events.occurrences({ from: '2027-01-08', to: '2027-01-13' }), []);
@@ -273,7 +273,7 @@ test('listEvents holds live events with their people; the export holds deleted o
   assert.deepEqual(stores.events.listEvents().map(e => [e.id, e.members]), [[1, [1, 2]]]);
   const live = stores.exporter.data().events;
   assert.deepEqual(live.map(e => e.id), [1]);
-  assert.deepEqual(Object.keys(live[0]), ['id', 'title', 'place', 'note', 'start_day', 'start_time', 'end_day', 'end_time', 'recurrence', 'recur_until', 'version', 'created_by', 'created_at', 'deleted_at', 'members']);
+  assert.deepEqual(Object.keys(live[0]), ['id', 'title', 'place', 'note', 'start_day', 'start_time', 'end_day', 'end_time', 'recurrence', 'recur_until', 'category', 'version', 'created_by', 'created_at', 'deleted_at', 'members', 'skips']);
   assert.deepEqual(stores.exporter.data({ includeDeleted: true }).events.map(e => [e.id, e.members]), [[1, [1, 2]], [2, []]]);
 }));
 
@@ -324,4 +324,136 @@ test('the database refuses a cross-household row in event, event_member and cal_
   assert.match(run("INSERT INTO event (household_id, title, start_day, start_time, end_day, created_at) VALUES (1, 'x', '2027-02-02', '07:00', '2027-02-02', 'now')"), /CHECK/);
   assert.match(run("INSERT INTO event (household_id, title, start_day, end_day, created_at) VALUES (9, 'x', '2027-02-02', '2027-02-02', 'now')"), /FOREIGN KEY/);
   assert.match(run("INSERT INTO cal_feed (household_id, member_id, token_hash, created_at) VALUES (1, 2, 'h1', 'now')"), /UNIQUE/);
+}));
+
+test('a category is one of the list, other by default, kept by an update that names none, and refused when it is not one', () => withLedger(ctx => {
+  const { stores } = ctx;
+  assert.equal(create(ctx).event.category, 'other');
+  for (const category of ['appointment', 'outing', 'household', 'city', 'holiday', 'other']) assert.equal(create(ctx, { category }).event.category, category);
+  for (const bad of ['party', '', 5, 'Household']) {
+    refusal(() => create(ctx, { category: bad }), ValidationError, 'error.event.category', 'category');
+  }
+  // Missing, and null, are the default.
+  assert.equal(create(ctx, { category: undefined }).event.category, 'other');
+  assert.equal(create(ctx, { category: null }).event.category, 'other');
+  const { event } = create(ctx, { category: 'city' });
+  // An older client that sends no category does not reset it.
+  assert.equal(stores.events.update(event.id, { ...input(), client_id: undefined, category: undefined, version: 1 }, ctx.ctx(1)).category, 'city');
+  assert.equal(stores.events.update(event.id, { ...input({ category: 'holiday' }), client_id: undefined, version: 2 }, ctx.ctx(1)).category, 'holiday');
+  // A retry with another category is another body.
+  const body = input({ category: 'outing' });
+  stores.events.create(body, ctx.ctx(1));
+  refusal(() => stores.events.create({ ...body, category: 'city' }, ctx.ctx(1)), ConflictError, 'error.booking.saved_before');
+}));
+
+test('skip leaves one occurrence out with a reason, bumps the version, writes history and shows in occurrences and listEvents', () => withLedger(ctx => {
+  const { stores } = ctx;
+  const { event } = create(ctx, { category: 'household' });
+  const left = stores.events.skip(event.id, { version: 1, day: '2027-01-14', reason: ' Example_Holiday ' }, ctx.ctx(2));
+  assert.deepEqual(left.skips, [{ day: '2027-01-14', reason: 'Example_Holiday' }]);
+  assert.equal(left.version, 2);
+  const [, op] = stores.events.history(event.id);
+  assert.deepEqual([op.action, op.by, op.before.skips, op.after.skips], ['skip', 2, [], left.skips]);
+  const list = stores.events.occurrences({ from: '2027-01-07', to: '2027-01-21' });
+  assert.deepEqual(list.map(o => [o.start_day, o.skipped, o.skip_reason]), [['2027-01-07', false, ''], ['2027-01-14', true, 'Example_Holiday'], ['2027-01-21', false, '']]);
+  assert.deepEqual(stores.events.listEvents()[0].skips, left.skips);
+  // An occurrence that started before the window and reaches into it is still marked.
+  const long = create(ctx, { title: 'Example_Long', start_day: '2027-02-01', end_day: '2027-02-04', start_time: null, end_time: null, recurrence: 'weekly' }).event;
+  stores.events.skip(long.id, { version: 1, day: '2027-02-08' }, ctx.ctx(1));
+  assert.deepEqual(stores.events.occurrences({ from: '2027-02-10', to: '2027-02-10' }).filter(o => o.event_id === long.id).map(o => [o.start_day, o.skipped]), [['2027-02-08', true]]);
+  // No reason is the empty text.
+  assert.equal(stores.events.get(long.id).skips[0].reason, '');
+}));
+
+test('unskip brings the occurrence back and writes history', () => withLedger(ctx => {
+  const { stores } = ctx;
+  const { event } = create(ctx);
+  stores.events.skip(event.id, { version: 1, day: '2027-01-14' }, ctx.ctx(1));
+  const back = stores.events.unskip(event.id, { version: 2, day: '2027-01-14' }, ctx.ctx(1));
+  assert.deepEqual([back.skips, back.version], [[], 3]);
+  assert.deepEqual(stores.events.history(event.id).map(o => o.action), ['create', 'skip', 'unskip']);
+  assert.equal(stores.events.occurrences({ from: '2027-01-14', to: '2027-01-14' })[0].skipped, false);
+}));
+
+test('a left-out day is refused for a day that is no occurrence, a single event, a deleted event, a stale version, a long reason or twice; nothing is written', () => withLedger(ctx => {
+  const { stores, db } = ctx;
+  const { event } = create(ctx);
+  const single = create(ctx, { recurrence: 'none' }).event;
+  const before = counts(db);
+  const skip = (over, id = event.id) => stores.events.skip(id, { version: 1, day: '2027-01-14', ...over }, ctx.ctx(1));
+  refusal(() => skip({ day: '2027-01-15' }), ValidationError, 'error.event.skip_day', 'day');
+  refusal(() => skip({ day: '2027-01-06' }), ValidationError, 'error.event.skip_day', 'day');
+  refusal(() => skip({}, single.id), ValidationError, 'error.event.skip_day', 'day');
+  refusal(() => skip({ day: '2027-02-30' }), ValidationError, 'error.event.day', 'day');
+  refusal(() => skip({ day: undefined }), ValidationError, 'error.event.day', 'day');
+  refusal(() => skip({ reason: 'x'.repeat(41) }), ValidationError, 'error.event.reason', 'reason');
+  refusal(() => skip({ reason: 'a\nb' }), ValidationError, 'error.event.reason', 'reason');
+  refusal(() => skip({ version: 7 }), StaleError);
+  refusal(() => skip({ version: undefined }), ValidationError);
+  refusal(() => stores.events.skip(99, { version: 1, day: '2027-01-14' }, ctx.ctx(1)), NotFoundError);
+  assert.deepEqual(counts(db), before);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM event_skip').n, 0);
+  skip({ reason: 'x'.repeat(40) });
+  refusal(() => stores.events.skip(event.id, { version: 2, day: '2027-01-14' }, ctx.ctx(1)), ConflictError, 'error.event.skipped', 'day');
+  refusal(() => stores.events.unskip(event.id, { version: 2, day: '2027-01-21' }, ctx.ctx(1)), ConflictError, 'error.event.not_skipped', 'day');
+  stores.events.remove(event.id, { version: 2 }, ctx.ctx(1));
+  refusal(() => stores.events.skip(event.id, { version: 3, day: '2027-01-21' }, ctx.ctx(1)), ConflictError, 'error.event.deleted');
+  refusal(() => stores.events.unskip(event.id, { version: 3, day: '2027-01-14' }, ctx.ctx(1)), ConflictError, 'error.event.deleted');
+  // A deleted event has no left-out days in the occurrences and none in listEvents; a restore brings them back.
+  assert.deepEqual(stores.events.listEvents().find(e => e.id === event.id), undefined);
+  stores.events.restore(event.id, { version: 3 }, ctx.ctx(1));
+  assert.deepEqual(stores.events.get(event.id).skips.map(s => s.day), ['2027-01-14']);
+}));
+
+test('an event keeps at most 400 left-out days', () => withLedger(ctx => {
+  const { stores, db } = ctx;
+  const { event } = create(ctx, { start_day: '2000-01-03', end_day: '2000-01-03' });
+  // Insert the 400 rows directly: 400 calls would only test the loop.
+  for (let n = 0; n < 400; n += 1) {
+    const day = new Date(Date.UTC(2000, 0, 3 + 7 * n)).toISOString().slice(0, 10);
+    db.run('INSERT INTO event_skip (household_id, event_id, day) VALUES (1, ?, ?)', event.id, day);
+  }
+  refusal(() => stores.events.skip(event.id, { version: 1, day: '2007-11-12' }, ctx.ctx(1)), ValidationError, 'error.event.skip_limit', 'day');
+}));
+
+test('editing the series keeps the left-out days that are still occurrences and drops the others', () => withLedger(ctx => {
+  const { stores } = ctx;
+  const { event } = create(ctx);
+  let version = 1;
+  for (const day of ['2027-01-14', '2027-01-21', '2027-02-04']) {
+    stores.events.skip(event.id, { version, day }, ctx.ctx(1));
+    version += 1;
+  }
+  // Every second week: the 14th goes, the 21st stays, 4 February is not on the new grid either (28 Jan, 11 Feb).
+  const every = (start_day) => ({ ...input({ start_day, end_day: start_day }), client_id: undefined, version });
+  const moved = stores.events.update(event.id, every('2027-01-07'), ctx.ctx(1));
+  assert.deepEqual(moved.skips.map(s => s.day), ['2027-01-14', '2027-01-21', '2027-02-04'], 'same weekly grid: all stay');
+  version = moved.version;
+  const shifted = stores.events.update(event.id, every('2027-01-08'), ctx.ctx(1));
+  assert.deepEqual(shifted.skips, [], 'a day later every week: none of the left-out days is an occurrence');
+  assert.equal(stores.events.history(event.id).at(-1).before.skips.length, 3, 'the history row shows what was dropped');
+  version = shifted.version;
+  // Back to a Thursday weekly start but only until the 20th: 14th stays out of the list because it was dropped; nothing comes back.
+  assert.deepEqual(stores.events.update(event.id, { ...input({ start_day: '2027-01-07', end_day: '2027-01-07' }), client_id: undefined, version }, ctx.ctx(1)).skips, []);
+  // A series that no longer repeats has no left-out day.
+  const { event: other } = create(ctx, { title: 'Example_Other' });
+  stores.events.skip(other.id, { version: 1, day: '2027-01-14' }, ctx.ctx(1));
+  const single = stores.events.update(other.id, { ...input({ recurrence: 'none' }), client_id: undefined, version: 2 }, ctx.ctx(1));
+  assert.deepEqual(single.skips, []);
+  // A shorter series drops the days after its last day.
+  const { event: until } = create(ctx, { title: 'Example_Until' });
+  stores.events.skip(until.id, { version: 1, day: '2027-01-14' }, ctx.ctx(1));
+  stores.events.skip(until.id, { version: 2, day: '2027-02-18' }, ctx.ctx(1));
+  const cut = stores.events.update(until.id, { ...input({ recur_until: '2027-02-01' }), client_id: undefined, version: 3 }, ctx.ctx(1));
+  assert.deepEqual(cut.skips.map(s => s.day), ['2027-01-14']);
+}));
+
+test('another household cannot leave out a day of this one, and its skips do not cross over', () => withLedger(ctx => {
+  const { stores, root } = ctx;
+  const { event } = create(ctx);
+  const other = second(root);
+  refusal(() => other.stores.events.skip(event.id, { version: 1, day: '2027-01-14' }, { by: other.member, now: NOW }), NotFoundError);
+  stores.events.skip(event.id, { version: 1, day: '2027-01-14' }, ctx.ctx(1));
+  assert.deepEqual(other.stores.events.listEvents(), []);
+  assert.deepEqual(other.stores.events.occurrences({ from: '2027-01-01', to: '2027-01-31' }), []);
 }));

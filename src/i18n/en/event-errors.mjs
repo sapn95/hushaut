@@ -15,4 +15,10 @@ export default {
   'error.event.window': 'Ask for at most 62 days at a time, and the first day must not be after the last.',
   'error.event.deleted': 'This event is deleted. Restore it first.',
   'error.event.not_deleted': 'This event is not deleted.',
+  'error.event.category': 'Choose one of the kinds: appointment, going out, household, city, holiday or other.',
+  'error.event.reason': 'The reason may have up to 40 characters.',
+  'error.event.skip_day': 'Only a day on which a repeating event comes round can be left out.',
+  'error.event.skip_limit': 'An event can have at most 400 left-out days.',
+  'error.event.skipped': 'This day is already left out.',
+  'error.event.not_skipped': 'This day is not left out.',
 };

@@ -19,6 +19,7 @@ function collect() {
   const repeats = byId('recurrence').value;
   return {
     title: byId('title').value,
+    category: form.querySelector('input[name="category"]:checked')?.value ?? 'other',
     place: byId('place').value,
     note: byId('note').value,
     start_day: byId('start_day').value,
