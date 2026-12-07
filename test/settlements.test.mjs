@@ -24,7 +24,7 @@ test('create books a settlement with its direction as given and one history row'
   const result = pay(ctx, { amount: 8420, way: 'bank' });
   assert.equal(result.created, true);
   assert.deepEqual(result.settlement, {
-    id: 1, from_member: 2, to_member: 1, amount: 8420, day: '2026-12-05', way: 'bank', version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null,
+    id: 1, from_member: 2, to_member: 1, amount: 8420, day: '2026-12-05', way: 'bank', repeating_id: null, due_day: null, version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null,
   });
   assert.equal('client_id' in result.settlement, false);
   assert.deepEqual(stores.settlements.get(1), result.settlement);

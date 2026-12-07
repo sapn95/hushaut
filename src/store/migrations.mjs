@@ -409,4 +409,121 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'feed is for a member of another household'); END;
     `,
   },
+  {
+    version: 5,
+    // Periods, stays and repeating entries (0.5.0). Existing rows are not
+    // rewritten: a member gets no stay (there from the start, still there), an
+    // expense no period, a share no `days`, and no booking a link to an entry.
+    // A 0.4.0 database keeps its rows and its balance. The pair rules are
+    // triggers, because the CHECK of an added column cannot see the other one.
+    sql: `
+      ALTER TABLE member ADD COLUMN moved_in TEXT CHECK (moved_in IS NULL OR moved_in IS date(moved_in));
+      ALTER TABLE member ADD COLUMN moved_out TEXT CHECK (moved_out IS NULL OR moved_out IS date(moved_out));
+      ALTER TABLE expense ADD COLUMN period_from TEXT CHECK (period_from IS NULL OR period_from IS date(period_from));
+      ALTER TABLE expense ADD COLUMN period_to TEXT CHECK (period_to IS NULL OR period_to IS date(period_to));
+      ALTER TABLE share ADD COLUMN days INTEGER CHECK (days IS NULL OR days >= 0);
+      -- The stay of the member as it was when a period expense was booked. The
+      -- months of a period are cut from these two, never from the member's
+      -- stay as it is now, so correcting a stay cannot move old costs.
+      ALTER TABLE share ADD COLUMN stay_in TEXT CHECK (stay_in IS NULL OR stay_in IS date(stay_in));
+      ALTER TABLE share ADD COLUMN stay_out TEXT CHECK (stay_out IS NULL OR stay_out IS date(stay_out));
+
+      CREATE TRIGGER member_stay_insert BEFORE INSERT ON member
+      WHEN NEW.moved_in > NEW.moved_out
+      BEGIN SELECT RAISE(ABORT, 'member stay is wrong'); END;
+      CREATE TRIGGER member_stay_update BEFORE UPDATE OF moved_in, moved_out ON member
+      WHEN NEW.moved_in > NEW.moved_out
+      BEGIN SELECT RAISE(ABORT, 'member stay is wrong'); END;
+      CREATE TRIGGER expense_period_insert BEFORE INSERT ON expense
+      WHEN (NEW.period_from IS NULL) <> (NEW.period_to IS NULL) OR NEW.period_from > NEW.period_to
+      BEGIN SELECT RAISE(ABORT, 'expense period is wrong'); END;
+      CREATE TRIGGER expense_period_update BEFORE UPDATE OF period_from, period_to ON expense
+      WHEN (NEW.period_from IS NULL) <> (NEW.period_to IS NULL) OR NEW.period_from > NEW.period_to
+      BEGIN SELECT RAISE(ABORT, 'expense period is wrong'); END;
+
+      -- A repeating entry: the rent, or a flatmate's standing order. One table
+      -- for both kinds, the columns of the other kind empty. The lists (category,
+      -- way) are checked in code, as for the bookings. NULL in created_by is the system.
+      CREATE TABLE repeating (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        kind TEXT NOT NULL CHECK (kind IN ('expense', 'settlement')),
+        purpose TEXT NOT NULL DEFAULT '',
+        amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 10000000),
+        category TEXT,
+        paid_by INTEGER REFERENCES member(id),
+        split TEXT CHECK (split IS NULL OR json_valid(split)),
+        from_member INTEGER REFERENCES member(id),
+        to_member INTEGER REFERENCES member(id),
+        way TEXT,
+        first_day TEXT NOT NULL CHECK (first_day IS date(first_day)),
+        last_day TEXT CHECK (last_day IS NULL OR (last_day IS date(last_day) AND last_day >= first_day)),
+        day_of_month INTEGER NOT NULL CHECK (day_of_month BETWEEN 1 AND 31),
+        interval_months INTEGER NOT NULL DEFAULT 1 CHECK (interval_months IN (1, 2, 3, 4, 6, 12)),
+        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        skip_before TEXT CHECK (skip_before IS NULL OR skip_before IS date(skip_before)),
+        ended_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        client_id TEXT,
+        created_by INTEGER REFERENCES member(id),
+        created_at TEXT NOT NULL,
+        CHECK (
+          (kind = 'expense' AND category IS NOT NULL AND paid_by IS NOT NULL AND split IS NOT NULL
+            AND from_member IS NULL AND to_member IS NULL AND way IS NULL)
+          OR (kind = 'settlement' AND from_member IS NOT NULL AND to_member IS NOT NULL AND way IS NOT NULL
+            AND from_member <> to_member AND category IS NULL AND paid_by IS NULL AND split IS NULL)
+        )
+      ) STRICT;
+      CREATE UNIQUE INDEX repeating_client ON repeating(created_by, client_id) WHERE client_id IS NOT NULL;
+      CREATE INDEX repeating_household ON repeating(household_id, id);
+
+      -- The link from a booking to its entry. One booking per entry and due
+      -- day, in SQL: the unique index below refuses a second one, whoever
+      -- writes it. A deleted booking keeps its slot, so it is not booked again.
+      ALTER TABLE expense ADD COLUMN repeating_id INTEGER REFERENCES repeating(id);
+      ALTER TABLE expense ADD COLUMN due_day TEXT CHECK (due_day IS NULL OR due_day IS date(due_day));
+      ALTER TABLE settlement ADD COLUMN repeating_id INTEGER REFERENCES repeating(id);
+      ALTER TABLE settlement ADD COLUMN due_day TEXT CHECK (due_day IS NULL OR due_day IS date(due_day));
+      CREATE UNIQUE INDEX expense_repeat_due ON expense(repeating_id, due_day) WHERE repeating_id IS NOT NULL;
+      CREATE UNIQUE INDEX settlement_repeat_due ON settlement(repeating_id, due_day) WHERE repeating_id IS NOT NULL;
+
+      -- No row points across households. IS NOT so that a missing row (NULL)
+      -- counts as different.
+      CREATE TRIGGER repeating_household_insert BEFORE INSERT ON repeating
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+        OR (NEW.paid_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.paid_by))
+        OR (NEW.from_member IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.from_member))
+        OR (NEW.to_member IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.to_member))
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'repeating entry crosses households'); END;
+      CREATE TRIGGER repeating_household_update BEFORE UPDATE ON repeating
+      WHEN NEW.household_id IS NOT OLD.household_id OR NEW.kind IS NOT OLD.kind
+        OR (NEW.paid_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.paid_by))
+        OR (NEW.from_member IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.from_member))
+        OR (NEW.to_member IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.to_member))
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'repeating entry crosses households'); END;
+
+      CREATE TRIGGER expense_repeating_insert BEFORE INSERT ON expense
+      WHEN (NEW.repeating_id IS NULL) <> (NEW.due_day IS NULL)
+        OR (NEW.repeating_id IS NOT NULL
+            AND NEW.household_id IS NOT (SELECT household_id FROM repeating WHERE id = NEW.repeating_id AND kind = 'expense'))
+      BEGIN SELECT RAISE(ABORT, 'booking and repeating entry do not fit'); END;
+      CREATE TRIGGER expense_repeating_update BEFORE UPDATE OF repeating_id, due_day, household_id ON expense
+      WHEN (NEW.repeating_id IS NULL) <> (NEW.due_day IS NULL)
+        OR (NEW.repeating_id IS NOT NULL
+            AND NEW.household_id IS NOT (SELECT household_id FROM repeating WHERE id = NEW.repeating_id AND kind = 'expense'))
+      BEGIN SELECT RAISE(ABORT, 'booking and repeating entry do not fit'); END;
+      CREATE TRIGGER settlement_repeating_insert BEFORE INSERT ON settlement
+      WHEN (NEW.repeating_id IS NULL) <> (NEW.due_day IS NULL)
+        OR (NEW.repeating_id IS NOT NULL
+            AND NEW.household_id IS NOT (SELECT household_id FROM repeating WHERE id = NEW.repeating_id AND kind = 'settlement'))
+      BEGIN SELECT RAISE(ABORT, 'booking and repeating entry do not fit'); END;
+      CREATE TRIGGER settlement_repeating_update BEFORE UPDATE OF repeating_id, due_day, household_id ON settlement
+      WHEN (NEW.repeating_id IS NULL) <> (NEW.due_day IS NULL)
+        OR (NEW.repeating_id IS NOT NULL
+            AND NEW.household_id IS NOT (SELECT household_id FROM repeating WHERE id = NEW.repeating_id AND kind = 'settlement'))
+      BEGIN SELECT RAISE(ABORT, 'booking and repeating entry do not fit'); END;
+    `,
+  },
 ];

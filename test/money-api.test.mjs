@@ -20,8 +20,8 @@ test('a settlement is made with 201 and the row, a repeat of the client id answe
     assert.equal(first.status, 201);
     assert.match(first.headers['content-type'], /^application\/json/);
     const row = json(first);
-    assert.deepEqual(Object.keys(row), ['id', 'from_member', 'to_member', 'amount', 'day', 'way', 'version', 'created_by', 'created_at', 'deleted_at']);
-    assert.deepEqual({ ...row, id: 0 }, { id: 0, from_member: 2, to_member: 1, amount: 1000, day: '2026-12-05', way: 'twint', version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null });
+    assert.deepEqual(Object.keys(row), ['id', 'from_member', 'to_member', 'amount', 'day', 'way', 'repeating_id', 'due_day', 'version', 'created_by', 'created_at', 'deleted_at']);
+    assert.deepEqual({ ...row, id: 0 }, { id: 0, from_member: 2, to_member: 1, amount: 1000, day: '2026-12-05', way: 'twint', repeating_id: null, due_day: null, version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null });
     const again = await post(asMara, '/api/settlements', sent);
     assert.equal(again.status, 200);
     assert.deepEqual(json(again), row);
@@ -224,9 +224,9 @@ test('the three downloads: type, file name, no caching, and the same day in ever
     assert.ok(expenses.body.endsWith('\r\n'));
     const rows = parseCsv(expenses.body);
     assert.equal(rows.length, 5);
-    assert.deepEqual(rows[0], ['Nr.', 'Datum', 'Zweck', 'Kategorie', 'Bezahlt von', 'Betrag CHF', 'Aufteilung', 'Anteil Luca CHF', 'Anteil Mara CHF']);
+    assert.deepEqual(rows[0], ['Nr.', 'Datum', 'Zweck', 'Kategorie', 'Bezahlt von', 'Betrag CHF', 'Aufteilung', 'Anteil Luca CHF', 'Anteil Mara CHF', 'Zeitraum von', 'Zeitraum bis']);
     assert.deepEqual(rows.slice(1).map(r => r[2]), ['Example_Internet', 'Example_Strom', 'Example_Migros', 'Example_Coop']);
-    assert.deepEqual(rows[4], ['4', '2026-12-04', 'Example_Coop', 'Lebensmittel', 'Luca', '45.80', 'Gleich', '22.90', '22.90']);
+    assert.deepEqual(rows[4], ['4', '2026-12-04', 'Example_Coop', 'Lebensmittel', 'Luca', '45.80', 'Gleich', '22.90', '22.90', '', '']);
     assert.deepEqual(parseCsv(settlements.body), [['Nr.', 'Datum', 'Von', 'An', 'Betrag CHF', 'Weg'], ['1', '2026-12-05', 'Mara', 'Luca', '10.00', 'TWINT']]);
     assert.deepEqual(json(all), JSON.parse(JSON.stringify(app.stores.exporter.data())));
     assert.equal(json(all).expenses[0].amount, 5900, 'the JSON holds whole Rappen');
@@ -239,7 +239,7 @@ test('the export is English for a person who chose English, and a purpose with a
     app.stores.expenses.create({ client_id: clientId(), amount: 1000, purpose, day: '2026-12-04', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1, 2] } }, { by: 1, now: NOW });
     const res = await asMara('/export/expenses.csv');
     const rows = parseCsv(res.body);
-    assert.deepEqual(rows[0], ['No.', 'Date', 'Purpose', 'Category', 'Paid by', 'Amount CHF', 'Split', 'Share Luca CHF', 'Share Mara CHF']);
+    assert.deepEqual(rows[0], ['No.', 'Date', 'Purpose', 'Category', 'Paid by', 'Amount CHF', 'Split', 'Share Luca CHF', 'Share Mara CHF', 'Period from', 'Period to']);
     assert.equal(rows[1][2], `'${purpose}`);
     assert.ok(res.body.includes(`"'=Example;""q"" end"`), 'quoted, doubled and guarded in the raw file');
   }));

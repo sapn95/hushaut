@@ -96,7 +96,7 @@ ${button({ label: text('home.all_expenses'), kind: 'secondary', href: `${base}/e
 }
 
 /** "This month": the total, what each person paid, and the categories as bars. */
-function monthCard({ member, language, timeZone, now, members, totals }) {
+function monthCard({ member, language, timeZone, now, members, totals, base }) {
   const text = key => t(language, key);
   const name = nameOf(members, member, language);
   const body = totals.total === 0 && totals.byCategory.length === 0
@@ -108,7 +108,8 @@ ${totals.byMember.map(row => leader({ label: name(row.member), value: formatAmou
 <div class="bars">
 ${totals.byCategory.map(row => `<div class="bar"><span class="bar-label">${esc(categoryText(language, CATEGORIES.includes(row.category) ? row.category : 'other'))}</span><span class="bar-value">${esc(formatAmount(row.amount))}</span><meter aria-hidden="true"${attrs({ min: 0, max: Math.max(totals.total, row.amount, 1), value: Math.max(row.amount, 0) })}></meter></div>`).join('\n')}
 </div>`;
-  return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body });
+  const yearLink = `<p><a href="${esc(base)}/year">${esc(text('year.title'))}</a></p>`;
+  return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body: `${body}\n${yearLink}` });
 }
 
 /** One recent change as a sentence: who did what to which booking. A change by the person looking says "you". */
@@ -164,7 +165,7 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
 ${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
-${monthCard({ member, language, timeZone, now, members, totals })}
+${monthCard({ member, language, timeZone, now, members, totals, base })}
 ${changesCard({ member, language, timeZone, members, ops, base })}
 </div>
 </div>`;

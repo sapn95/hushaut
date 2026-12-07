@@ -3,7 +3,7 @@
 // and on the server, which always computes the shares itself. It has no DOM
 // and no Node API, and the only imports are its siblings.
 import { MAX_AMOUNT } from './money.js';
-import { dayNumber, isDay, stayRange } from './period.js';
+import { dayNumber, isDay, monthsOf, stayRange } from './period.js';
 
 /** The ways to split an expense. */
 export const SPLIT_MODES = ['equal', 'percent', 'fixed'];
@@ -156,23 +156,21 @@ function gcd(a, b) {
 }
 
 /**
- * The shares of an expense for a period, as `computeShares` answers.
+ * Walks the days of a period and says who carries each. Returns
+ * `{ ok: false, key }`, or `{ ok: true, days, rows, count, denominator, carried }`:
+ * `days` maps a member to the days of the period they were in the household,
+ * `rows` holds for each day the list `[id, weight, total]` of those who carry
+ * it (the total is the sum of the weights of that day), `carried` maps a
+ * member to what they carry of the whole period in units of 1 / `denominator`
+ * of a day (BigInt), and `count` is the number of days.
  *
  * Each day of the period carries amount / days. That day is shared by the
  * members who were in the household on it, each weighted by the split mode (1
  * for equal, the percent for percent). When nobody was there, or only people
  * with 0 %, the payer carries the day if the payer is a member of the split,
  * and otherwise all members share it by their weight.
- *
- * It is computed exactly in integers. The days are grouped by the total weight
- * W of that day, and a member's share of the amount is
- * amount * sum(weight / W) / days. The fractions get the common denominator D,
- * the least common multiple of the W that occur, and the division happens once
- * in BigInt, rounded down. The Rappen left over go by the rule of the plain
- * split: to the payer when the payer carries part of the amount, and else to
- * the member who carries the most, the lowest id on a tie.
  */
-function computeByDay({ amount, paidBy, split, period, stays }) {
+function analyse({ paidBy, split, period, stays }) {
   const { mode, members } = split;
   const base = id => (mode === 'equal' ? 1 : split.percent[String(id)]);
 
@@ -191,49 +189,107 @@ function computeByDay({ amount, paidBy, split, period, stays }) {
 
   const first = dayNumber(period.from);
   const count = dayNumber(period.to) - first + 1;
-  // For each total weight W that occurs: the sum of the weights of each member
-  // over the days on which the total was W.
-  const byTotal = new Map();
-  const add = (total, id, weight) => {
-    if (!byTotal.has(total)) byTotal.set(total, new Map(members.map(member => [member, 0])));
-    const row = byTotal.get(total);
-    row.set(id, row.get(id) + weight);
-  };
   const payerTakesPart = members.includes(paidBy);
+  const rows = [];
   for (let day = first; day < first + count; day++) {
     const present = members.filter(id => ranges.get(id) && ranges.get(id)[0] <= day && day <= ranges.get(id)[1] && base(id) > 0);
     if (present.length > 0) {
       const total = present.reduce((sum, id) => sum + base(id), 0);
-      for (const id of present) add(total, id, base(id));
+      rows.push(present.map(id => [id, base(id), total]));
     } else if (payerTakesPart) {
-      add(1, paidBy, 1);
+      rows.push([[paidBy, 1, 1]]);
     } else {
       // Equal gives n and percent gives 100, so the total is never 0 here.
       const total = members.reduce((sum, id) => sum + base(id), 0);
-      for (const id of members) add(total, id, base(id));
+      rows.push(members.map(id => [id, base(id), total]));
     }
   }
 
+  // The days are grouped by their total weight W, and a member's part of a day
+  // is weight / W. The fractions get the common denominator D, the least
+  // common multiple of the W that occur, so that the sums are exact integers.
+  const totals = new Set(rows.flatMap(row => row.map(([, , total]) => total)));
   let denominator = 1n;
-  for (const total of byTotal.keys()) denominator = denominator / gcd(denominator, BigInt(total)) * BigInt(total);
+  for (const total of totals) denominator = denominator / gcd(denominator, BigInt(total)) * BigInt(total);
   const carried = new Map(members.map(id => [id, 0n]));
-  for (const [total, row] of byTotal) {
-    for (const [id, weight] of row) carried.set(id, carried.get(id) + BigInt(weight) * (denominator / BigInt(total)));
+  for (const row of rows) {
+    for (const [id, weight, total] of row) carried.set(id, carried.get(id) + BigInt(weight) * (denominator / BigInt(total)));
   }
-  // The carried values add up to count * denominator, so the shares add up to
-  // the amount before rounding.
+  return { ok: true, days, rows, count, denominator, carried };
+}
+
+/**
+ * The shares of an expense for a period, as `computeShares` answers: the
+ * amount times what each member carries over the whole carried sum, rounded
+ * down. The carried values add up to count * denominator, so the shares add
+ * up to the amount before rounding. The Rappen left over go by the rule of the
+ * plain split: to the payer when the payer carries part of the amount, and else
+ * to the member who carries the most, the lowest id on a tie.
+ */
+function computeByDay({ amount, paidBy, split, period, stays }) {
+  const { members } = split;
+  const walked = analyse({ paidBy, split, period, stays });
+  if (!walked.ok) return walked;
+  const { days, count, denominator, carried } = walked;
   const whole = BigInt(count) * denominator;
   const shares = members.map(member => ({ member, amount: Number(BigInt(amount) * carried.get(member) / whole), days: days.get(member) }));
   const left = amount - shares.reduce((sum, share) => sum + share.amount, 0);
   if (left > 0) {
     let target = paidBy;
-    if (!payerTakesPart || carried.get(paidBy) === 0n) {
+    if (!members.includes(paidBy) || carried.get(paidBy) === 0n) {
       target = members[0];
       for (const id of members) if (carried.get(id) > carried.get(target)) target = id;
     }
     shares.find(share => share.member === target).amount += left;
   }
   return { ok: true, shares };
+}
+
+/**
+ * How the stored shares of a period expense fall on the months of its period:
+ * `{ ok: true, spread: [{ member, months: [{ month, amount }] }] }`, the
+ * months in order and each member's months adding up to their share exactly.
+ *
+ * A member's share is cut in proportion to what they carry on each day of the
+ * month (the same day table the shares came from), by cumulative rounding: the
+ * running total at the end of a month is the share times the carried part so
+ * far, rounded down, and a month is the difference. Rounding is thus never
+ * lost and never added twice. A member whose stays were changed since the
+ * booking so that they carry nothing now, but have a share, is cut by plain
+ * days: the stored share is what counts, and saving the expense again
+ * recalculates it.
+ */
+export function spreadShares({ paidBy, split, period, stays, shares }) {
+  const checked = normalizeSplit(split);
+  if (!checked.ok) return checked;
+  const walked = analyse({ paidBy, split: checked.split, period, stays });
+  if (!walked.ok) return walked;
+  const { rows, denominator, carried } = walked;
+  const first = dayNumber(period.from);
+  const cuts = monthsOf(period);
+  const spread = [];
+  for (const { member, amount } of shares) {
+    const weights = cuts.map(cut => {
+      if ((carried.get(member) ?? 0n) === 0n) return BigInt(cut.last - cut.first + 1);
+      let sum = 0n;
+      for (let day = cut.first; day <= cut.last; day++) {
+        for (const [id, weight, total] of rows[day - first]) if (id === member) sum += BigInt(weight) * (denominator / BigInt(total));
+      }
+      return sum;
+    });
+    const whole = weights.reduce((sum, w) => sum + w, 0n);
+    let running = 0n;
+    let given = 0;
+    const months = cuts.map((cut, index) => {
+      running += weights[index];
+      const upTo = whole === 0n ? 0 : Number(BigInt(amount) * running / whole);
+      const part = upTo - given;
+      given = upTo;
+      return { month: cut.month, amount: part };
+    });
+    spread.push({ member, months });
+  }
+  return { ok: true, spread };
 }
 
 /**

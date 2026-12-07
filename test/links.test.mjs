@@ -112,6 +112,14 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
     assert.equal(undone.status, 201);
     assert.equal((await send('POST', `/api/settlements/${undone.json.id}/remove`, { version: undone.json.version })).status, 200);
 
+    // Repeating entries: the rent (booked at once, because its first day is past), a standing order, an ended one, and a period expense.
+    const rent = await send('POST', '/api/repeating', { client_id: 'links-test-rent-00001', kind: 'expense', purpose: 'Example_Rent', amount: 130000, category: 'fixed', paid_by: 1, split: { mode: 'equal', members: [1, 2] }, first_day: '2026-12-01' });
+    const order = await send('POST', '/api/repeating', { client_id: 'links-test-order-0001', kind: 'settlement', amount: 65000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-02' });
+    const over = await send('POST', '/api/repeating', { client_id: 'links-test-over-00001', kind: 'settlement', amount: 1000, from_member: 1, to_member: 2, way: 'cash', first_day: '2027-03-01' });
+    assert.deepEqual([rent.status, order.status, over.status], [201, 201, 201]);
+    assert.equal((await send('POST', `/api/repeating/${over.json.id}/end`, { version: over.json.version, day: '2027-03-15' })).status, 200);
+    assert.equal((await send('POST', '/api/expenses', { client_id: 'links-test-period-0001', amount: 77700, purpose: 'Example_Internet', day: '2026-12-04', category: 'fixed', paid_by: 1, split: { mode: 'equal', members: [1, 2] }, period: { from: '2026-04-05', to: '2027-04-04' } })).status, 201);
+
     // The calendar: a repeating event for both of them, one for Luca, and a deleted one.
     const weekly = await send('POST', '/api/events', { client_id: 'links-test-event-0001', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03', start_time: '07:00', end_time: '07:30', recurrence: 'weekly' });
     const dinner = await send('POST', '/api/events', { client_id: 'links-test-event-0002', title: 'Example_Dinner', place: 'Example_Place', start_day: '2026-12-12', end_day: '2026-12-13', members: [1] });
@@ -144,6 +152,11 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       `/settle?undo=${undone.json.id}`,
       `/settle?undo=${live.json.id}`,
       '/settle?undo=999',
+      `/repeating/${rent.json.id}`,
+      `/repeating/${order.json.id}`,
+      `/repeating/${over.json.id}`,
+      '/repeating/new?kind=settlement',
+      '/year?year=2027',
       // A discovered link is requested exactly as written, so these carry the household themselves.
     ].map(path => `/h/1${path}`);
 
@@ -275,6 +288,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
+    await send('POST', '/api/repeating', { client_id: 'links-reach-repeat-01', kind: 'settlement', amount: 65000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-02' });
     await send('POST', '/api/events', { client_id: 'links-reach-event-01', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03' });
 
     // Breadth first over `<a href>` only: which GET routes of the table can a person get to by clicking?

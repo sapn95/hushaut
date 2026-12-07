@@ -26,9 +26,9 @@ test('list and get: the member with a role, a version and the number of addresse
   const noah = stores.members.invite({ email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'en' }, ctx(1));
   stores.members.attach(noah.id, 'noah.private@example.com', ctx(1));
   assert.deepEqual(stores.members.list(), [
-    { id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, role: 'admin', version: 1, addresses: 0 },
-    { id: 2, name: 'Mara', short: 'MA', language: 'de', active: 1, role: 'member', version: 1, addresses: 0 },
-    { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 2 },
+    { id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, role: 'admin', version: 1, addresses: 0, moved_in: null, moved_out: null },
+    { id: 2, name: 'Mara', short: 'MA', language: 'de', active: 1, role: 'member', version: 1, addresses: 0, moved_in: null, moved_out: null },
+    { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 2, moved_in: null, moved_out: null },
   ]);
   assert.deepEqual(stores.members.get(3), stores.members.list()[2]);
   assert.doesNotMatch(JSON.stringify(stores.members.list()), /@|example\.com/);
@@ -73,11 +73,11 @@ test('a write by somebody who is no member of this household is a caller bug, an
 
 test('add makes a person without an address, validates like the invitation form, and writes the history', () => withLedger(({ stores, db, ctx }) => {
   const added = stores.members.add(person(), ctx(1));
-  assert.deepEqual(added, { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 0 });
+  assert.deepEqual(added, { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 0, moved_in: null, moved_out: null });
   assert.equal(stores.members.findByEmail('noah@example.com'), undefined);
   const op = db.get("SELECT * FROM op WHERE entity = 'member' AND entity_id = 3");
   assert.deepEqual([op.household_id, op.member_id, op.action, op.before, op.at], [1, 1, 'add', null, NOW.toISOString()]);
-  assert.deepEqual(JSON.parse(op.after), { name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member' });
+  assert.deepEqual(JSON.parse(op.after), { name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', moved_in: null, moved_out: null });
   const bad = [[{ name: '' }, 'name', 'error.name'], [{ short: 'X' }, 'short', 'error.short'], [{ language: 'fr' }, 'language', 'error.language']];
   for (const [over, field, key] of bad) {
     const err = refusal(() => stores.members.add(person(over), ctx(1)), ValidationError, key);
@@ -115,10 +115,10 @@ test('a name is free once: another member has it in any case and in any composit
 test('update: a version, a stale version, a taken short code, and the history with before and after', () => withLedger(({ stores, db, ctx }) => {
   const mara = stores.members.get(2);
   const changed = stores.members.update(2, { name: 'Mara B', short: 'mb', language: 'en', version: mara.version }, ctx(2));
-  assert.deepEqual(changed, { id: 2, name: 'Mara B', short: 'MB', language: 'en', active: 1, role: 'member', version: 2, addresses: 0 });
+  assert.deepEqual(changed, { id: 2, name: 'Mara B', short: 'MB', language: 'en', active: 1, role: 'member', version: 2, addresses: 0, moved_in: null, moved_out: null });
   const op = db.get("SELECT * FROM op WHERE action = 'update'");
-  assert.deepEqual(JSON.parse(op.before), { name: 'Mara', short: 'MA', language: 'de', active: 1, role: 'member' });
-  assert.deepEqual(JSON.parse(op.after), { name: 'Mara B', short: 'MB', language: 'en', active: 1, role: 'member' });
+  assert.deepEqual(JSON.parse(op.before), { name: 'Mara', short: 'MA', language: 'de', active: 1, role: 'member', moved_in: null, moved_out: null });
+  assert.deepEqual(JSON.parse(op.after), { name: 'Mara B', short: 'MB', language: 'en', active: 1, role: 'member', moved_in: null, moved_out: null });
   assert.equal(op.member_id, 2);
   // The stale version names the current one.
   const stale = refusal(() => stores.members.update(2, { name: 'Mara C', short: 'MC', language: 'en', version: 1 }, ctx(2)), StaleError, 'error.version.stale');
@@ -220,7 +220,7 @@ test('remove: a person who only has rows about themselves goes, and the history 
   assert.equal(db.get('SELECT COUNT(*) AS n FROM member_email').n, 0);
   const removed = db.all("SELECT member_id, entity_id, before, after FROM op WHERE action = 'remove' ORDER BY id");
   assert.deepEqual(removed.map(r => [r.member_id, r.entity_id, r.after]), [[1, 3, null], [1, 4, null]]);
-  assert.deepEqual(JSON.parse(removed[0].before), { name: 'Noah B', short: 'NB', language: 'de', active: 1, role: 'member' });
+  assert.deepEqual(JSON.parse(removed[0].before), { name: 'Noah B', short: 'NB', language: 'de', active: 1, role: 'member', moved_in: null, moved_out: null });
   assert.ok(db.get("SELECT 1 AS found FROM op WHERE action = 'invite' AND entity_id = 3"), 'the old rows stay');
   refusal(() => stores.members.remove(3, ctx(1)), NotFoundError);
   refusal(() => stores.members.remove(99, ctx(1)), NotFoundError);

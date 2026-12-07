@@ -40,10 +40,13 @@ export const settle = () => new Promise(resolve => setImmediate(resolve));
 export function element(extra = {}) {
   const listeners = {};
   const attributes = {};
+  let text = '';
   return {
     listeners,
     attributes,
-    textContent: '',
+    // As in a browser, setting the text takes the children away.
+    get textContent() { return text; },
+    set textContent(value) { text = value; this.children.length = 0; },
     className: '',
     hidden: false,
     disabled: false,

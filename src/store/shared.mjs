@@ -175,3 +175,41 @@ export function guardStored({ stored, keys, openMonth, version, wantDeleted }) {
   if (isLocked(stored.day, openMonth)) throw new ConflictError('day', keys.locked);
   checkVersion(stored.version, version);
 }
+
+/**
+ * The stays of members, as `computeShares` and `spreadShares` take them:
+ * `{ '<id>': { moved_in, moved_out } }`. It reads the member whether active or
+ * not, because an edit of an old expense keeps a person who has left. An id
+ * that is no member of the household is left out, and the split check then
+ * refuses the table. The one function that knows where a stay is kept.
+ */
+export function readStays(db, householdId, ids) {
+  const stays = {};
+  for (const id of ids) {
+    const row = db.get('SELECT moved_in, moved_out FROM member WHERE id = ? AND household_id = ?', id, householdId);
+    if (row) stays[String(id)] = { moved_in: row.moved_in, moved_out: row.moved_out };
+  }
+  return stays;
+}
+
+/**
+ * Writes the shares of an expense; `days` is only there for a period expense.
+ * For a period expense `stays` is what the shares were weighed with, and each
+ * share keeps the stay of its member, so that the months can be cut later from
+ * what was true at the booking. The caller is inside a transaction.
+ */
+export function insertShares(db, expenseId, shares, stays) {
+  for (const { member, amount, days } of shares) {
+    const stay = days === undefined ? null : stays?.[String(member)] ?? null;
+    db.run(
+      'INSERT INTO share (expense_id, member_id, amount, days, stay_in, stay_out) VALUES (?, ?, ?, ?, ?, ?)',
+      expenseId, member, amount, days ?? null, stay?.moved_in ?? null, stay?.moved_out ?? null,
+    );
+  }
+}
+
+/** The `{ from, to }` of a row's two period columns, or null. */
+export const periodOf = row => (row.period_from === null ? null : { from: row.period_from, to: row.period_to });
+
+/** The shares of rows as a caller sees them: `days` only when it is set. */
+export const shareOut = row => (row.days === null ? { member: row.member, amount: row.amount } : { member: row.member, amount: row.amount, days: row.days });

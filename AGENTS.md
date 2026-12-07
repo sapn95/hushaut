@@ -45,7 +45,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - A household owns every row. Stores are bound: `stores.forHousehold(id)`
   returns `members`, `household`, `expenses`, `settlements`, `events`,
-  `feeds` (a member's own link), `ledger` and `exporter` for that one household, and a handler reaches them through
+  `feeds` (a member's own link), `repeating`, `ledger` and `exporter` for that one household, and a handler reaches them through
   `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
   household), and `stores.feeds.lookup(token)`, which has no household because
   the request that calls it carries only the token. A new table gets `household_id`, a trigger that refuses a
@@ -84,6 +84,30 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `test/lib-modules.test.mjs` checks it). A period is split per day: each day
   carries amount/days, shared by those who were in the household that day. The
   rounding leftover goes by the `split.js` rule, to the payer.
+- A repeating entry is not a booking. The store books each due day as an
+  ordinary expense or settlement with `repeating_id` and `due_day`, and SQL
+  allows one row per entry and due day. What is due is booked at start and
+  every hour (`bin/hushaut.mjs`), and in the routes right after a write of an
+  entry (`bookAfter()` in `src/web/routes/repeating.mjs`). A GET never books.
+  The log line holds counts and nothing else. Due days come from `dueDays()`
+  in `public/lib/repeat.js`, the one function that booking and projection
+  share.
+- The page of an expense with a period reads the days of each share from the
+  stored share (`share.days`), never from the stays as they are now. A stay
+  may have been corrected since the booking. The form gets the stays as
+  `data-stays` and weighs the preview with the same `computeShares` the server
+  uses.
+- A repeating expense is written with the expense form: `expenseFormHtml()` in
+  `src/web/pages/expense-form.mjs` with `repeating: true`, and the same
+  `public/expense-form.js` (it reads `data-repeating`). A standing order has
+  its own small form, in `public/repeating.js`. The schedule card and the
+  words for a rhythm are in `src/web/pages/repeating-parts.mjs`, apart from
+  `repeating.mjs`, because the expense form imports them.
+- The year view marks a month still to come by tint, a dashed edge and the
+  word "Projected", and every amount that no booking backs by a star and a
+  hidden word. Colour is never the only sign. The table scrolls inside its own
+  box (`.table-scroll`) and the first column sticks, so a phone scrolls the
+  table and not the page.
 - Money is whole Rappen in an integer, everywhere. It is read and printed
   only by `public/lib/money.js`, and shares come only from
   `public/lib/split.js`. Both run in the browser and on the server.
@@ -159,13 +183,13 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
-| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar. `choice.mjs` picks the household for a path without one |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view. `choice.mjs` picks the household for a path without one |
 | `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), a member's feed (`feed.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, periods, the API and form helpers |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 
@@ -239,3 +263,23 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Every key of a calendar text is written out in full where it is used. The
   i18n test finds keys by their literal text, so a key built from a variable
   looks unused.
+- A script test runs the file and the modules it imports as one piece of code
+  with the import lines cut (`test/fixtures/dom.mjs`). A new import of a
+  script has to be added to the list of files of each test that runs it, or
+  the name is simply missing at run time. `expense-form.js` now needs
+  `lib/period.js`, `lib/repeat.js` and `lib/schedule.js` too, and the top level
+  names of those files must not clash.
+- `fieldError()` looks for `[name="<field>"]`. A refusal for a group of
+  fields (`period`) needs an element with that name, so the period group is a
+  `<fieldset name="period">` with its own `period-error` slot, as the split is.
+- A `<th>` or `<td>` in a page of the app must not carry a literal en dash:
+  `test/layout.test.mjs` refuses it in the source. Write `\u2013`.
+- A key with a digit in its name (`repeating.interval_3`) is invisible to the
+  i18n test, which then calls it unused. Name such keys with words
+  (`interval_three`) and write each out in full where it is used.
+- `test/links.test.mjs` needs a repeating entry in its data, or it cannot
+  reach `/repeating/:id` and fails on a page that no link leads to.
+- The More page has two cards of links: planning (`PLANNING` in
+  `src/web/pages/more.mjs`, the repeating entries and the year view) and the
+  settings. Both show a link only when the route table has its path. The
+  navigation bar did not get a seventh place.

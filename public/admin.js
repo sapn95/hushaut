@@ -33,6 +33,9 @@ async function change(form, method, path, body) {
   report(form, result);
 }
 
+/** The values of the named fields that the form has: a stay field a page does not carry is left out, which the store reads as "keep". */
+const optional = (form, names) => values(form, names.filter(name => form.querySelector(`[name="${name}"]`)));
+
 /** Runs `work` when the form is submitted, with the browser's own submit stopped. */
 function onSubmit(form, work) {
   form.addEventListener('submit', async event => {
@@ -50,7 +53,7 @@ const invite = document.getElementById('invite');
 if (invite) {
   autoShort(invite.querySelector('[name="name"]'), invite.querySelector('[name="short"]'));
   onSubmit(invite, async form => {
-    const result = await send(form, 'POST', '/api/members/invite', values(form, ['email', 'name', 'short', 'language', 'role']));
+    const result = await send(form, 'POST', '/api/members/invite', { ...values(form, ['email', 'name', 'short', 'language', 'role']), ...optional(form, ['moved_in']) });
     if (result.busy) return;
     if (result.status === 201) go(DONE);
     else report(form, result);
@@ -66,7 +69,7 @@ for (const form of document.querySelectorAll('form[data-attach]')) {
 
 for (const form of document.querySelectorAll('form[data-edit]')) {
   onSubmit(form, f => {
-    if (whole(f.dataset.edit)) return change(f, 'PUT', `/api/members/${f.dataset.edit}`, { ...values(f, ['name', 'short', 'language']), version: Number(f.dataset.version) });
+    if (whole(f.dataset.edit)) return change(f, 'PUT', `/api/members/${f.dataset.edit}`, { ...values(f, ['name', 'short', 'language']), ...optional(f, ['moved_in', 'moved_out']), version: Number(f.dataset.version) });
     return undefined;
   });
 }

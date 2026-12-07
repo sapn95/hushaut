@@ -53,4 +53,11 @@ export default {
   'switch.current': 'Current',
   'switch.back': 'Back to {name}',
   'switch.new': 'Start a new household',
+
+  'admin.moved_in': 'Moved in on',
+  'admin.moved_in_hint': 'Empty means: there from the start.',
+  'admin.moved_out': 'Moved out on (last day)',
+  'admin.moved_out_hint': 'Empty means: still here.',
+  'admin.stay_in': 'Moved in {day}',
+  'admin.stay_out': 'Moved out {day}',
 };

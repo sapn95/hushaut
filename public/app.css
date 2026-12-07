@@ -1088,3 +1088,56 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 @media (min-width: 64rem) {
   .cal-layout { grid-template-columns: minmax(0, 1fr) 22rem; gap: 2rem; align-items: start; }
 }
+
+/* ---- repeating entries, periods and the year view ------------------------- */
+
+/* A row of the list of repeating entries. It has its own grid: the rows of the expenses list change their columns with the width of the list. */
+.repeat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "purpose amount"
+    "meta    badge";
+  column-gap: 10px;
+  row-gap: 4px;
+  align-items: center;
+  min-height: 58px;
+  padding: 8px 0;
+  color: inherit;
+  text-decoration: none;
+}
+.repeat-row:hover { background: var(--card); color: inherit; }
+.repeat-row .badge { grid-area: badge; justify-self: end; }
+
+/* A state in a word, so that colour is never the only sign: a paused entry has a dashed border, an ended one is quieter. */
+.badge { display: inline-block; padding: 2px 10px; border: 1.5px solid var(--control); border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.badge-paused { border-style: dashed; }
+.badge-ended { border-color: var(--line); color: var(--muted); }
+
+.c-period, .c-repeat { overflow-wrap: anywhere; }
+
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.period { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.month-list { display: flex; flex-direction: column; font-size: 0.875rem; }
+.month-list li { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 0; border-top: 1px solid var(--line); }
+.month-name { min-width: 5rem; font-weight: 600; }
+.bookings li { padding: 8px 0; border-top: 1px solid var(--line); }
+
+.year-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.year-switch .btn[aria-disabled="true"] { opacity: 0.5; }
+
+/* The table scrolls inside its own box, so a phone scrolls the table and the page stays put. The first column sticks. */
+.table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.year-table { width: 100%; min-width: max-content; border-collapse: separate; border-spacing: 0; font-size: 0.875rem; }
+.year-table th, .year-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.year-table thead th { font-weight: 700; border-bottom: 1.5px solid var(--ink); }
+.year-table .group { text-align: center; border-left: 1px solid var(--line); }
+.year-table .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.year-table .sticky { position: sticky; left: 0; z-index: 1; background: var(--card); font-weight: 600; }
+.month-status { display: block; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
+/* A month still to come is tinted and has a dashed edge. A star and a word say the same for a screen reader and for a person who cannot tell the tint. */
+.year-table .month-future th, .year-table .month-future td { background: var(--info-bg); border-bottom: 1.5px dashed var(--dash); }
+.year-table .month-current .month-name { font-weight: 800; }
+.year-table .is-planned { font-style: italic; }
+.year-table tfoot th, .year-table tfoot td { border-top: 1.5px solid var(--ink); border-bottom: 0; font-weight: 700; }
+.table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

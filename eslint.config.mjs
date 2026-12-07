@@ -10,7 +10,7 @@ export default [
       globals: {
         process: 'readonly', console: 'readonly', Buffer: 'readonly',
         fetch: 'readonly', URL: 'readonly', URLSearchParams: 'readonly', Response: 'readonly',
-        setTimeout: 'readonly', clearTimeout: 'readonly', structuredClone: 'readonly',
+        setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly', structuredClone: 'readonly',
         AbortSignal: 'readonly', Intl: 'readonly', ReadableStream: 'readonly', TextEncoder: 'readonly', setImmediate: 'readonly',
       },
     },
@@ -49,10 +49,10 @@ export default [
     // import from node:. The globals of the blocks above are switched off here
     // and not left to no-undef alone, because the block for public/ scripts
     // hands out the DOM names. Intl and the language's own objects stay.
-    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js'],
+    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js', 'public/lib/repeat.js'],
     languageOptions: {
       globals: Object.fromEntries([
-        'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'structuredClone',
+        'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'structuredClone',
         'AbortSignal', 'ReadableStream', 'TextEncoder', 'setImmediate', 'document', 'location', 'window', 'navigator', 'caches',
       ].map(name => [name, 'off'])),
     },

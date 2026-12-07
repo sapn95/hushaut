@@ -6,4 +6,6 @@ export default {
   'error.period.order': 'The last day is before the first.',
   'error.period.long': 'A period lasts at most 3660 days.',
   'error.period.fixed': 'A fixed split has no period. Choose equal or percent.',
+  'error.member.stay_day': 'Give a real day.',
+  'error.member.stay_order': 'The move-out is before the move-in.',
 };

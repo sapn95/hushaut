@@ -40,7 +40,7 @@ test('a database filled at version 1 (0.1.1) comes through migrations 2 and 3 un
   version1(dir).close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 4);
+    assert.equal(db.version(), 5);
     assert.deepEqual(db.all('SELECT id, household_id, name, short, active, role FROM member ORDER BY id'), [
       { id: 1, household_id: 1, name: 'Luca', short: 'LU', active: 1, role: 'admin' },
       { id: 2, household_id: 1, name: 'Mara', short: 'MA', active: 0, role: 'member' },
@@ -70,6 +70,9 @@ function rawBalances(db) {
        FROM member m ORDER BY m.id`, open, from,
   );
 }
+
+/** A row without the columns migration 5 adds, so that a snapshot taken before it compares with the row after. */
+const withoutRelease5 = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['moved_in', 'moved_out', 'period_from', 'period_to', 'days', 'stay_in', 'stay_out', 'repeating_id', 'due_day'].includes(name)));
 
 const TABLES = ['member', 'member_email', 'expense', 'share', 'settlement', 'carry', 'op'];
 
@@ -112,7 +115,7 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 4);
+    assert.equal(db.version(), 5);
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1, 'the keys are on again');
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     assert.deepEqual(db.all('SELECT id, name, start_month, open_month, created_at FROM household'), [
@@ -123,7 +126,8 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
       const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`);
       assert.equal(now.length, snapshot[table].length, table);
       now.forEach((row, i) => {
-        const { household_id: household, ...rest } = row;
+        const { household_id: household, ...withNew } = row;
+        const rest = withoutRelease5(withNew);
         if (table !== 'share') assert.equal(household, 1, `${table} ${i}`);
         assert.deepEqual(rest, snapshot[table][i], `${table} ${i}`);
       });
@@ -227,7 +231,7 @@ test('running the program again on a migrated database changes nothing', () => w
   openDatabase(dir).close();
   const again = openDatabase(dir);
   try {
-    assert.equal(again.version(), 4);
+    assert.equal(again.version(), 5);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM member').n, 3);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM expense').n, 2);
   } finally {
@@ -522,9 +526,9 @@ test('a 0.3.0 database (version 3) upgrades to the calendar and keeps every row'
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 4);
+    assert.equal(db.version(), 5);
     assert.equal(MIGRATIONS[3].rebuild, undefined, 'the calendar tables are new, so no table is rebuilt');
-    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     for (const table of ['event', 'event_member', 'cal_feed']) assert.equal(db.get(`SELECT COUNT(*) AS n FROM ${table}`).n, 0, table);
     // The old data and the new tables work together: an event, its people, a link, and the balance of the old rows.
@@ -549,6 +553,108 @@ test('migration 4 is not edited after release: its tables, triggers and indexes 
       'cal_feed_household_insert', 'cal_feed_household_update', 'event_author_insert', 'event_author_update', 'event_member_household_insert', 'event_member_household_update',
     ]);
     assert.deepEqual(names('index').filter(n => !n.startsWith('sqlite_')), ['event_client', 'event_member_member', 'event_range']);
+  } finally {
+    db.close();
+  }
+}));
+
+test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, keeps every row and its balance, and then uses the new columns', () => withDir(dir => {
+  const old = openDatabase(dir, MIGRATIONS.slice(0, 4));
+  assert.equal(old.version(), 4);
+  old.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Example_Home', '2026-11', '2026-11', '2026-11-01T08:00:00.000Z'), (2, 'Example_Other', '2026-11', '2026-11', '2026-11-02T08:00:00.000Z')");
+  old.run("INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (1, 1, 'Luca', 'LU', 'de', 'admin', 'now'), (2, 1, 'Mara', 'MA', 'en', 'member', 'now'), (3, 2, 'Noah', 'NO', 'de', 'admin', 'now')");
+  old.run("INSERT INTO expense (id, household_id, amount, purpose, day, category, paid_by, split, created_by, created_at) VALUES (5, 1, 4580, 'Example_Shop', '2026-11-04', 'groceries', 1, '{\"mode\":\"equal\",\"members\":[1,2]}', 1, 'now')");
+  old.run('INSERT INTO share (expense_id, member_id, amount) VALUES (5, 1, 2290), (5, 2, 2290)');
+  old.run("INSERT INTO settlement (id, household_id, from_member, to_member, amount, day, way, created_by, created_at) VALUES (4, 1, 2, 1, 800, '2026-11-06', 'twint', 2, 'now')");
+  old.run("INSERT INTO event (id, household_id, title, start_day, end_day, created_by, created_at) VALUES (1, 1, 'Example_Bins', '2026-11-10', '2026-11-10', 1, 'now')");
+  old.run("INSERT INTO op (household_id, at, member_id, entity, entity_id, action, after) VALUES (1, 't1', 1, 'expense', 5, 'create', '{}')");
+  const tables = ['household', 'member', 'expense', 'share', 'settlement', 'carry', 'op', 'event'];
+  const snapshot = Object.fromEntries(tables.map(table => [table, old.all(`SELECT * FROM ${table} ORDER BY 1, 2`)]));
+  const before = createStores(old, { timeZone: 'Europe/Zurich' }).forHousehold(1).ledger.balances();
+  assert.deepEqual(before.map(row => row.balance), [1490, -1490]);
+  old.close();
+
+  const db = openDatabase(dir);
+  try {
+    assert.equal(db.version(), 5);
+    assert.equal(MIGRATIONS[4].rebuild, undefined, 'only columns and tables are added, so no table is rebuilt');
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
+    assert.deepEqual(db.get('SELECT COUNT(*) AS n, COUNT(moved_in) AS a, COUNT(moved_out) AS b FROM member'), { n: 3, a: 0, b: 0 }, 'nobody has a stay: there from the start, still there');
+    assert.deepEqual(db.get('SELECT COUNT(period_from) AS a, COUNT(repeating_id) AS b, COUNT(due_day) AS c FROM expense'), { a: 0, b: 0, c: 0 });
+    assert.deepEqual(db.get('SELECT COUNT(days) AS n FROM share'), { n: 0 });
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM repeating').n, 0);
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    const home = stores.forHousehold(1);
+    assert.deepEqual(home.ledger.balances(), before, 'the balance is the one from before');
+    assert.deepEqual(home.expenses.get(5).shares, [{ member: 1, amount: 2290 }, { member: 2, amount: 2290 }]);
+    assert.equal(home.expenses.get(5).period, null);
+    assert.deepEqual(home.ledger.check(), []);
+    // The old rows and the new features work together.
+    const now = new Date('2026-12-05T14:00:00Z');
+    home.members.update(2, { name: 'Mara', short: 'MA', language: 'en', version: 1, moved_in: '2026-11-15' }, { by: 1, now });
+    const { entry } = home.repeating.create({ client_id: 'Example_client_00000001', kind: 'expense', purpose: 'Example_Rent', amount: 200000, category: 'fixed', paid_by: 1, split: { mode: 'equal', members: [1, 2] }, first_day: '2026-11-01' }, { by: 1, now });
+    assert.equal(entry.id, 1);
+    assert.deepEqual(home.repeating.bookDue({ by: null, now }).booked.map(b => b.due_day), ['2026-11-01', '2026-12-01']);
+    assert.deepEqual(home.ledger.balances().map(row => row.balance), [1490 + 200000, -1490 - 200000]);
+    assert.equal(stores.forHousehold(2).repeating.list().length, 0, 'the other household has none');
+    assert.deepEqual(home.ledger.check(), []);
+  } finally {
+    db.close();
+  }
+}));
+
+test('migration 5 holds the columns, tables, triggers and indexes that are listed, and counts up without a gap', () => withDir(dir => {
+  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5]);
+  const db = openDatabase(dir);
+  try {
+    const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND (name GLOB '*repeat*' OR name GLOB '*stay*' OR name GLOB '*period*') ORDER BY name", type).map(r => r.name);
+    assert.deepEqual(names('table'), ['repeating']);
+    assert.deepEqual(names('trigger'), [
+      'expense_period_insert', 'expense_period_update', 'expense_repeating_insert', 'expense_repeating_update', 'member_stay_insert', 'member_stay_update',
+      'repeating_household_insert', 'repeating_household_update', 'settlement_repeating_insert', 'settlement_repeating_update',
+    ]);
+    assert.deepEqual(names('index').filter(n => !n.startsWith('sqlite_')), ['expense_repeat_due', 'repeating_client', 'repeating_household', 'settlement_repeat_due']);
+    assert.deepEqual(db.all('PRAGMA table_info(repeating)').map(c => c.name), [
+      'id', 'household_id', 'kind', 'purpose', 'amount', 'category', 'paid_by', 'split', 'from_member', 'to_member', 'way', 'first_day', 'last_day',
+      'day_of_month', 'interval_months', 'paused', 'skip_before', 'ended_at', 'version', 'client_id', 'created_by', 'created_at',
+    ]);
+  } finally {
+    db.close();
+  }
+}));
+
+/** A database with two households and a person in each, for the tests of the new table. */
+function twoHomes(db) {
+  db.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Example_One', '2026-12', '2026-12', 'now'), (2, 'Example_Two', '2026-12', '2026-12', 'now')");
+  db.run("INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (1, 1, 'Luca', 'LU', 'de', 'admin', 'now'), (2, 2, 'Mara', 'MA', 'de', 'admin', 'now'), (3, 1, 'Noah', 'NO', 'de', 'member', 'now')");
+}
+
+const ENTRY = "INSERT INTO repeating (household_id, kind, purpose, amount, category, paid_by, split, first_day, day_of_month, created_by, created_at) VALUES (?, 'expense', 'Example_Rent', 100, 'fixed', ?, '{}', '2026-12-01', 1, ?, 'now')";
+
+test('the new table is a household table: its checks and its cross-household triggers hold in SQL', () => withDir(dir => {
+  const db = openDatabase(dir);
+  try {
+    twoHomes(db);
+    assert.equal(thrown(() => db.run(ENTRY, 1, 1, 1)), undefined);
+    assert.match(thrown(() => db.run(ENTRY, 1, 2, 1)).message, /crosses households/, 'the payer is in another household');
+    assert.match(thrown(() => db.run(ENTRY, 1, 1, 2)).message, /crosses households/, 'the author is in another household');
+    assert.match(thrown(() => db.run(ENTRY, 9, 1, 1)).message, /crosses households/, 'there is no such household');
+    assert.match(thrown(() => db.run("INSERT INTO repeating (household_id, kind, amount, from_member, to_member, way, first_day, day_of_month, created_at) VALUES (1, 'settlement', 5, 1, 2, 'bank', '2026-12-01', 1, 'now')")).message, /crosses households/, 'the other side is in another household');
+    assert.match(thrown(() => db.run('UPDATE repeating SET household_id = 2 WHERE id = 1')).message, /crosses households/);
+    assert.match(thrown(() => db.run("UPDATE repeating SET kind = 'settlement' WHERE id = 1")).message, /crosses households|CHECK/);
+    assert.match(thrown(() => db.run('UPDATE repeating SET paid_by = 2 WHERE id = 1')).message, /crosses households/);
+    const check = (sql, pattern) => assert.match(thrown(() => db.run(sql)).message, pattern, sql);
+    check("UPDATE repeating SET amount = 0 WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET day_of_month = 32 WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET interval_months = 5 WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET first_day = '2026-02-30' WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET last_day = '2026-11-30' WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET paused = 2 WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET split = NULL WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET way = 'bank' WHERE id = 1", /CHECK/);
+    check("UPDATE repeating SET split = 'nope' WHERE id = 1", /CHECK/);
+    assert.match(thrown(() => db.run("INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, repeating_id, due_day, created_at) VALUES (2, 5, 'x', '2026-12-01', 'fixed', 2, '{}', 1, '2026-12-01', 'now')")).message, /do not fit/, 'a booking of household 2 cannot name an entry of household 1');
   } finally {
     db.close();
   }

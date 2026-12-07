@@ -10,6 +10,7 @@ import { addDays, localDate } from '../../cal/zone.mjs';
 import { appPage, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, field, leader, peoplePath } from './parts.mjs';
 import { categoryText } from './expenses.mjs';
+import { scheduleCard } from './repeating-parts.mjs';
 
 /** The texts the script shows, as the data attributes of the form (`data-msg-*` and `data-t-*`). */
 function textAttrs(language) {
@@ -40,6 +41,17 @@ function textAttrs(language) {
     't-owes': text('expenses.owes'),
     't-nobody': text('expenses.nobody_owes'),
     't-rest': text('expenses.rest_value'),
+    // A period: what the script says about it, and the refusals it checks on its own.
+    't-days-of': text('expenses.days_of'),
+    'msg-period-incomplete': text('error.period.incomplete'),
+    'msg-period-day': text('error.period.day'),
+    'msg-period-order': text('error.period.order'),
+    'msg-period-long': text('error.period.long'),
+    // A repeating entry: the refusals of its schedule.
+    'msg-repeat-first-day': text('error.repeat.first_day'),
+    'msg-repeat-last-day': text('error.repeat.last_day'),
+    'msg-repeat-day-of-month': text('error.repeat.day_of_month'),
+    'msg-repeat-interval': text('error.repeat.interval'),
   };
   return Object.entries(pairs).map(([name, value]) => ` data-${name}="${esc(value)}"`).join('');
 }
@@ -85,7 +97,7 @@ function preview({ rows, language, viewer }) {
   const lines = rows.map(m => `<div class="preview-line" id="preview-${m.id}" hidden>${leader({
     label: m.id === viewer ? t(language, 'expenses.share_you') : t(language, 'expenses.share_other', { name: m.name }),
     valueHtml: `<span class="mono" id="share-${m.id}">\u2013</span>`,
-  })}</div>`).join('\n');
+  })}<p class="hint" id="days-${m.id}" hidden></p></div>`).join('\n');
   const owes = rows.map(m => `<li id="owes-${m.id}" hidden></li>`).join('');
   return `<div class="preview" aria-live="polite">
 <p class="hint" id="preview-hint">${text('expenses.preview_hint')}</p>
@@ -95,10 +107,40 @@ ${lines}
 }
 
 /**
- * The form page. `expense` is the stored expense for an edit, or undefined
- * for a new one. `members` is every member (`stores.members.list()`).
+ * The period of an expense, as an optional group of the form: a checkbox, two
+ * days, and the table of what the period means per month, which the script
+ * fills. A fixed split has no period, so the group says so and switches off.
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '' }) {
+function periodGroup({ language, expense, mode }) {
+  const text = key => t(language, key);
+  const on = Boolean(expense?.period);
+  const fixed = mode === 'fixed';
+  return `<fieldset class="period" id="period" name="period" aria-describedby="period-error">
+<legend class="sr-only">${esc(text('expenses.f_period'))}</legend>
+<div class="check"><input type="checkbox" id="period-on" name="period_on" aria-describedby="period-on-hint"${on ? ' checked' : ''}${fixed ? ' disabled' : ''}><label for="period-on">${esc(text('expenses.f_period'))}</label></div>
+<p class="hint" id="period-on-hint">${esc(text('expenses.f_period_hint'))}</p>
+<p class="hint" id="period-fixed-off"${fixed ? '' : ' hidden'}>${esc(text('expenses.period_fixed_off'))}</p>
+<div id="period-fields"${on && !fixed ? '' : ' hidden'}>
+${field({ id: 'period_from', label: text('expenses.f_period_from'), type: 'date', value: expense?.period?.from ?? '' })}
+${field({ id: 'period_to', label: text('expenses.f_period_to'), type: 'date', value: expense?.period?.to ?? '' })}
+<div id="period-months" hidden>
+<p class="eyebrow">${esc(text('expenses.period_months'))}</p>
+<ul class="month-list" id="period-months-list" aria-live="polite"></ul>
+</div>
+</div>
+<p class="field-error" id="period-error" aria-live="polite" hidden></p>
+</fieldset>`;
+}
+
+/**
+ * The form itself, without the page around it. `expense` is the stored
+ * expense for an edit, or undefined for a new one. `members` is every member
+ * (`stores.members.list()`). With `repeating` the same form writes a
+ * repeating expense: no day and no period, a schedule instead, and the call
+ * goes to /api/repeating. `expense` is then the stored entry, which has the
+ * same fields (purpose, amount, split) and an id and a version of its own.
+ */
+export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '' }) {
   const text = key => t(language, key);
   const viewer = member.id;
   const editing = Boolean(expense);
@@ -120,6 +162,10 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
   const payers = rows.map(m => ({ value: m.id, label: shownName(m, { language, viewer }), selected: m.id === (expense?.paid_by ?? viewer) }));
   const categories = [{ value: '', label: text('expenses.f_category_none'), selected: !expense }, ...CATEGORIES.map(c => ({ value: c, label: categoryText(language, c), selected: expense?.category === c }))];
 
+  // The days of the dates a person may pick. A repeating entry has no day of its own: its schedule has the days.
+  const dayFields = repeating
+    ? ''
+    : `\n${field({ id: 'day', label: text('expenses.f_day'), type: 'date', value: expense?.day ?? today, extra: { min: `${openMonth}-01`, max: addDays(today, 1), 'aria-required': 'true' } })}`;
   const left = card({
     body: `<div class="field">
 <label for="amount">${esc(text('expenses.f_amount'))}</label>
@@ -128,9 +174,9 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
 <p class="field-error" id="amount-error" aria-live="polite" hidden></p>
 </div>
 ${field({ id: 'purpose', label: text('expenses.f_purpose'), value: expense?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
-${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}
-${field({ id: 'day', label: text('expenses.f_day'), type: 'date', value: expense?.day ?? today, extra: { min: `${openMonth}-01`, max: addDays(today, 1), 'aria-required': 'true' } })}
-${field({ id: 'category', label: text('expenses.f_category'), options: categories, extra: { 'aria-required': 'true' } })}`,
+${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}${dayFields}
+${field({ id: 'category', label: text('expenses.f_category'), options: categories, extra: { 'aria-required': 'true' } })}
+${repeating ? '' : periodGroup({ language, expense, mode })}`,
   });
 
   const modes = ['equal', 'percent', 'fixed'].map(m => `<button type="button" id="mode-${m}" aria-pressed="${m === mode}">${esc(text(`expenses.mode_${m}`))}</button>`).join('');
@@ -146,27 +192,39 @@ ${rows.map(m => splitRow(m, { language, viewer, start, slider: two })).join('\n'
 ${preview({ rows, language, viewer })}
 </fieldset>`,
   });
-
-  const form = `<form id="expense-form" class="expense-form" novalidate data-viewer="${viewer}" data-members="${rows.map(m => m.id).join(',')}"${editing ? ` data-id="${expense.id}" data-version="${expense.version}"` : ''}${split?.mode === 'fixed' ? ` data-rest="${split.rest}"` : ''}${textAttrs(language)}>
+  const schedule = repeating ? scheduleCard({ language, entry: expense, today }) : '';
+  // The stays of every member, for the share of a period: written as data, read once by the script.
+  const stays = Object.fromEntries(members.map(m => [String(m.id), { moved_in: m.moved_in ?? null, moved_out: m.moved_out ?? null }]));
+  const cancel = repeating ? `${base}/repeating${editing ? `/${expense.id}` : ''}` : editing ? `${base}/expenses/${expense.id}` : `${base}/expenses`;
+  return `<form id="expense-form" class="expense-form" novalidate data-viewer="${viewer}" data-members="${rows.map(m => m.id).join(',')}" data-lang="${esc(language)}" data-stays="${esc(JSON.stringify(stays))}"${repeating ? ' data-repeating="expense"' : ''}${editing ? ` data-id="${expense.id}" data-version="${expense.version}"` : ''}${split?.mode === 'fixed' ? ` data-rest="${split.rest}"` : ''}${textAttrs(language)}>
 <div class="form-cols">
-<div class="col">${left}</div>
+<div class="col">${left}${schedule}</div>
 <div class="col">${right}</div>
 </div>
 ${bannerSlot()}
 <div class="form-actions">
-${button({ label: text('expenses.cancel'), kind: 'quiet', href: editing ? `${base}/expenses/${expense.id}` : `${base}/expenses` })}
+${button({ label: text('expenses.cancel'), kind: 'quiet', href: cancel })}
 ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
 </div>
 </form>`;
+}
+
+/**
+ * The form page. `expense` is the stored expense for an edit, or undefined
+ * for a new one. `members` is every member (`stores.members.list()`).
+ */
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '' }) {
+  const editing = Boolean(expense);
+  const title = t(language, editing ? 'expenses.edit_title' : 'expenses.new_title');
   return appPage({
     member,
     language,
     version,
-    title: text(editing ? 'expenses.edit_title' : 'expenses.new_title'),
+    title,
     current: editing ? 'expenses' : 'new',
     exact: !editing,
-    header: { title: text(editing ? 'expenses.edit_title' : 'expenses.new_title'), back: editing ? `/expenses/${expense.id}` : '/expenses' },
-    body: form,
+    header: { title, back: editing ? `/expenses/${expense.id}` : '/expenses' },
+    body: expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base }),
     script: 'expense-form.js',
     nav,
   });

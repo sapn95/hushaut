@@ -145,13 +145,13 @@ ${button({ label: t(language, 'settle.copy'), kind: 'secondary', extra: { 'data-
 }
 
 /** One recorded settlement, with the values the dialog needs to edit it. */
-function settlementRow({ language, timeZone, members, s }) {
+function settlementRow({ language, timeZone, members, s, base }) {
   const name = plainName(members, language);
   const summary = t(language, 'settle.row', { from: name(s.from_member), to: name(s.to_member) });
   const data = { 'data-id': s.id, 'data-version': s.version, 'data-from': s.from_member, 'data-to': s.to_member, 'data-amount': s.amount, 'data-day': s.day, 'data-way': s.way };
   return `<li class="settlement">
 <div class="settlement-main"><span class="settlement-text">${esc(summary)}</span>${amountHtml(s.amount, language, { signed: false, prefix: 'CHF ' })}</div>
-<p class="settlement-meta">${esc(formatDate(dayDate(s.day), language, timeZone, 'row'))} · ${esc(wayLabel(language, s.way))}</p>
+<p class="settlement-meta">${esc(formatDate(dayDate(s.day), language, timeZone, 'row'))} · ${esc(wayLabel(language, s.way))}${s.repeating_id ? ` · <a href="${esc(base)}/repeating/${s.repeating_id}">${esc(t(language, 'repeating.badge'))}</a>` : ''}</p>
 <div class="settlement-actions">
 <button class="btn btn-quiet" type="button"${attrs({ 'data-edit': true, ...data })}>${esc(t(language, 'settle.edit'))}<span class="sr-only"> ${esc(summary)}</span></button>
 <button class="btn btn-quiet" type="button"${attrs({ 'data-remove': true, 'data-id': s.id, 'data-version': s.version })}>${esc(t(language, 'settle.delete'))}<span class="sr-only"> ${esc(summary)}</span></button>
@@ -234,6 +234,14 @@ ${button({ label: text('settle.record'), id: 'settle-open', block: true, extra: 
       : `<p>${esc(text('settle.nothing_open'))}</p>`}
 ${record}`,
   });
+  const standing = card({
+    title: text('repeating.settle_title'),
+    body: `<p>${esc(text('repeating.settle_text'))}</p>
+<div class="btn-row">
+${button({ label: text('repeating.settle_action'), kind: 'secondary', href: `${base}/repeating/new?kind=settlement` })}
+${button({ label: text('repeating.all'), kind: 'quiet', href: `${base}/repeating` })}
+</div>`,
+  });
   const undoBanner = undo
     ? `<div class="undo" id="undo"${attrs({ 'data-id': undo.id, 'data-version': undo.version })}>${banner({ kind: 'undo', text: text('settle.deleted'), action: { label: text('settle.undo'), id: 'undo-restore' } })}</div>`
     : '';
@@ -243,7 +251,7 @@ ${record}`,
 ${bannerSlot()}
 ${undoBanner}
 ${live.length
-    ? `<ul class="settlements">\n${live.map(s => settlementRow({ language, timeZone, members, s })).join('\n')}\n</ul>`
+    ? `<ul class="settlements">\n${live.map(s => settlementRow({ language, timeZone, members, s, base })).join('\n')}\n</ul>`
     : empty({ title: text('settle.list_empty_title'), text: text('settle.list_empty') })}
 </section>`;
   const body = `${saved ? `${banner({ kind: 'info', text: text('settle.saved') })}\n` : ''}<div class="page-grid" id="settle-root"${attrs({ 'data-msg-copied': text('settle.copied'), 'data-msg-copy-failed': text('settle.copy_failed') })}>
@@ -252,6 +260,7 @@ ${statementReceipt({ language, viewer: member, timeZone, data })}
 </div>
 <div class="col">
 ${how}
+${standing}
 ${list}
 </div>
 </div>

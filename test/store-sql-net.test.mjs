@@ -50,7 +50,7 @@ export function literals(source) {
   return found;
 }
 
-const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op', 'event', 'event_member', 'cal_feed'];
+const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op', 'event', 'event_member', 'cal_feed', 'repeating'];
 const TOUCH = new RegExp(`\\b(?:INSERT INTO|UPDATE|FROM|JOIN)\\s+(?:${TABLES.join('|')})\\b`);
 
 /** The literals that read or write one of these tables without naming `household_id`. */
@@ -107,4 +107,19 @@ test('every statement in the store on a table with household_id names it', () =>
   // Every exemption is still needed: one that matches nothing is dead text.
   const all = files.flatMap(file => literals(readFileSync(join(STORE, file), 'utf8')));
   for (const [fragment] of EXEMPT) assert.ok(all.some(text => text.includes(fragment)), fragment);
+});
+
+test('the net covers the repeating table: a statement on it needs the household, and the store does touch it', () => {
+  assert.equal(unfiltered("db.all('SELECT id FROM repeating WHERE id = ?')").length, 1);
+  assert.equal(unfiltered("db.run('UPDATE repeating SET paused = 1 WHERE id = ?')").length, 1);
+  assert.equal(unfiltered("db.run('INSERT INTO repeating (kind) VALUES (?)')").length, 1);
+  assert.equal(unfiltered("db.get('SELECT 1 FROM x JOIN repeating r ON r.id = x.repeating_id')").length, 1);
+  assert.deepEqual(unfiltered("db.all('SELECT id FROM repeating WHERE household_id = ? AND id = ?')"), []);
+  const files = readdirSync(STORE);
+  assert.ok(files.includes('repeating.mjs'), 'the store of repeating entries is scanned');
+  const sql = literals(readFileSync(join(STORE, 'repeating.mjs'), 'utf8'));
+  assert.ok(sql.some(text => /\b(?:FROM|INTO|UPDATE) repeating\b/.test(text)), 'and it does touch the table');
+  // The year view and the booking read the link columns of the two booking tables by name: those carry the household too.
+  const ledger = literals(readFileSync(join(STORE, 'ledger.mjs'), 'utf8')).filter(text => text.includes('repeating_id'));
+  assert.ok(ledger.length > 0 && ledger.every(text => text.includes('household_id')));
 });

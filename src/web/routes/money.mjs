@@ -64,6 +64,8 @@ export const routes = [
         amount: ctx.t('export.col_amount'),
         split: ctx.t('export.col_split'),
         share: name => ctx.t('export.col_share', { name }),
+        period_from: ctx.t('export.col_period_from'),
+        period_to: ctx.t('export.col_period_to'),
         // The words the pages use, so that a German file does not say `groceries`.
         category_name: key => ctx.t(`expenses.cat_${key}`),
         mode_name: key => ctx.t(`expenses.mode_${key}`),

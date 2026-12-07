@@ -88,10 +88,10 @@ test('the page reads the list through the acting administrator and renders it, w
   assert.doesNotMatch(run('GET', '/more/admin').answer.html, /Saved\./);
 });
 
-test('invite passes exactly five fields to the store and answers without an address', () => {
+test('invite passes exactly six fields to the store and answers without an address', () => {
   const body = { email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'de', role: 'member', admin: true, household_id: 9 };
   const { answer, calls } = run('POST', '/api/members/invite', { body });
-  assert.deepEqual(calls[0], ['invite', { email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'de', role: 'member' }, { by: 1, now: NOW }]);
+  assert.deepEqual(calls[0], ['invite', { email: 'noah@example.com', name: 'Noah', short: 'NO', language: 'de', role: 'member', moved_in: undefined }, { by: 1, now: NOW }]);
   assert.equal(answer.status, 201);
   assert.deepEqual(answer.value, { id: 5, name: 'Noah', short: 'NO', language: 'de', role: 'member' });
 });
@@ -108,8 +108,11 @@ test('add and remove answer with the person or the id and never an address', () 
 
 test('update, attach and remove sign-in answer with the id or the saved fields and never an address', () => {
   const update = run('PUT', '/api/members/:id', { params: { id: 2 }, body: { name: 'Mara', short: 'MR', language: 'en', version: 1, role: 'admin' } });
-  assert.deepEqual(update.calls[0], ['update', 2, { name: 'Mara', short: 'MR', language: 'en', version: 1 }, { by: 1, now: NOW }]);
-  assert.deepEqual(update.answer.value, { name: 'Mara', short: 'MR', language: 'en', version: 2 });
+  assert.deepEqual(update.calls[0], ['update', 2, { name: 'Mara', short: 'MR', language: 'en', version: 1, moved_in: undefined, moved_out: undefined }, { by: 1, now: NOW }]);
+  assert.deepEqual(update.answer.value, { name: 'Mara', short: 'MR', language: 'en', version: 2, moved_in: undefined, moved_out: undefined });
+  // A stay in the body goes to the store as it was typed: a day sets it, an empty text clears it.
+  const stay = run('PUT', '/api/members/:id', { params: { id: 2 }, body: { name: 'Mara', short: 'MR', language: 'en', version: 1, moved_in: '2026-01-05', moved_out: '' } });
+  assert.deepEqual(stay.calls[0][2], { name: 'Mara', short: 'MR', language: 'en', version: 1, moved_in: '2026-01-05', moved_out: '' });
   const attach = run('POST', '/api/members/:id/attach', { params: { id: 2 }, body: { email: SENTINEL } });
   assert.deepEqual(attach.calls[0], ['attach', 2, SENTINEL, { by: 1, now: NOW }]);
   assert.deepEqual(attach.answer.value, { id: 2 });

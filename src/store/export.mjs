@@ -5,10 +5,13 @@
 
 export function createExporter(db, { householdId, household }) {
   /**
-   * `{ household, members, start, expenses, settlements, events }`, oldest booking first.
-   * `household` is `{ name }`, `members` is `[{ id, name, short }]`, `start` is what `household.start()`
+   * `{ household, members, start, expenses, settlements, repeating, events }`, oldest booking first.
+   * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out }]`, `start` is what `household.start()`
    * returns, and every expense carries its shares and its parsed split.
-   * Deleted bookings are left out unless `includeDeleted` is true; they then
+   * An expense carries `period_from`, `period_to` (null when it has no period),
+   * `repeating_id` and `due_day` (null unless a repeating entry booked it), and
+   * its shares carry `days` with a period. A settlement carries the last two as
+   * well. `repeating` is the entries, without the retry key. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
    * plus `members`: the ids it concerns, empty for everybody. No feed and no
    * token hash leave the store.
@@ -16,13 +19,13 @@ export function createExporter(db, { householdId, household }) {
   function data({ includeDeleted = false } = {}) {
     const live = includeDeleted ? '' : 'AND deleted_at IS NULL';
     const shares = db.all(
-      `SELECT s.expense_id, s.member_id AS member, s.amount FROM share s JOIN expense e ON e.id = s.expense_id
+      `SELECT s.expense_id, s.member_id AS member, s.amount, s.days FROM share s JOIN expense e ON e.id = s.expense_id
         WHERE e.household_id = ? ORDER BY s.expense_id, s.member_id`, householdId,
     );
     const byExpense = new Map();
-    for (const { expense_id: id, member, amount } of shares) {
+    for (const { expense_id: id, member, amount, days } of shares) {
       if (!byExpense.has(id)) byExpense.set(id, []);
-      byExpense.get(id).push({ member, amount });
+      byExpense.get(id).push(days === null ? { member, amount } : { member, amount, days });
     }
     const concerned = new Map();
     for (const { event_id: id, member } of db.all(
@@ -34,14 +37,18 @@ export function createExporter(db, { householdId, household }) {
     }
     return {
       household: { name: household.get().name },
-      members: db.all('SELECT id, name, short FROM member WHERE household_id = ? ORDER BY id', householdId),
+      members: db.all('SELECT id, name, short, moved_in, moved_out FROM member WHERE household_id = ? ORDER BY id', householdId),
       start: household.start(),
       expenses: db.all(
-        `SELECT id, amount, purpose, day, category, paid_by, split, created_by, created_at, deleted_at FROM expense WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
+        `SELECT id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, created_by, created_at, deleted_at FROM expense WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ).map(row => ({ ...row, split: JSON.parse(row.split), shares: byExpense.get(row.id) ?? [] })),
       settlements: db.all(
-        `SELECT id, from_member, to_member, amount, day, way, created_by, created_at, deleted_at FROM settlement WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
+        `SELECT id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at, deleted_at FROM settlement WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ),
+      repeating: db.all(
+        `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months,
+                paused, skip_before, ended_at, version, created_by, created_at FROM repeating WHERE household_id = ? ORDER BY id`, householdId,
+      ).map(row => ({ ...row, split: row.split === null ? null : JSON.parse(row.split) })),
       events: db.all(
         `SELECT id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, version, created_by, created_at, deleted_at
            FROM event WHERE household_id = ? ${live} ORDER BY start_day, id`, householdId,

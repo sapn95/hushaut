@@ -87,3 +87,43 @@ export function daysInStay(period, stay) {
   const range = stayRange(period, stay);
   return range ? range[1] - range[0] + 1 : 0;
 }
+
+const isLeap = year => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+
+/** The number of days of a month written `YYYY-MM`. */
+export function daysInMonth(month) {
+  const year = Number(month.slice(0, 4));
+  const number = Number(month.slice(5, 7));
+  return number === 2 && isLeap(year) ? 29 : LENGTHS[number - 1];
+}
+
+/** The month `count` months after `month` (before it when negative), both as `YYYY-MM`. */
+export function addMonths(month, count) {
+  const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 + count;
+  return `${String(Math.floor(index / 12)).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * The day of `month` on which something due "on the `dayOfMonth`th" falls. A
+ * month that is too short takes its last day, so the 31st lands on 30 April
+ * and on 28 or 29 February.
+ */
+export function dayInMonth(month, dayOfMonth) {
+  return `${month}-${String(Math.min(dayOfMonth, daysInMonth(month))).padStart(2, '0')}`;
+}
+
+/**
+ * The months a period touches, in order, each with the first and the last day
+ * number of the period that lies inside it: `[{ month, first, last }]`. The
+ * month spread of an expense is cut along these.
+ */
+export function monthsOf(period) {
+  const first = dayNumber(period.from);
+  const last = dayNumber(period.to);
+  const out = [];
+  for (let month = period.from.slice(0, 7); month <= period.to.slice(0, 7); month = addMonths(month, 1)) {
+    const start = dayNumber(`${month}-01`);
+    out.push({ month, first: Math.max(first, start), last: Math.min(last, start + daysInMonth(month) - 1) });
+  }
+  return out;
+}

@@ -2,6 +2,7 @@
 // sentences, and the buttons (edit, delete, restore). A deleted expense gets
 // the same page, read only, with the restore button in place of the others.
 import { formatAmount } from '../../../public/lib/money.js';
+import { periodDays } from '../../../public/lib/period.js';
 import { t } from '../../i18n/index.mjs';
 import { appPage, esc } from './layout.mjs';
 import { amount, banner, bannerSlot, button, card, formAttrs, leader, receipt, rule } from './parts.mjs';
@@ -41,6 +42,10 @@ export function changeSentences(op, { who, language }) {
   if (before.day !== after.day) out.push(text('expenses.h_day', { from: showDay(before.day, language, 'full'), to: showDay(after.day, language, 'full') }));
   if (before.category !== after.category) out.push(text('expenses.h_category', { from: categoryText(language, before.category), to: categoryText(language, after.category) }));
   if (before.paid_by !== after.paid_by) out.push(text('expenses.h_paid_by', { from: who.name(before.paid_by), to: who.name(after.paid_by) }));
+  if (JSON.stringify(before.period ?? null) !== JSON.stringify(after.period ?? null)) {
+    const shown = period => (period ? t(language, 'expenses.period_line', { from: showDay(period.from, language, 'full'), to: showDay(period.to, language, 'full') }) : t(language, 'expenses.period_none'));
+    out.push(text('expenses.h_period', { from: shown(before.period), to: shown(after.period) }));
+  }
   if (JSON.stringify(before.split) !== JSON.stringify(after.split)) {
     out.push(text('expenses.h_split', { from: describeSplit(before.split, { who, language }), to: describeSplit(after.split, { who, language }) }));
   }
@@ -90,16 +95,21 @@ export function expenseDetailPage({ member, language, version, nav, timeZone, ex
   const who = people({ members, viewer: member.id, language });
   const effect = effectOf(expense, member.id);
   const deleted = Boolean(expense.deleted_at);
+  // The days come from the stored share, never from the stays as they are now: a stay may have been corrected since.
   const shares = expense.shares.map(s => leader({
     label: s.member === member.id ? text('expenses.share_you') : t(language, 'expenses.share_other', { name: who.name(s.member) }),
+    note: expense.period && Number.isInteger(s.days) ? t(language, 'expenses.days_of', { days: s.days, total: periodDays(expense.period) }) : undefined,
     value: formatAmount(s.amount),
   })).join('\n');
+  const periodLine = expense.period
+    ? `<div class="detail-split"><span class="eyebrow">${esc(text('expenses.d_period'))}</span><p>${esc(t(language, 'expenses.period_line', { from: showDay(expense.period.from, language, 'full'), to: showDay(expense.period.to, language, 'full') }))}</p></div>\n`
+    : '';
   const sign = Math.sign(effect);
   const paper = `<p class="detail-purpose">${esc(expense.purpose)}</p>
 <p class="big-amount">CHF ${esc(formatAmount(expense.amount))}</p>
 ${rule()}
 ${leader({ label: text('expenses.d_paid_by'), value: who.actor(expense.paid_by) })}
-<div class="detail-split"><span class="eyebrow">${esc(text('expenses.d_split'))}</span><p>${esc(describeSplit(expense.split, { who, language }))}</p></div>
+${periodLine}<div class="detail-split"><span class="eyebrow">${esc(text('expenses.d_split'))}</span><p>${esc(describeSplit(expense.split, { who, language }))}</p></div>
 ${shares}
 ${rule()}
 ${leader({ label: text(deleted ? 'expenses.d_effect_restored' : 'expenses.d_effect'), valueHtml: amount({ text: formatAmount(Math.abs(effect)), sign, language }), strong: true })}`;
@@ -113,6 +123,9 @@ ${leader({ label: text(deleted ? 'expenses.d_effect_restored' : 'expenses.d_effe
   if (last && last.action !== 'create') lines.push(byLine(last.action === 'remove' ? 'expenses.deleted_by' : 'expenses.changed_by', last.by, stamp(last)));
 
   const month = expense.day.slice(0, 7);
+  const fromEntry = expense.repeating_id
+    ? `<p class="hint">${esc(text('expenses.d_repeating'))} <a href="${esc(base)}/repeating/${expense.repeating_id}">${esc(text('expenses.d_repeating_link'))}</a></p>`
+    : '';
   let actions = '';
   if (deleted) {
     actions = `<form id="restore-form" data-id="${expense.id}" data-version="${expense.version}" data-next="${esc(base)}/expenses/${expense.id}"${formAttrs(language)}>
@@ -132,7 +145,7 @@ ${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expense
 
   const left = `${notice}
 ${receipt({ label: categoryText(language, expense.category), meta: showDay(expense.day, language, 'full'), body: paper, ariaLabel: text('expenses.receipt') })}
-<div class="detail-meta">${lines.map(l => `<p class="hint">${esc(l)}</p>`).join('\n')}</div>
+<div class="detail-meta">${lines.map(l => `<p class="hint">${esc(l)}</p>`).join('\n')}${fromEntry}</div>
 ${actions}`;
   const right = card({ title: text('expenses.history'), body: historyList({ history, who, language, timeZone }) });
   return appPage({

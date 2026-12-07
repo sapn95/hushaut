@@ -19,4 +19,8 @@ export default {
   'more.household': 'Haushalt',
   'more.switch': 'Haushalt wechseln',
   'more.note_export': 'CSV, JSON',
+
+  'more.planning_title': 'Planung',
+  'more.link_repeating': 'Wiederkehrende Einträge',
+  'more.link_year': 'Jahresansicht',
 };

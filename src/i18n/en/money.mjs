@@ -68,6 +68,8 @@ export default {
   'export.col_amount': 'Amount CHF',
   'export.col_split': 'Split',
   'export.col_share': 'Share {name} CHF',
+  'export.col_period_from': 'Period from',
+  'export.col_period_to': 'Period to',
   'export.col_from': 'From',
   'export.col_to': 'To',
   'export.col_way': 'Way',

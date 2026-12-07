@@ -172,3 +172,36 @@ test('closing the month of one household does not lock the other, in the store a
   assert.equal(b.stores.expenses.create(expenseInput(b, { day: '2026-12-02' }), b.ctx(b.luca)).created, true);
   assert.equal(a.stores.expenses.list({ month: '2027-01' }).length, 0);
 }));
+
+const rentInput = (a, over = {}) => ({
+  client_id: clientId(), kind: 'expense', purpose: 'Example_Rent', amount: 200000, category: 'fixed', paid_by: a.luca,
+  split: { mode: 'equal', members: [a.luca, a.mara] }, first_day: '2026-12-01', ...over,
+});
+
+test('repeating entries belong to their household: the other one sees none, cannot change one and books nothing for it', () => twoHouseholds(({ db, root, a, b }) => {
+  const { entry } = a.stores.repeating.create(rentInput(a), a.ctx(a.luca));
+  assert.deepEqual(b.stores.repeating.list(), []);
+  for (const change of [
+    () => b.stores.repeating.get(entry.id),
+    () => b.stores.repeating.update(entry.id, { version: 1, amount: 1 }, b.ctx(b.luca)),
+    () => b.stores.repeating.pause(entry.id, { version: 1 }, b.ctx(b.luca)),
+    () => b.stores.repeating.resume(entry.id, { version: 1 }, b.ctx(b.luca)),
+    () => b.stores.repeating.end(entry.id, { version: 1 }, b.ctx(b.luca)),
+    () => b.stores.repeating.bookings(entry.id),
+    () => b.stores.repeating.history(entry.id),
+  ]) assert.ok(thrown(change) instanceof NotFoundError);
+  // A person of one household cannot be named by an entry of the other.
+  const crossing = thrown(() => b.stores.repeating.create(rentInput(b, { paid_by: a.luca }), b.ctx(b.luca)));
+  assert.ok(crossing instanceof ValidationError);
+  assert.equal(thrown(() => b.stores.repeating.create(rentInput(b, { split: { mode: 'equal', members: [b.luca, a.mara] } }), b.ctx(b.luca))).key, 'error.split.member');
+  // The catch-up books each household's own entries, and only those.
+  b.stores.repeating.create(rentInput(b, { amount: 99900 }), b.ctx(b.luca));
+  assert.deepEqual(root.catchUp(new Date('2026-12-05T14:05:09Z')), { booked: 2, blocked: 0, failed: 0 });
+  assert.deepEqual(a.stores.expenses.list({ month: '2026-12' }).map(e => e.amount), [200000]);
+  assert.deepEqual(b.stores.expenses.list({ month: '2026-12' }).map(e => e.amount), [99900]);
+  assert.deepEqual(db.all('SELECT household_id, repeating_id FROM expense ORDER BY id'), [{ household_id: 1, repeating_id: 1 }, { household_id: 2, repeating_id: 2 }]);
+  assert.deepEqual(a.stores.ledger.yearView(2027, { now: NOW }).members.map(m => m.paid), [2400000, 0]);
+  assert.deepEqual(b.stores.ledger.yearView(2027, { now: NOW }).members.map(m => m.paid), [1198800, 0]);
+  assert.equal(a.stores.exporter.data().repeating.length, 1);
+  assert.equal(b.stores.exporter.data().repeating[0].amount, 99900);
+}));

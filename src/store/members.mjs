@@ -4,6 +4,7 @@
 // so addresses live in a table of their own, always in lower case. Only
 // `adminList` returns addresses, and only to an administrator.
 
+import { isDay } from '../../public/lib/period.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
 import { checkContext, checkVersion, nextMemberId, requireAdmin, requireId, requireVersion, writeOp } from './shared.mjs';
 
@@ -50,7 +51,29 @@ export function validateMember(input) {
 const key = email => String(email).trim().toLowerCase();
 
 /** What the history keeps of a person. Never an address. */
-const snapshot = member => ({ name: member.name, short: member.short, language: member.language, active: member.active, role: member.role });
+const snapshot = member => ({
+  name: member.name, short: member.short, language: member.language, active: member.active, role: member.role,
+  moved_in: member.moved_in ?? null, moved_out: member.moved_out ?? null,
+});
+
+/**
+ * The stay a caller typed: `{ moved_in, moved_out }`, each a day, or null for
+ * none (there from the start, still there). An empty string is none. A field
+ * the caller left out (`undefined`) is taken from `kept`, so an old form that
+ * knows nothing of stays does not wipe them. Throws a ValidationError.
+ */
+export function checkedStay(input, kept = { moved_in: null, moved_out: null }) {
+  const read = field => {
+    const value = input?.[field];
+    if (value === undefined) return kept[field];
+    if (value === null || value === '') return null;
+    if (!isDay(value)) throw new ValidationError(field, 'error.member.stay_day');
+    return value;
+  };
+  const stay = { moved_in: read('moved_in'), moved_out: read('moved_out') };
+  if (stay.moved_in !== null && stay.moved_out !== null && stay.moved_out < stay.moved_in) throw new ValidationError('moved_out', 'error.member.stay_order');
+  return stay;
+}
 
 /**
  * An address as it is stored, or a ValidationError. A dot in the domain is
@@ -64,7 +87,7 @@ export function checkedEmail(email) {
   return address;
 }
 
-const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.role, m.version,
+const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.role, m.version, m.moved_in, m.moved_out,
                               (SELECT COUNT(*) FROM member_email e WHERE e.member_id = m.id) AS addresses
                          FROM member m WHERE m.household_id = ?`;
 
@@ -130,10 +153,10 @@ export function createMembers(db, { householdId }) {
   };
 
   /** What a person typed, checked, or a ValidationError for the first wrong field. */
-  function checkedInput(input) {
+  function checkedInput(input, kept) {
     const checked = validateMember(input);
     if (!checked.ok) throw new ValidationError(checked.field, checked.error);
-    return checked.value;
+    return { ...checked.value, ...checkedStay(input, kept) };
   }
 
   /** A role from a caller: one of ROLES, or a ValidationError. */
@@ -148,8 +171,8 @@ export function createMembers(db, { householdId }) {
     checkNameFree(value.name);
     const id = nextMemberId(db);
     db.run(
-      'INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      id, householdId, value.name, value.short, value.language, role, ctx.now.toISOString(),
+      'INSERT INTO member (id, household_id, name, short, language, role, moved_in, moved_out, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, householdId, value.name, value.short, value.language, role, value.moved_in, value.moved_out, ctx.now.toISOString(),
     );
     return id;
   }
@@ -240,20 +263,25 @@ export function createMembers(db, { householdId }) {
   }
 
   /**
-   * Changes name, short code and language. `version` is the one the caller
+   * Changes name, short code, language and stay (`moved_in`, `moved_out`: a
+   * day, or empty for none; a field left out stays as it is). `version` is the one the caller
    * read. A person changes their own row; changing another needs an administrator.
    */
   function update(memberId, input, ctx) {
     checkContext(ctx, db, householdId);
     if (memberId !== ctx.by) requireAdmin(db, householdId, ctx.by);
     const version = requireVersion(input);
-    const value = checkedInput(input);
     return db.transaction(() => {
       const before = get(memberId);
       checkVersion(before.version, version);
+      // Read after the stored row: a field left out keeps what is stored.
+      const value = checkedInput(input, before);
       checkShortFree(value.short, before.id);
       checkNameFree(value.name, before.id);
-      db.run('UPDATE member SET name = ?, short = ?, language = ?, version = version + 1 WHERE id = ? AND household_id = ?', value.name, value.short, value.language, before.id, householdId);
+      db.run(
+        'UPDATE member SET name = ?, short = ?, language = ?, moved_in = ?, moved_out = ?, version = version + 1 WHERE id = ? AND household_id = ?',
+        value.name, value.short, value.language, value.moved_in, value.moved_out, before.id, householdId,
+      );
       writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'update', before: snapshot(before), after: snapshot({ ...value, active: before.active, role: before.role }) });
       return get(before.id);
     });
@@ -315,6 +343,7 @@ export function createMembers(db, { householdId }) {
         OR EXISTS (SELECT 1 FROM carry WHERE member_id = ?1)
         OR EXISTS (SELECT 1 FROM expense WHERE paid_by = ?1 OR created_by = ?1)
         OR EXISTS (SELECT 1 FROM settlement WHERE from_member = ?1 OR to_member = ?1 OR created_by = ?1)
+        OR EXISTS (SELECT 1 FROM repeating WHERE paid_by = ?1 OR from_member = ?1 OR to_member = ?1 OR created_by = ?1)
         OR EXISTS (SELECT 1 FROM event_member WHERE member_id = ?1)
         OR EXISTS (SELECT 1 FROM event WHERE created_by = ?1)
         OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1) AND entity <> 'feed') AS used`,

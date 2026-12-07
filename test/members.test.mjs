@@ -13,7 +13,7 @@ const invite = (members, ctx, email, name, short, language = 'de') => members.in
 
 test('an invited member is found by its address in any letter case', () => withMembers((members, _db, ctx) => {
   const created = invite(members, ctx, 'Noah@Example.COM', 'Noah', 'NO');
-  assert.deepEqual(created, { id: 2, name: 'Noah', short: 'NO', language: 'de', active: 1, role: 'member', version: 1, addresses: 1 });
+  assert.deepEqual(created, { id: 2, name: 'Noah', short: 'NO', language: 'de', active: 1, role: 'member', version: 1, addresses: 1, moved_in: null, moved_out: null });
   for (const form of ['noah@example.com', 'NOAH@EXAMPLE.COM', ' Noah@example.com ']) assert.equal(members.findByEmail(form).id, 2, form);
   assert.equal(members.findByEmail('mara@example.com'), undefined);
   assert.equal(members.count(), 2);

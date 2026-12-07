@@ -155,7 +155,7 @@ test('an administrator invites, adds a second address, promotes, edits, deactiva
 
     const edited = note(await send('PUT', `/api/members/${nora.id}`, { name: 'Nora K', short: 'NK', language: 'de', version: row().version }));
     assert.equal(edited.status, 200);
-    assert.deepEqual(Object.keys(body(edited)).sort(), ['language', 'name', 'short', 'version']);
+    assert.deepEqual(Object.keys(body(edited)).sort(), ['language', 'moved_in', 'moved_out', 'name', 'short', 'version']);
 
     const stale = note(await send('POST', `/api/members/${nora.id}/active`, { active: false, version: 1 }));
     assert.equal(stale.status, 409);

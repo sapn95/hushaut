@@ -137,4 +137,19 @@ export default {
   'error.split.rest': 'One person has to take the rest.',
   'error.split.member': 'This person is no longer in the household. Choose someone else.',
   'error.ledger.month': 'The month is not valid. Choose a month from the list.',
+
+  // a period, and the repeating tag
+  'expenses.f_period': 'Covers a period',
+  'expenses.f_period_from': 'First day',
+  'expenses.f_period_to': 'Last day',
+  'expenses.f_period_hint': 'For bills such as electricity or insurance. Every day of the period carries the same part, and whoever is not in the household on a day pays nothing for it.',
+  'expenses.period_fixed_off': 'A fixed split has no period.',
+  'expenses.period_months': 'Per month',
+  'expenses.days_of': '{days} of {total} days',
+  'expenses.period_line': 'Period {from} to {to}',
+  'expenses.period_none': 'no period',
+  'expenses.d_period': 'Period',
+  'expenses.h_period': 'Period changed from {from} to {to}',
+  'expenses.d_repeating': 'Booked by a repeating entry.',
+  'expenses.d_repeating_link': 'View the entry',
 };

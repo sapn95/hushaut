@@ -8,15 +8,15 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'events']);
-  assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }]);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'repeating', 'events']);
+  assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
-  assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'created_by', 'created_at', 'deleted_at', 'shares']);
+  assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'period_from', 'period_to', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at', 'shares']);
   assert.deepEqual(data.expenses[1].split, { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } });
   assert.deepEqual(data.expenses[1].shares, [{ member: 1, amount: 2748 }, { member: 2, amount: 1832 }]);
-  assert.deepEqual(Object.keys(data.settlements[0]), ['id', 'from_member', 'to_member', 'amount', 'day', 'way', 'created_by', 'created_at', 'deleted_at']);
-  assert.deepEqual(data.settlements[0], { id: payment.id, from_member: 2, to_member: 1, amount: 800, day: '2026-12-05', way: 'twint', created_by: 2, created_at: NOW.toISOString(), deleted_at: null });
+  assert.deepEqual(Object.keys(data.settlements[0]), ['id', 'from_member', 'to_member', 'amount', 'day', 'way', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at']);
+  assert.deepEqual(data.settlements[0], { id: payment.id, from_member: 2, to_member: 1, amount: 800, day: '2026-12-05', way: 'twint', repeating_id: null, due_day: null, created_by: 2, created_at: NOW.toISOString(), deleted_at: null });
   assert.deepEqual(JSON.parse(JSON.stringify(data)), data, 'plain data that survives JSON');
 }));
 
@@ -55,10 +55,11 @@ test('deleted bookings are left out, unless asked for, and then they say so', ()
 test('the export of an empty household is empty lists and an empty start', () => withLedger(({ stores }) => {
   assert.deepEqual(stores.exporter.data(), {
     household: { name: 'Home' },
-    members: [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }],
+    members: [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null }],
     start: { start_month: '2026-12', balances: [] },
     expenses: [],
     settlements: [],
+    repeating: [],
     events: [],
   });
 }));

@@ -32,7 +32,7 @@ test('create books an expense with its shares, the split as stored, and one hist
   assert.equal(result.created, true);
   assert.deepEqual(result.expense, {
     id: 1, amount: 2315, purpose: 'Example_Migros', day: '2026-12-03', category: 'groceries', paid_by: 2,
-    split: { mode: 'equal', members: [1, 2] }, version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null,
+    split: { mode: 'equal', members: [1, 2] }, period: null, repeating_id: null, due_day: null, version: 1, created_by: 2, created_at: NOW.toISOString(), deleted_at: null,
     shares: [{ member: 1, amount: 1157 }, { member: 2, amount: 1158 }],
   });
   assert.equal(db.get('SELECT split FROM expense').split, '{"mode":"equal","members":[1,2]}', 'stored in its clean form');

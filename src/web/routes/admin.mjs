@@ -67,9 +67,9 @@ export const routes = [
     path: '/api/members/invite',
     admin: true,
     handler: ctx => {
-      // Only these five fields go to the store: a body with more is not passed on.
-      const { email, name, short, language, role } = ctx.body;
-      const invited = ctx.stores.members.invite({ email, name, short, language, role }, by(ctx));
+      // Only these six fields go to the store: a body with more is not passed on.
+      const { email, name, short, language, role, moved_in: movedIn } = ctx.body;
+      const invited = ctx.stores.members.invite({ email, name, short, language, role, moved_in: movedIn }, by(ctx));
       return json(201, { id: invited.id, name: invited.name, short: invited.short, language: invited.language, role: invited.role });
     },
   },
@@ -102,9 +102,10 @@ export const routes = [
     path: '/api/members/:id',
     admin: true,
     handler: ctx => {
-      const { name, short, language, version } = ctx.body;
-      const updated = ctx.stores.members.update(ctx.params.id, { name, short, language, version }, by(ctx));
-      return json(200, { name: updated.name, short: updated.short, language: updated.language, version: updated.version });
+      // A stay left out of the body stays as it is stored: the store reads `undefined` as "keep".
+      const { name, short, language, version, moved_in: movedIn, moved_out: movedOut } = ctx.body;
+      const updated = ctx.stores.members.update(ctx.params.id, { name, short, language, version, moved_in: movedIn, moved_out: movedOut }, by(ctx));
+      return json(200, { name: updated.name, short: updated.short, language: updated.language, version: updated.version, moved_in: updated.moved_in, moved_out: updated.moved_out });
     },
   },
   {

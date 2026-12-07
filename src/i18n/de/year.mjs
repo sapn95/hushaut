@@ -1,0 +1,22 @@
+// The year view: per person and month, what is owed and what is paid.
+export default {
+  'year.title': 'Jahresansicht',
+  'year.intro': 'Pro Person und Monat: was jemand trägt, was jemand bezahlt hat und was ausgeglichen wurde. Die Monate, die noch kommen, sind vorausgerechnet aus den wiederkehrenden Einträgen und den Zeiträumen.',
+  'year.prev': 'Vorheriges Jahr',
+  'year.next': 'Nächstes Jahr',
+  'year.caption': 'Jahresansicht {year}',
+  'year.scroll_label': 'Tabelle der Monate, mit den Pfeiltasten seitlich zu scrollen',
+  'year.col_month': 'Monat',
+  'year.owed': 'Geschuldet',
+  'year.paid': 'Bezahlt',
+  'year.transfers': 'Ausgleich',
+  'year.sent': 'gesendet {amount}',
+  'year.received': 'erhalten {amount}',
+  'year.status_past': 'Vergangen',
+  'year.status_current': 'Dieser Monat',
+  'year.status_future': 'Vorausgerechnet',
+  'year.planned_word': 'vorausgerechnet',
+  'year.legend': 'Gestrichelt und getönt: ein Monat, der noch kommt. Ein Stern: noch nicht gebucht, vorausgerechnet aus einem wiederkehrenden Eintrag.',
+  'year.total': 'Total {year}',
+  'year.repeating_link': 'Wiederkehrende Einträge',
+};

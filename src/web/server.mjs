@@ -410,7 +410,7 @@ export function createApp(deps) {
     // household handler gets the bound stores and never the address: only a
     // handler of a route without a household can read it.
     const language = languageForFailure();
-    const common = { req, language, params, query, body, now: now(), version, timeZone, signOut: Boolean(verify), t: (key, values) => t(language, key, values) };
+    const common = { req, language, params, query, body, now: now(), version, timeZone, log, signOut: Boolean(verify), t: (key, values) => t(language, key, values) };
     const context = inside
       ? { ...common, member: inside.member, household: inside.household, base, memberships: mine, stores: stores.forHousehold(inside.household.id), nav: inside.nav }
       : { ...common, email: who.email, founder, memberships: mine, hint: hintFrom(req.headers.cookie), stores, nav };

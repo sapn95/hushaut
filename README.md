@@ -7,7 +7,8 @@ it has no runtime dependency.
 
 ## State
 
-0.3.0 adds households and user administration. The app works in a phone
+0.5.0 adds the expense period, repeating entries and the year view, 0.4.0 the
+calendar and 0.3.0 households and user administration. The app works in a phone
 browser, as an installed app, and in a desktop browser.
 
 - Households: one installation holds several, each with its own people,
@@ -33,20 +34,35 @@ browser, as an installed app, and in a desktop browser.
   person can make a private link and subscribe to the calendar in Google
   Calendar, Outlook or on a phone (see below).
 
+- Expense period (0.5.0): an expense can cover a span of days, such as an
+  electricity bill or an insurance. Each day of the period carries the same
+  part of the amount, and each day is shared by the people who lived in the
+  household on it. Administration holds the day a person moved in and the day
+  they moved out. The form shows what the period means per month, and the
+  month views count only the days of that month.
+- Repeating entries (0.5.0, More, Repeating entries): the rent as a repeating
+  expense and a flatmate's standing order as a repeating settlement. An entry
+  has a first day, an optional last day and a day of the month, repeats every
+  1, 2, 3, 4, 6 or 12 months, and can be paused, resumed and ended. The app
+  books what is due by itself: at start, every hour, and right after you save
+  an entry. The booked rows are ordinary expenses and settlements with a link
+  back to their entry, and a due day is never booked twice, also not after
+  downtime. Reading a page books nothing. Once a due day is booked, the
+  schedule of the entry is locked: end it and make a new one.
+- Year view (0.5.0, More, Year view): per person and month of a year, what is
+  owed, what is paid and what was settled. The months still to come are
+  projected from the repeating entries and the period expenses, and they look
+  different (tinted, dashed, a star on every amount that no booking backs yet).
+
 Amounts are whole Rappen, shown as CHF. The app has one currency.
 
 Planned, each release usable on its own:
 
 1. Shopping list, then the same without network.
-2. Fixed costs, the month close, moving out.
+2. The month close and moving out.
 3. Receipt photos and the QR bill.
 4. Chores, waste collection and Web Push.
 5. An MCP server.
-
-The expense period comes after 0.3.0: an expense that covers a span of days,
-split by who lived in the household on each day, never spread over months. Its
-arithmetic is already in `public/lib/period.js` and `public/lib/split.js`, but
-no form, store or page uses it yet.
 
 The calendar feed is a link per person: Calendar, Subscribe makes it.
 The link looks like `https://<host>/cal/<43 characters>.ics`. It is shown once,

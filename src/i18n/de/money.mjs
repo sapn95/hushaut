@@ -68,6 +68,8 @@ export default {
   'export.col_amount': 'Betrag CHF',
   'export.col_split': 'Aufteilung',
   'export.col_share': 'Anteil {name} CHF',
+  'export.col_period_from': 'Zeitraum von',
+  'export.col_period_to': 'Zeitraum bis',
   'export.col_from': 'Von',
   'export.col_to': 'An',
   'export.col_way': 'Weg',

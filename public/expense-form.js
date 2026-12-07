@@ -6,7 +6,9 @@
 import { go } from './lib/api.js';
 import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, showBanner } from './lib/form.js';
 import { formatAmount, parseAmount } from './lib/money.js';
-import { computeShares } from './lib/split.js';
+import { normalizePeriod, periodDays } from './lib/period.js';
+import { readSchedule, scheduleProblems } from './lib/schedule.js';
+import { computeShares, spreadShares } from './lib/split.js';
 
 const MODES = ['equal', 'percent', 'fixed'];
 
@@ -22,6 +24,11 @@ const two = ids.length === 2;
 // An edit of a fixed split keeps the person who took the rest.
 const storedRest = form?.dataset.rest ? Number(form.dataset.rest) : null;
 let mode = box?.dataset.mode;
+// A repeating expense has a schedule where a booking has a day and a period.
+const repeating = Boolean(form?.dataset.repeating);
+// The stays of the members, written by the server: they weigh the days of a period.
+const stays = form?.dataset.stays ? JSON.parse(form.dataset.stays) : {};
+const periodBox = form ? byId('period-on') : null;
 
 const nameOf = id => byId(`row-${id}`).dataset.name;
 
@@ -58,21 +65,87 @@ function readSplit(chosen, paidBy) {
   return { mode: 'equal', members: chosen };
 }
 
+/** Whether the form asks for a period: the box is ticked, and the split is not fixed, which has none. */
+const periodOn = () => Boolean(periodBox) && periodBox.checked && mode !== 'fixed';
+
 /** What the form sends, as it stands. */
 function collect() {
   const paidBy = Number(byId('paid_by').value);
-  return {
+  const body = {
     amount: parseAmount(byId('amount').value),
     purpose: byId('purpose').value,
-    day: byId('day').value,
     category: byId('category').value,
     paid_by: paidBy,
     split: readSplit(participants(), paidBy),
   };
+  if (repeating) return { ...body, ...readSchedule(byId) };
+  return { ...body, day: byId('day').value, period: periodOn() ? { from: byId('period_from').value, to: byId('period_to').value } : null };
+}
+
+/** The text for a refusal of the period. */
+function periodText(key) {
+  const text = form.dataset;
+  if (key === 'error.period.incomplete') return text.msgPeriodIncomplete;
+  if (key === 'error.period.order') return text.msgPeriodOrder;
+  if (key === 'error.period.long') return text.msgPeriodLong;
+  return text.msgPeriodDay;
+}
+
+/**
+ * What the period of a body is: `{ period }` (null for none), or `{ key }`
+ * for one that cannot be used. With the box ticked and both days empty the
+ * person has not typed yet, which the preview waits for and Save refuses.
+ */
+function readPeriod(body) {
+  if (!body.period) return { period: null };
+  if (body.period.from === '' && body.period.to === '') return { period: null, empty: true };
+  const checked = normalizePeriod(body.period);
+  return checked.ok ? { period: checked.period } : { key: checked.key };
+}
+
+/** Shows the refusal of the period under its fields, or takes it away. */
+function periodWarn(text) {
+  const slot = byId('period-error');
+  if (!slot) return;
+  slot.textContent = text ?? '';
+  slot.hidden = !text;
+}
+
+/** The label of a month `YYYY-MM` in the person's language. */
+const monthLabel = month => new Intl.DateTimeFormat(form.dataset.lang, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-15T12:00:00Z`));
+
+/** The table of what a period means per month: one line a month, and each person's part of it. */
+function showMonths(spread) {
+  const list = byId('period-months-list');
+  if (!list) return;
+  list.textContent = '';
+  for (const { month } of spread[0]?.months ?? []) {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'month-name';
+    name.textContent = monthLabel(month);
+    item.append(name);
+    for (const { member, months } of spread) {
+      const part = document.createElement('span');
+      part.textContent = `${nameOf(member)} ${formatAmount(months.find(m => m.month === month).amount)}`;
+      item.append(part);
+    }
+    list.append(item);
+  }
+  byId('period-months').hidden = false;
+}
+
+/** Shows the group of the period as the box and the split allow: fields only when ticked, a note when the split is fixed. */
+function syncPeriod() {
+  if (!periodBox) return;
+  periodBox.disabled = mode === 'fixed';
+  byId('period-fixed-off').hidden = mode !== 'fixed';
+  byId('period-fields').hidden = !periodOn();
 }
 
 /** The row controls that depend on who takes part and who takes the rest. */
 function syncRows() {
+  syncPeriod();
   const chosen = participants();
   const rest = mode === 'fixed' ? restOf(chosen, Number(byId('paid_by').value)) : null;
   for (const id of ids) {
@@ -115,10 +188,25 @@ function render() {
     byId(`rest-${id}`).textContent = '\u2013';
   }
   byId('owes-none').hidden = true;
+  for (const id of ids) {
+    const days = byId(`days-${id}`);
+    if (days) days.hidden = true;
+  }
+  const list = byId('period-months');
+  if (list) list.hidden = true;
+  periodWarn(null);
+  const when = readPeriod(body);
+  // A period that cannot be read has no preview: the shares would be a guess. Nothing is said before a day is typed.
+  if (when.key) {
+    periodWarn(periodText(when.key));
+    byId('preview-hint').hidden = false;
+    return;
+  }
+  const { period } = when;
   const hasAmount = Number.isSafeInteger(body.amount) && body.amount > 0;
   byId('preview-hint').hidden = hasAmount;
   if (!hasAmount) return;
-  const result = computeShares({ amount: body.amount, paidBy: body.paid_by, split: body.split });
+  const result = computeShares({ amount: body.amount, paidBy: body.paid_by, split: body.split, period, stays });
   if (!result.ok) {
     warn(warning(result.key));
     return;
@@ -128,6 +216,15 @@ function render() {
   for (const id of chosen) {
     byId(`preview-${id}`).hidden = false;
     byId(`share-${id}`).textContent = formatAmount(amountOf.get(id));
+    const days = byId(`days-${id}`);
+    if (period && days) {
+      days.textContent = fill(text.tDaysOf, { days: result.shares.find(s => s.member === id).days, total: periodDays(period) });
+      days.hidden = false;
+    }
+  }
+  if (period) {
+    const cut = spreadShares({ paidBy: body.paid_by, split: body.split, period, stays, shares: result.shares });
+    if (cut.ok) showMonths(cut.spread);
   }
   if (mode === 'fixed') {
     const rest = restOf(chosen, body.paid_by);
@@ -186,12 +283,17 @@ function problems(body) {
   if (!Number.isSafeInteger(body.amount) || body.amount <= 0) found.push(['amount', text.msgAmount]);
   if (body.purpose.trim() === '') found.push(['purpose', text.msgPurpose]);
   if (!ids.includes(body.paid_by)) found.push(['paid_by', text.msgPaidBy]);
-  if (body.day === '') found.push(['day', text.msgDay]);
+  if (!repeating && body.day === '') found.push(['day', text.msgDay]);
   if (body.category === '') found.push(['category', text.msgCategory]);
+  if (repeating) found.push(...scheduleProblems(body, text));
+  // A ticked box with no days is a mistake the server would swallow as "no period", so it is refused here.
+  const when = readPeriod(body);
+  if (when.empty) found.push(['period', text.msgPeriodIncomplete]);
+  else if (when.key) found.push(['period', periodText(when.key)]);
   // With no amount yet the shares cannot be worked out: only "nobody" is known.
   if (body.split.members.length === 0) found.push(['split', text.msgMembers]);
   else if (Number.isSafeInteger(body.amount) && body.amount > 0) {
-    const result = computeShares({ amount: body.amount, paidBy: body.paid_by, split: body.split });
+    const result = computeShares({ amount: body.amount, paidBy: body.paid_by, split: body.split, period: when.period ?? null, stays });
     if (!result.ok) found.push(['split', warning(result.key)]);
   }
   return found;
@@ -209,10 +311,16 @@ async function submitForm() {
   }
   if (editing) body.version = Number(form.dataset.version);
   else body.client_id = clientId(form);
-  const result = await send(form, editing ? 'PUT' : 'POST', editing ? `/api/expenses/${editing}` : '/api/expenses', body);
+  if (repeating) body.kind = 'expense';
+  const api = repeating ? '/api/repeating' : '/api/expenses';
+  const result = await send(form, editing ? 'PUT' : 'POST', editing ? `${api}/${editing}` : api, body);
   if (result.busy) return;
   if (result.status === 200 || result.status === 201) {
     resetClientId(form);
+    if (repeating) {
+      go(Number.isSafeInteger(result.data?.id) ? `/repeating/${result.data.id}?saved=1` : '/repeating?saved=1');
+      return;
+    }
     const month = typeof result.data?.day === 'string' ? result.data.day.slice(0, 7) : null;
     // The flag makes the target page say that the save arrived.
     go(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
@@ -247,6 +355,10 @@ if (form) {
     render();
   });
   byId('amount').addEventListener('input', render);
+  if (periodBox) {
+    periodBox.addEventListener('input', update);
+    for (const name of ['period_from', 'period_to']) byId(name).addEventListener('input', render);
+  }
   byId('paid_by').addEventListener('input', update);
   for (const m of MODES) byId(`mode-${m}`).addEventListener('click', () => chooseMode(m));
   form.addEventListener('submit', event => {
