@@ -57,7 +57,10 @@ function eventLines(event, stamp) {
     // DTEND is exclusive: an entry for one day ends on the next.
     lines.push(`DTSTART;VALUE=DATE:${dateValue(event.start)}`, `DTEND;VALUE=DATE:${dateValue(event.end)}`);
   } else {
-    lines.push(`DTSTART:${utcValue(event.start)}`, `DTEND:${utcValue(event.end)}`);
+    lines.push(`DTSTART:${utcValue(event.start)}`);
+    // A timed entry without a length has no DTEND: equal to DTSTART it is
+    // what RFC 5545 means by none, and some clients draw it as an error.
+    if (event.end > event.start) lines.push(`DTEND:${utcValue(event.end)}`);
   }
   lines.push(`SUMMARY:${escapeText(event.summary)}`);
   // Both are optional. A SEQUENCE that rises with an edit is what makes a

@@ -157,6 +157,16 @@ test('a restore drops a concerned person who has gone inactive meanwhile, and th
   assert.deepEqual([restore.before.members, restore.after.members], [[1, 2], [1]]);
 }));
 
+test('a restore keeps the people when all of them have gone inactive, so the event does not turn into everybody\'s', () => withLedger(ctx => {
+  const { stores } = ctx;
+  create(ctx, { members: [2] });
+  stores.events.remove(1, { version: 1 }, ctx.ctx(1));
+  stores.members.setActive(2, { active: false, version: 1 }, ctx.ctx(1));
+  const back = stores.events.restore(1, { version: 2 }, ctx.ctx(1));
+  assert.deepEqual(back.members, [2]);
+  assert.deepEqual(stores.events.occurrences({ from: '2027-01-07', to: '2027-01-07', member: 1 }), [], 'Luca does not get an event meant for Mara');
+}));
+
 test('empty members mean everybody, so a person who joins later sees the event', () => withLedger(ctx => {
   const { stores, db } = ctx;
   create(ctx, { members: [] });
@@ -246,6 +256,15 @@ test('occurrences refuse a bad or a too wide window, and a recurrence that ended
   assert.equal(stores.events.occurrences({ from: '2027-01-21', to: '2027-01-21' }).length, 1);
 }));
 
+test('the last occurrence of a series that ended before the window still counts when it reaches into it', () => withLedger(ctx => {
+  const { stores } = ctx;
+  // Three days from the 7th; the series ends on the 7th, and the one occurrence runs to the 9th.
+  create(ctx, { start_time: null, end_time: null, end_day: '2027-01-09', recur_until: '2027-01-07' });
+  assert.equal(stores.events.occurrences({ from: '2027-01-08', to: '2027-01-08' }).length, 1);
+  assert.equal(stores.events.occurrences({ from: '2027-01-09', to: '2027-01-09' }).length, 1);
+  assert.deepEqual(stores.events.occurrences({ from: '2027-01-10', to: '2027-01-12' }), []);
+}));
+
 test('listEvents holds live events with their people; the export holds deleted ones only on request', () => withLedger(ctx => {
   const { stores } = ctx;
   create(ctx, { members: [2, 1] });
@@ -289,9 +308,12 @@ test('the database refuses a cross-household row in event, event_member and cal_
   assert.doesNotThrow(() => db.run(insert(1, 1)));
   assert.match(run('UPDATE event SET household_id = 2 WHERE id = 1'), /event author is in another household/);
   assert.match(run(`UPDATE event SET created_by = ${other.member} WHERE id = 1`), /event author is in another household/);
-  assert.match(run(`INSERT INTO event_member (event_id, member_id) VALUES (2, ${other.member})`), /event concerns a member of another household/);
-  db.run('INSERT INTO event_member (event_id, member_id) VALUES (2, 2)');
+  assert.match(run(`INSERT INTO event_member (household_id, event_id, member_id) VALUES (1, 2, ${other.member})`), /event concerns a member of another household/);
+  assert.match(run(`INSERT INTO event_member (household_id, event_id, member_id) VALUES (${other.household}, 2, 2)`), /event concerns a member of another household/);
+  assert.match(run(`INSERT INTO event_member (household_id, event_id, member_id) VALUES (${other.household}, 2, ${other.member})`), /event concerns a member of another household/);
+  db.run('INSERT INTO event_member (household_id, event_id, member_id) VALUES (1, 2, 2)');
   assert.match(run(`UPDATE event_member SET member_id = ${other.member} WHERE event_id = 2`), /event concerns a member of another household/);
+  assert.match(run(`UPDATE event_member SET household_id = ${other.household} WHERE event_id = 2`), /event concerns a member of another household/);
   assert.match(run(`INSERT INTO cal_feed (household_id, member_id, token_hash, created_at) VALUES (1, ${other.member}, 'h', 'now')`), /feed is for a member of another household/);
   db.run("INSERT INTO cal_feed (household_id, member_id, token_hash, created_at) VALUES (1, 1, 'h1', 'now')");
   assert.match(run(`UPDATE cal_feed SET member_id = ${other.member} WHERE member_id = 1`), /feed is for a member of another household/);

@@ -362,6 +362,7 @@ export const MIGRATIONS = [
       -- Who an event concerns. No row at all means everybody, so a member who
       -- joins later sees the event too.
       CREATE TABLE event_member (
+        household_id INTEGER NOT NULL REFERENCES household(id),
         event_id INTEGER NOT NULL REFERENCES event(id),
         member_id INTEGER NOT NULL REFERENCES member(id),
         PRIMARY KEY (event_id, member_id)
@@ -391,12 +392,12 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'event author is in another household'); END;
 
       CREATE TRIGGER event_member_household_insert BEFORE INSERT ON event_member
-      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
-           IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+        OR NEW.household_id IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
       BEGIN SELECT RAISE(ABORT, 'event concerns a member of another household'); END;
-      CREATE TRIGGER event_member_household_update BEFORE UPDATE OF event_id, member_id ON event_member
-      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
-           IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      CREATE TRIGGER event_member_household_update BEFORE UPDATE OF household_id, event_id, member_id ON event_member
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+        OR NEW.household_id IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
       BEGIN SELECT RAISE(ABORT, 'event concerns a member of another household'); END;
 
       CREATE TRIGGER cal_feed_household_insert BEFORE INSERT ON cal_feed
