@@ -59,7 +59,11 @@ export function dueDays(entry, from, to) {
   // Jump to the last due month that is not after the month of `lo`, so that a
   // year view of 2030 for an entry from 2026 does not walk four years.
   const behind = Math.max(0, monthIndex(lo.slice(0, 7)) - monthIndex(anchor));
-  for (let month = addMonths(anchor, Math.floor(behind / step) * step); month <= hi.slice(0, 7); month = addMonths(month, step)) {
+  // Counted in months, not compared as text: past 9999-12 the text "10000-01"
+  // sorts before "9999-12" and the walk would never end.
+  const end = monthIndex(hi.slice(0, 7));
+  for (let offset = Math.floor(behind / step) * step; monthIndex(anchor) + offset <= end; offset += step) {
+    const month = addMonths(anchor, offset);
     const day = dayInMonth(month, entry.day_of_month);
     if (day >= lo && day <= hi) out.push(day);
   }

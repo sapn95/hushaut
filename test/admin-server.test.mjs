@@ -124,6 +124,19 @@ test('the administration calls of a stranger are 404 and change nothing', () =>
     assert.equal(db.get('SELECT total_changes() AS n').n, writes);
   }));
 
+test('an administrator adds a person with a stay and the answer returns it', () =>
+  withApp(async ({ call, stores }) => {
+    const s = seed(stores);
+    const res = await call(`/h/${s.a}/api/members/add`, { method: 'POST', ...as(LUCA), body: { name: 'Olga', short: 'OL', language: 'de', moved_in: '2026-01-05', moved_out: '2026-06-30' } });
+    assert.equal(res.status, 201);
+    const added = body(res);
+    assert.deepEqual([added.moved_in, added.moved_out], ['2026-01-05', '2026-06-30']);
+    const stored = s.first.members.get(added.id);
+    assert.deepEqual([stored.moved_in, stored.moved_out], ['2026-01-05', '2026-06-30']);
+    const plain = body(await call(`/h/${s.a}/api/members/add`, { method: 'POST', ...as(LUCA), body: { name: 'Pia', short: 'PI', language: 'de' } }));
+    assert.deepEqual([plain.moved_in, plain.moved_out], [null, null], 'no stay stays unset');
+  }));
+
 test('an administrator invites, adds a second address, promotes, edits, deactivates, reactivates and renames: no answer holds an address', () =>
   withApp(async ({ call, stores, lines }) => {
     const s = seed(stores);

@@ -175,6 +175,11 @@ test('monthTotals: total, who paid, and by category, live expenses of that month
   }
 }));
 
+test('monthTotals: a period that reaches the last supported month is counted there', () => withLedger(({ stores, expense }) => {
+  expense({ amount: 3100, day: '2026-12-04', category: 'other', period: { from: '9999-12-01', to: '9999-12-31' } });
+  assert.equal(stores.ledger.monthTotals('9999-12').total, 3100);
+}));
+
 test('monthTotals: categories of the same amount are ordered by name, and a member who left is listed only if they paid', () => withLedger(({ stores, db, ctx, expense }) => {
   expense({ amount: 100, category: 'other' });
   expense({ amount: 100, category: 'household' });

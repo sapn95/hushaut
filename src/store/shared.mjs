@@ -54,6 +54,8 @@ export const isMonth = value => typeof value === 'string' && /^[2-9][0-9]{3}-(?:
 /** The first day of the month after `month`. */
 export function nextMonthStart(month) {
   const [year, number] = month.split('-').map(Number);
+  // December 9999 has no next month: month 13 sorts after every real day as text, where "10000-01-01" would sort before.
+  if (year === 9999 && number === 12) return '9999-13-01';
   return number === 12 ? `${year + 1}-01-01` : `${String(year).padStart(4, '0')}-${String(number + 1).padStart(2, '0')}-01`;
 }
 

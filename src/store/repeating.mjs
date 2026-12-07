@@ -55,7 +55,9 @@ export function createRepeating(db, { householdId, timeZone }) {
     let next = null;
     if (!entry.paused) {
       const lo = earliest(entry);
-      next = dueDays(entry, lo, `${addMonths(lo.slice(0, 7), 25)}-28`).find(day => !booked.includes(day)) ?? null;
+      // The search window ends at the last supported day, not in year 10000, which does not read as a day.
+      const far = addMonths(lo.slice(0, 7), 25);
+      next = dueDays(entry, lo, far.length > 7 ? '9999-12-31' : `${far}-28`).find(day => !booked.includes(day)) ?? null;
     }
     return { ...entry, booked: booked.length, next_due: next };
   }
@@ -119,14 +121,17 @@ export function createRepeating(db, { householdId, timeZone }) {
    * Books the due days of one entry that are on or before `upTo`, and have no
    * row yet. The caller is inside a transaction and has checked that the
    * entry is not paused. A due day whose people are not active any more is
-   * reported in `blocked` and tried again next time. Returns `{ booked, blocked }`.
+   * reported in `blocked` and tried again next time. An ended entry is the
+   * exception: what was due up to the day it was ended was reported then, and
+   * is not booked later, when the person comes back. Returns `{ booked, blocked }`.
    */
   function bookEntry(entry, upTo, ctx) {
     const booked = [];
     const blocked = [];
     const have = new Set(bookedDays(entry));
+    const endedOn = entry.ended_at ? todayIn(new Date(entry.ended_at), timeZone) : null;
     for (const day of dueDays(entry, earliest(entry), upTo)) {
-      if (have.has(day)) continue;
+      if (have.has(day) || (endedOn && day <= endedOn)) continue;
       if (entry.kind === 'expense') {
         const split = entry.split;
         const problem = !isActiveMember(db, householdId, entry.paid_by) ? 'error.expense.paid_by'
@@ -258,6 +263,8 @@ export function createRepeating(db, { householdId, timeZone }) {
   /**
    * Stops booking and projecting. What fell due up to today is booked first, so
    * a due day from before the pause is not lost. `input` is `{ version }`.
+   * Returns the entry with `blocked`, the due days that could not be booked
+   * (an inactive person): `resume` drops them, so the caller is told.
    */
   function pause(id, input, ctx) {
     checkContext(ctx, db, householdId);
@@ -266,10 +273,10 @@ export function createRepeating(db, { householdId, timeZone }) {
     return db.transaction(() => {
       const stored = guard(id, version);
       if (stored.paused) throw new ConflictError('id', 'error.repeat.paused');
-      bookEntry(stored, todayIn(ctx.now, timeZone), ctx);
+      const { blocked } = bookEntry(stored, todayIn(ctx.now, timeZone), ctx);
       db.run('UPDATE repeating SET paused = 1, version = version + 1 WHERE id = ? AND household_id = ?', id, householdId);
       writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'pause', before: stored, after: load(id) });
-      return get(id);
+      return { ...get(id), blocked };
     });
   }
 

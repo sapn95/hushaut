@@ -34,6 +34,10 @@ test('an entry is made, read back with its counts and its next due day, and the 
   assert.equal('client_id' in entry, false, 'the retry key stays inside');
 }));
 
+test('next_due is found in the last supported month, where the search window would pass year 9999', () => withLedger(env => {
+  assert.equal(make(env, { ...RENT, first_day: '9999-12-28' }).entry.next_due, '9999-12-28');
+}));
+
 test('a repeat of the client id by the same member returns the entry and writes nothing', () => withLedger(env => {
   const input = { client_id: clientId(), ...RENT };
   const first = env.stores.repeating.create(input, env.ctx(1));
@@ -295,6 +299,19 @@ test('a due day whose people are not active is reported as blocked, and booked w
   assert.deepEqual(env.stores.repeating.bookDue(system('2027-01-26')).blocked.map(b => b.key), ['error.expense.paid_by', 'error.settlement.from_member']);
 }));
 
+test('an ended entry does not book a day later that ending reported as blocked, and pause reports it too', () => withLedger(env => {
+  make(env, RENT);
+  make(env, RENT);
+  env.db.run('UPDATE member SET active = 0 WHERE id = 2');
+  const ended = env.stores.repeating.end(1, { version: 1 }, env.ctx(1));
+  assert.deepEqual(ended.blocked, [{ entry: 1, due_day: '2026-12-01', key: 'error.split.member' }]);
+  const paused = env.stores.repeating.pause(2, { version: 1 }, env.ctx(1));
+  assert.deepEqual(paused.blocked, [{ entry: 2, due_day: '2026-12-01', key: 'error.split.member' }]);
+  env.db.run('UPDATE member SET active = 1 WHERE id = 2');
+  assert.deepEqual(env.stores.repeating.bookDue(system('2026-12-06')), { booked: [], blocked: [] }, 'nothing for the ended entry, nothing for the paused one');
+  assert.equal(count(env.db, 'expense'), 0);
+}));
+
 test('an entry may keep a person who has left, an edit does not pull anybody in', () => withLedger(env => {
   make(env, RENT);
   env.db.run('UPDATE member SET active = 0 WHERE id = 2');
@@ -314,6 +331,12 @@ test('a member who is named by an entry cannot be removed', () => withLedger(env
   make(env, { ...RENT, paid_by: 3, split: { mode: 'equal', members: [1, 3] } });
   const err = thrown(() => env.stores.members.remove(3, env.ctx(1)));
   assert.equal(err.key, 'error.member.has_bookings');
+}));
+
+test('a member who is only in the split of an entry cannot be removed either', () => withLedger(env => {
+  env.stores.members.add({ name: 'Noah', short: 'NO', language: 'de' }, env.ctx(1));
+  make(env, { ...RENT, split: { mode: 'equal', members: [1, 2, 3] } });
+  assert.equal(thrown(() => env.stores.members.remove(3, env.ctx(1))).key, 'error.member.has_bookings');
 }));
 
 test('catchUp books for every household, as the system, and one that fails does not stop the others', () => withLedger(env => {
