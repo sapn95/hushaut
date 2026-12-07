@@ -12,17 +12,23 @@ const live = () => document.getElementById('cal-live');
 /** Goes to `href` the way the link would have. */
 const follow = href => location.assign(href);
 
+// Two quick clicks start two requests. Only the answer to the last click may
+// change the page or navigate, or an older answer would undo the newer choice.
+let latest = 0;
+
 async function show(href, key) {
+  const mine = ++latest;
   try {
     const res = await fetch(href, { credentials: 'same-origin', headers: { 'x-requested-with': 'XMLHttpRequest' } });
     if (!res.ok) throw new Error('not ok');
     const next = new DOMParser().parseFromString(await res.text(), 'text/html').getElementById('cal-live');
     if (!next) throw new Error('not the calendar');
+    if (mine !== latest) return;
     live().replaceChildren(...[...next.childNodes].map(node => document.importNode(node, true)));
     history.replaceState(null, '', href);
     live().querySelector(`[data-filter="${key}"]`)?.focus();
   } catch {
-    follow(href);
+    if (mine === latest) follow(href);
   }
 }
 
