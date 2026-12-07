@@ -25,6 +25,11 @@ configMapGenerator:
       - CF_ACCESS_AUD=replace-with-the-application-audience-tag
       # The addresses that may start a household. Everybody else is invited from the administration page.
       - ALLOWED_EMAILS=luca@example.com,mara@example.com
+      # Off by default. With 1 the server asks Cloudflare Access once a day per
+      # member for the picture of the sign-in account and fetches it from
+      # Google or GitHub, nowhere else (see "The picture of the sign-in
+      # account" in the README). Read that section before turning it on.
+      # - SIGNIN_PICTURE=1
       - DUMP_ENDPOINT=https://0123456789abcdef.r2.cloudflarestorage.example
       - DUMP_BUCKET=hushaut-backup
 images:

@@ -8,6 +8,7 @@ export default {
   'expenses.categories': 'Category',
   'expenses.all': 'All',
   'expenses.cat_groceries': 'Groceries',
+  'expenses.cat_drinks': 'Drinks',
   'expenses.cat_household': 'Household',
   'expenses.cat_fixed': 'Fixed costs',
   'expenses.cat_going_out': 'Going out',

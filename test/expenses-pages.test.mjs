@@ -87,7 +87,7 @@ test('every category the store has a text in both languages', () => {
     assert.ok(de[`expenses.cat_${category}`] && en[`expenses.cat_${category}`], category);
     assert.notEqual(categoryText('de', category), `expenses.cat_${category}`);
   }
-  assert.equal(CATEGORIES.length, 5);
+  assert.equal(CATEGORIES.length, 6);
   assert.equal(categoryText('de', 'invented'), 'expenses.cat_invented', 'a gap stays visible');
 });
 

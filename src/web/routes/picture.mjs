@@ -3,6 +3,7 @@
 // - GET    /members/:id/picture     the picture, for any member of the household
 // - PUT    /api/picture             the picture of the person asking
 // - DELETE /api/picture             remove their own
+// - PUT    /api/picture/signin      switch the sign-in picture on or off for the person asking
 // - DELETE /api/members/:id/picture an administrator removes anybody's
 //
 // The browser scales the picture to 256 pixels and sends it as base64 in a
@@ -59,6 +60,12 @@ export const routes = [
     method: 'DELETE',
     path: '/api/picture',
     handler: ctx => json(200, { removed: ctx.stores.pictures.remove(ctx.member.id, by(ctx)).removed }),
+  },
+  {
+    // The switch of the option's picture (SIGNIN_PICTURE). It is harmless while the option is off: nothing is fetched then.
+    method: 'PUT',
+    path: '/api/picture/signin',
+    handler: ctx => json(200, ctx.stores.pictures.useSignIn(ctx.member.id, ctx.body.enabled, by(ctx))),
   },
   {
     method: 'DELETE',

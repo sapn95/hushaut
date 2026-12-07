@@ -4,6 +4,7 @@
 // household before it calls `createHousehold`.
 import { monthOf, todayIn, cleanText, nextMemberId, writeOp } from './shared.mjs';
 import { ValidationError } from './errors.mjs';
+import { shownEtagSql } from './pictures.mjs';
 import { checkedEmail, validateMember } from './members.mjs';
 
 export function createAccess(db, { timeZone }) {
@@ -34,7 +35,7 @@ export function createAccess(db, { timeZone }) {
     const address = String(email).trim().toLowerCase();
     const row = db.get(
       `SELECT m.id, m.name, m.short, m.language, m.active, m.version, m.role, h.id AS household_id, h.name AS household_name,
-              (SELECT p.etag FROM member_picture p WHERE p.member_id = m.id AND p.household_id = m.household_id) AS picture
+              ${shownEtagSql('m')} AS picture
          FROM member_email e
          JOIN member m ON m.id = e.member_id AND m.household_id = e.household_id
          JOIN household h ON h.id = e.household_id

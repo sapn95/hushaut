@@ -186,6 +186,26 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `has_picture`), and the dump holds it. The pages write the digest into the
   address (`?v=`), which makes the cached answer `immutable`. A preview is the
   canvas, because `img-src` has no `blob:`.
+- A member's sign-in picture is the option `SIGNIN_PICTURE=1`, off by default
+  (`src/web/signin-picture.mjs`). It has its own table and flag
+  (`member_signin_picture`, `member.signin_picture`), the own upload always wins
+  (`shownEtagSql()` is the one place that says so, used by every query that
+  reads a member's picture digest), and removing the upload falls back to it.
+  It is the one request the server makes to an address that comes out of a
+  token, so it keeps to this: the `CF_Authorization` cookie goes only to the
+  team domain from the configuration, the picture host is one of two fixed
+  names (`PICTURE_HOSTS`) and the fetched address is built again from its
+  path, redirects stay on that host, every answer is read with a limit while
+  reading, nothing is decoded, and a failure is one log line with a fixed
+  label. A test injects `fetch`; none touches the network. A new host goes into
+  `PICTURE_HOSTS` and `checkedPictureUrl()` together, with a test that names it.
+- Budgets live in `src/store/budgets.mjs`: a row per category and month it
+  starts in (amount 0 = none from then on), and the budget of a month is the
+  latest row not after it. What counts against a budget is never worked out
+  there: `view()` asks `ledger.monthTotals`, the arithmetic the month and the
+  year view share. `standing()` is the one place that says `ok`, `warn` (from
+  80 percent) and `over`; a bar that has a state also says it in words. The
+  version is one counter per category (the highest of its rows).
 - A route may set `limit`, a body size in bytes up to 1 MiB, on a route that
   reads a body. Everything else keeps the small default. A handler answers with
   `image(type, bytes, { etag, immutable, unchanged })`, which the dispatcher
@@ -240,7 +260,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
 | `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view. `choice.mjs` picks the household for a path without one |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |

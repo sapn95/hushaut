@@ -34,6 +34,7 @@ test('access mode with everything set: defaults, normalisation, and a frozen res
     internalPort: 8081,
     dumpToken: null,
     timeZone: 'Europe/Zurich',
+    signInPicture: false,
     commit: 'unknown',
   });
   assert.ok(Object.isFrozen(config));

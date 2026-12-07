@@ -7,6 +7,7 @@ import { log } from '../src/log.mjs';
 import { openDatabase } from '../src/store/db.mjs';
 import { createStores } from '../src/store/index.mjs';
 import { createAccessVerifier } from '../src/web/auth.mjs';
+import { createSignInPictures } from '../src/web/signin-picture.mjs';
 import { startServer } from '../src/web/server.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
 
@@ -60,6 +61,7 @@ async function web() {
     server = await startServer({
       verify,
       stores,
+      signInPictures: config.signInPicture ? createSignInPictures({ teamDomain: config.teamDomain, log }) : null,
       founders: config.allowedEmails,
       allowedOrigin: config.publicOrigin,
       version,
@@ -82,6 +84,7 @@ async function web() {
   // The number only: what is wrong is found by its id, in the database.
   log(problems ? `ledger: ${problems} problems` : 'ledger: ok');
   if (internal) log(config.dumpToken ? 'internal: /dump asks for the token in DUMP_TOKEN' : 'internal: there is no /dump, because DUMP_TOKEN is not set or empty');
+  if (config.signInPicture) log('sign-in picture: on, once a day per member, from Google and GitHub only');
   if (config.authMode === 'none') log('auth none: every request is one made-up member; for a laptop only');
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');
 

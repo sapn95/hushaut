@@ -809,6 +809,10 @@ a.row-link:hover { background: var(--card); color: inherit; }
 .bars { display: flex; flex-direction: column; gap: 10px; }
 .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; font-size: 0.875rem; }
 .bar-label { overflow-wrap: anywhere; }
+/* A bar with a budget says in words what is left or by how much it is over; the colour only repeats it. */
+.bar-state { grid-column: 1 / -1; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.bar-over .bar-state { color: var(--negative); font-weight: 700; }
+.bar-warn .bar-state { color: var(--ink); font-weight: 600; }
 .bar-value { font-family: var(--mono); white-space: nowrap; }
 .bar meter {
   grid-column: 1 / -1;
@@ -825,6 +829,15 @@ a.row-link:hover { background: var(--card); color: inherit; }
 .bar meter::-webkit-meter-suboptimum-value,
 .bar meter::-webkit-meter-even-less-good-value { border-radius: 4px; background: var(--accent); }
 .bar meter::-moz-meter-bar { border-radius: 4px; background: var(--accent); }
+/* Within budget green, from 80 percent amber, past the budget red. A bar without a budget keeps the amber of the till. */
+.bar-ok meter::-webkit-meter-optimum-value,
+.bar-ok meter::-webkit-meter-suboptimum-value,
+.bar-ok meter::-webkit-meter-even-less-good-value { background: var(--positive); }
+.bar-ok meter::-moz-meter-bar { background: var(--positive); }
+.bar-over meter::-webkit-meter-optimum-value,
+.bar-over meter::-webkit-meter-suboptimum-value,
+.bar-over meter::-webkit-meter-even-less-good-value { background: var(--negative); }
+.bar-over meter::-moz-meter-bar { background: var(--negative); }
 
 /* ---- banners: a notice that is information, an error, or a chance to undo ----- */
 

@@ -46,11 +46,11 @@ export default {
 
   'privacy.title': 'Datenschutz',
   'privacy.stored_title': 'Was gespeichert wird',
-  'privacy.stored': 'Name, Kürzel und Sprache jeder Person, auf Wunsch ihr Bild, die Adresse ihrer Anmeldung sowie alle Buchungen und ihr Verlauf: wer was wann eingetragen oder geändert hat.',
+  'privacy.stored': 'Name, Kürzel und Sprache jeder Person, auf Wunsch ihr Bild, die Adresse ihrer Anmeldung, die Budgets sowie alle Buchungen und ihr Verlauf: wer was wann eingetragen oder geändert hat.',
   'privacy.who_title': 'Wer es sieht',
   'privacy.who': 'Alle Mitglieder sehen Name, Kürzel, Buchungen und Verlauf. Die Adressen der Anmeldungen sieht nur, wer in diesem Haushalt Administrator ist, und nur auf der Verwaltungsseite. Wer den Server betreibt, kann die Datenbank lesen.',
   'privacy.where_title': 'Wo es liegt',
-  'privacy.where': 'Auf dem eigenen Server des Haushalts und in dessen nächtlicher Kopie. hushaut schickt nichts an Dritte und misst nichts.',
+  'privacy.where': 'Auf dem eigenen Server des Haushalts und in dessen nächtlicher Kopie. hushaut schickt nichts an Dritte und misst nichts. Die eine Ausnahme ist die Option «Bild vom Konto», die nur der Betreiber einschalten kann: dann fragt der Server einmal am Tag bei Cloudflare Access und bei Google oder GitHub nach dem Bild deines Anmeldekontos.',
   'privacy.out_title': 'Mitnehmen oder löschen',
   'privacy.out': 'Den Export mit allen Buchungen kannst du selbst herunterladen. Sollen Angaben entfernt werden, frage die Person, die den Server betreibt.',
   'privacy.export_link': 'Daten exportieren',

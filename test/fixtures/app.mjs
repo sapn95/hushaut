@@ -26,9 +26,11 @@ export const NORA = 'nora@example.com';
  * without Access, as AUTH_MODE=none does. `routes` replaces the route table,
  * for a test that needs a handler of its own. `founders` are the addresses
  * that may start a household: Luca and Mara, as ALLOWED_EMAILS would say, or
- * the made-up address of AUTH_MODE=none.
+ * the made-up address of AUTH_MODE=none. `signInPictures({ log })` builds the
+ * fetcher of the sign-in picture for the app (with a fetch of the test's own),
+ * and the option is off without it.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
@@ -46,6 +48,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     stores,
     founders,
     ...(routes ? { routes } : {}),
+    ...(signInPictures ? { signInPictures: signInPictures({ log: line => lines.push(line) }) } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',

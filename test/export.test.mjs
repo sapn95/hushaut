@@ -8,7 +8,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'repeating', 'events']);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'repeating', 'budgets', 'events']);
   assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
@@ -60,6 +60,7 @@ test('the export of an empty household is empty lists and an empty start', () =>
     expenses: [],
     settlements: [],
     repeating: [],
+    budgets: [],
     events: [],
   });
 }));

@@ -11,7 +11,7 @@ import {
 } from './shared.mjs';
 
 /** Checked in code, not in the schema: the list grows with the releases. */
-export const CATEGORIES = ['groceries', 'household', 'fixed', 'going_out', 'other'];
+export const CATEGORIES = ['groceries', 'drinks', 'household', 'fixed', 'going_out', 'other'];
 
 const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
 

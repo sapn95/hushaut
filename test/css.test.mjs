@@ -264,3 +264,14 @@ test('a picture in a circle fills it and is cut to it', () => {
   assert.match(CSS, /\.avatar-img \{[^}]*object-fit: cover/);
   assert.match(CSS, /\.picture-preview\[hidden\] \{ display: none; \}/, 'the preview stays away until a file is chosen');
 });
+
+test('a bar with a budget has a fill for each state, and the words under it take colours that are checked above', () => {
+  for (const state of ['ok', 'over']) {
+    assert.match(CSS, new RegExp(`\\.bar-${state} meter::-webkit-meter-optimum-value`), `${state} in WebKit`);
+    assert.match(CSS, new RegExp(`\\.bar-${state} meter::-moz-meter-bar`), `${state} in Firefox`);
+  }
+  // The amber of a bar without a budget is the fill of the warn state, so it needs no rule of its own.
+  assert.match(CSS, /\.bar-over \.bar-state \{ color: var\(--negative\)/);
+  assert.match(CSS, /\.bar-warn \.bar-state \{ color: var\(--ink\)/);
+  assert.match(CSS, /\.bar-state \{[^}]*color: var\(--muted\)/);
+});

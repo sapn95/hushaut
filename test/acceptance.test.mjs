@@ -103,7 +103,7 @@ const WORDS = {
     // The words the CSV files use, as the pages say them.
     csv: {
       amount: 'Betrag CHF', share: n => `Anteil ${n} CHF`,
-      category: { groceries: 'Lebensmittel', household: 'Haushalt', fixed: 'Fixkosten', going_out: 'Ausgang', other: 'Anderes' },
+      category: { groceries: 'Lebensmittel', drinks: 'Getränke', household: 'Haushalt', fixed: 'Fixkosten', going_out: 'Ausgang', other: 'Anderes' },
       mode: { equal: 'Gleich', percent: 'Prozent', fixed: 'In CHF' },
       way: { twint: 'TWINT', bank: 'Bank', cash: 'Bar' },
     },
@@ -127,7 +127,7 @@ const WORDS = {
     shareOf: n => `Share of ${n}`,
     csv: {
       amount: 'Amount CHF', share: n => `Share ${n} CHF`,
-      category: { groceries: 'Groceries', household: 'Household', fixed: 'Fixed costs', going_out: 'Going out', other: 'Other' },
+      category: { groceries: 'Groceries', drinks: 'Drinks', household: 'Household', fixed: 'Fixed costs', going_out: 'Going out', other: 'Other' },
       mode: { equal: 'Equal', percent: 'Percent', fixed: 'In CHF' },
       way: { twint: 'TWINT', bank: 'Bank', cash: 'Cash' },
     },
@@ -239,7 +239,7 @@ const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/h
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
 /** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs. */
-const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/members/:id/picture'];
+const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/budgets', '/members/:id/picture'];
 
 test('this file visits every GET route of the app', () => {
   const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);
@@ -455,7 +455,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       const json = await get('luca', '/export/hushaut.json');
       assert.equal(json.status, 200);
       const data = JSON.parse(json.body);
-      assert.deepEqual(Object.keys(data).toSorted(), ['events', 'expenses', 'household', 'members', 'repeating', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
+      assert.deepEqual(Object.keys(data).toSorted(), ['budgets', 'events', 'expenses', 'household', 'members', 'repeating', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
       assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }], `${note}: the people in the JSON`);
       assert.deepEqual(data.start.balances, want.start, `${note}: the start balance in the JSON`);
       assert.deepEqual(
@@ -689,7 +689,7 @@ test('a category has one name on the overview, in the list and in the filter', a
       body: { client_id: `category-test-000${n}`, amount: 1000 * n, purpose: `Example_${category}`, day: '2026-12-04', category, paid_by: 1, split: { mode: 'equal', members: [1, 2] } },
       ...luca,
     });
-    for (const [n, category] of [[1, 'groceries'], [2, 'household'], [3, 'fixed'], [4, 'going_out'], [5, 'other']]) assert.equal((await book(n, category)).status, 201);
+    for (const [n, category] of [[1, 'groceries'], [2, 'household'], [3, 'fixed'], [4, 'going_out'], [5, 'other'], [6, 'drinks']]) assert.equal((await book(n, category)).status, 201);
 
     for (const language of ['de', 'en']) {
       await call('/api/members/me', { method: 'PUT', body: { name: 'Luca', short: 'LU', language, version: language === 'de' ? 1 : 2 }, ...luca });
@@ -698,9 +698,9 @@ test('a category has one name on the overview, in the list and in the filter', a
       const bars = new Map([...overview.matchAll(/<span class="bar-label">([^<]*)<\/span><span class="bar-value">([^<]*)<\/span>/g)].map(m => [m[2], decode(m[1])]));
       const rows = new Map([...list.matchAll(/<span class="c-purpose">Example_([a-z_]+)<\/span>[\s\S]*?<span class="c-category">([^<]*)<\/span>/g)].map(m => [m[1], decode(m[2])]));
       const chips = new Map([...list.matchAll(/<a class="chip" href="[^"]*category=([a-z_]+)"[^>]*>([^<]*)<\/a>/g)].map(m => [m[1], decode(m[2])]));
-      assert.equal(rows.size, 5);
-      assert.equal(chips.size, 5);
-      const amounts = { groceries: '10.00', household: '20.00', fixed: '30.00', going_out: '40.00', other: '50.00' };
+      assert.equal(rows.size, 6);
+      assert.equal(chips.size, 6);
+      const amounts = { groceries: '10.00', household: '20.00', fixed: '30.00', going_out: '40.00', other: '50.00', drinks: '60.00' };
       // All differences at once, so that one report names every category.
       const names = [...rows].map(([category, name]) => ({ category, list: name, filter: chips.get(category), overview: bars.get(amounts[category]) }));
       assert.deepEqual(names.filter(n => n.list !== n.filter || n.list !== n.overview), [], `${language}: a category is called differently on two pages`);
