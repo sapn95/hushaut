@@ -14,7 +14,7 @@
     "web": "AUTH_MODE=none DATA_DIR=.data node --disable-warning=ExperimentalWarning bin/hushaut.mjs web",
     "lint": "eslint .",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 'test/*.test.mjs'",
-    "coverage": "c8 --reporter=text --reporter=text-summary --include='src/**' --include='public/lib/money.js' --include='public/lib/split.js' --include='public/lib/period.js' --check-coverage --lines 90 --functions 90 --branches 80 node --disable-warning=ExperimentalWarning --test --test-concurrency=1 'test/*.test.mjs'",
+    "coverage": "c8 --reporter=text --reporter=text-summary --include='src/**' --include='public/lib/money.js' --include='public/lib/split.js' --include='public/lib/period.js' --include='public/lib/repeat.js' --check-coverage --lines 90 --functions 90 --branches 80 node --disable-warning=ExperimentalWarning --test --test-concurrency=1 'test/*.test.mjs'",
     "hygiene": "node scripts/hygiene.mjs",
     "gate": "npm run lint && npm run hygiene && npm run coverage"
   },

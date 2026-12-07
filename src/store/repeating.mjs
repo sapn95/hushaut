@@ -1,0 +1,335 @@
+// Repeating entries: the rent every month, a flatmate's standing order. An
+// entry is not a booking. The app books each due day of it as an ordinary
+// expense or settlement that links back by `repeating_id` and `due_day`, and
+// SQL allows one such booking per entry and due day. Booking is idempotent: it
+// looks at the rows first, and the unique index is the net under it.
+import { MAX_AMOUNT } from '../../public/lib/money.js';
+import { addMonths, isDay } from '../../public/lib/period.js';
+import { checkSchedule, dueDays } from '../../public/lib/repeat.js';
+import { computeShares, normalizeSplit } from '../../public/lib/split.js';
+import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
+import { CATEGORIES, loadExpense } from './expenses.mjs';
+import { loadSettlement, WAYS } from './settlements.mjs';
+import {
+  checkContext, checkVersion, cleanText, insertShares, isActiveMember, parseOp, requireHousehold, requireId, requireVersion, todayIn, writeOp,
+} from './shared.mjs';
+
+const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+const COLUMNS = `id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day,
+  day_of_month, interval_months, paused, skip_before, ended_at, version, created_by, created_at`;
+
+/** The schedule fields: they cannot change once a booking exists, or a new day of the month would book twice in one month. */
+const SCHEDULE = ['first_day', 'day_of_month', 'interval_months'];
+
+/** The status a page shows: running, paused, or ended (it stops on its last day). */
+const statusOf = row => (row.ended_at ? 'ended' : row.paused ? 'paused' : 'active');
+
+/** A stored row as a caller sees it, without the computed fields. */
+function present(row) {
+  return { ...row, split: row.split === null ? null : JSON.parse(row.split), status: statusOf(row) };
+}
+
+export function createRepeating(db, { householdId, timeZone }) {
+  const load = id => {
+    const row = db.get(`SELECT ${COLUMNS} FROM repeating WHERE id = ? AND household_id = ?`, id, householdId);
+    return row ? present(row) : undefined;
+  };
+
+  /** The days that already hold a booking (a deleted one too), by kind. */
+  const bookedDays = entry => db.all(
+    `SELECT due_day FROM ${entry.kind} WHERE household_id = ? AND repeating_id = ? ORDER BY due_day`, householdId, entry.id,
+  ).map(row => row.due_day);
+
+  /** The first day a booking of `entry` can be made on: its first day, its resume day, the open month. */
+  function earliest(entry) {
+    let lo = `${requireHousehold(db, householdId).open_month}-01`;
+    if (entry.first_day > lo) lo = entry.first_day;
+    if (entry.skip_before && entry.skip_before > lo) lo = entry.skip_before;
+    return lo;
+  }
+
+  /** The entry with what a page needs: how many days are booked, and the next due day without a booking. */
+  function withCounts(entry) {
+    const booked = bookedDays(entry);
+    let next = null;
+    if (!entry.paused) {
+      const lo = earliest(entry);
+      next = dueDays(entry, lo, `${addMonths(lo.slice(0, 7), 25)}-28`).find(day => !booked.includes(day)) ?? null;
+    }
+    return { ...entry, booked: booked.length, next_due: next };
+  }
+
+  /** The entry, ended ones included, or NotFoundError. */
+  function get(id) {
+    const entry = load(requireId(id));
+    if (!entry) throw new NotFoundError();
+    return withCounts(entry);
+  }
+
+  /** Every entry of the household, oldest first, with `booked` and `next_due`. */
+  function list() {
+    return db.all(`SELECT ${COLUMNS} FROM repeating WHERE household_id = ? ORDER BY id`, householdId).map(row => withCounts(present(row)));
+  }
+
+  /**
+   * The fields of an expense or settlement entry, checked. `stored` is the row
+   * an update changes: a person who is inactive now is accepted when the stored
+   * entry already named them. Throws a ValidationError for the first wrong field.
+   */
+  function checkFields(kind, fields, stored) {
+    const { amount } = fields;
+    const named = (id, field) => stored && stored[field] === id;
+    const out = { kind, purpose: '', category: null, paid_by: null, split: null, from_member: null, to_member: null, way: null };
+    if (kind === 'expense') {
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) throw new ValidationError('amount', 'error.expense.amount');
+      const purpose = cleanText(fields.purpose, 80);
+      if (purpose === null) throw new ValidationError('purpose', 'error.expense.purpose');
+      if (!CATEGORIES.includes(fields.category)) throw new ValidationError('category', 'error.expense.category');
+      if (!isActiveMember(db, householdId, fields.paid_by) && !named(fields.paid_by, 'paid_by')) throw new ValidationError('paid_by', 'error.expense.paid_by');
+      const split = normalizeSplit(fields.split);
+      if (!split.ok) throw new ValidationError('split', split.key);
+      const computed = computeShares({ amount, paidBy: fields.paid_by, split: split.split });
+      if (!computed.ok) throw new ValidationError('split', computed.key);
+      for (const member of split.split.members) {
+        if (!isActiveMember(db, householdId, member) && !stored?.split.members.includes(member)) throw new ValidationError('split', 'error.split.member');
+      }
+      Object.assign(out, { purpose, category: fields.category, paid_by: fields.paid_by, split: JSON.stringify(split.split) });
+    } else {
+      const { from_member: from, to_member: to } = fields;
+      if (!isActiveMember(db, householdId, from) && !named(from, 'from_member')) throw new ValidationError('from_member', 'error.settlement.from_member');
+      if (!isActiveMember(db, householdId, to) && !named(to, 'to_member')) throw new ValidationError('to_member', 'error.settlement.to_member');
+      if (from === to) throw new ValidationError('to_member', 'error.settlement.same_member');
+      if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) throw new ValidationError('amount', 'error.settlement.amount');
+      if (!WAYS.includes(fields.way)) throw new ValidationError('way', 'error.settlement.way');
+      // A label is optional here: "standing order of Mara".
+      const label = fields.purpose === undefined || fields.purpose === '' ? '' : cleanText(fields.purpose, 80);
+      if (label === null) throw new ValidationError('purpose', 'error.expense.purpose');
+      Object.assign(out, { purpose: label, from_member: from, to_member: to, way: fields.way });
+    }
+    const schedule = checkSchedule(fields);
+    if (!schedule.ok) throw new ValidationError(schedule.field, schedule.key);
+    return { ...out, amount, ...schedule.schedule };
+  }
+
+  /** The fields of a stored entry in the shape `checkFields` reads. */
+  const fieldsOf = entry => ({ ...entry });
+
+  /**
+   * Books the due days of one entry that are on or before `upTo`, and have no
+   * row yet. The caller is inside a transaction and has checked that the
+   * entry is not paused. A due day whose people are not active any more is
+   * reported in `blocked` and tried again next time. Returns `{ booked, blocked }`.
+   */
+  function bookEntry(entry, upTo, ctx) {
+    const booked = [];
+    const blocked = [];
+    const have = new Set(bookedDays(entry));
+    for (const day of dueDays(entry, earliest(entry), upTo)) {
+      if (have.has(day)) continue;
+      if (entry.kind === 'expense') {
+        const split = entry.split;
+        const problem = !isActiveMember(db, householdId, entry.paid_by) ? 'error.expense.paid_by'
+          : split.members.some(member => !isActiveMember(db, householdId, member)) ? 'error.split.member' : null;
+        const computed = problem ? null : computeShares({ amount: entry.amount, paidBy: entry.paid_by, split });
+        if (problem || !computed.ok) {
+          blocked.push({ entry: entry.id, due_day: day, key: problem ?? computed.key });
+          continue;
+        }
+        const { lastInsertRowid } = db.run(
+          `INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, repeating_id, due_day, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          householdId, entry.amount, entry.purpose, day, entry.category, entry.paid_by, JSON.stringify(split), entry.id, day, ctx.now.toISOString(),
+        );
+        const id = Number(lastInsertRowid);
+        insertShares(db, id, computed.shares);
+        writeOp(db, householdId, ctx, { entity: 'expense', entityId: id, action: 'create', after: loadExpense(db, householdId, id) });
+        booked.push({ entry: entry.id, kind: 'expense', id, due_day: day });
+      } else {
+        if (!isActiveMember(db, householdId, entry.from_member) || !isActiveMember(db, householdId, entry.to_member)) {
+          blocked.push({ entry: entry.id, due_day: day, key: 'error.settlement.from_member' });
+          continue;
+        }
+        const { lastInsertRowid } = db.run(
+          `INSERT INTO settlement (household_id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          householdId, entry.from_member, entry.to_member, entry.amount, day, entry.way, entry.id, day, ctx.now.toISOString(),
+        );
+        const id = Number(lastInsertRowid);
+        writeOp(db, householdId, ctx, { entity: 'settlement', entityId: id, action: 'create', after: loadSettlement(db, householdId, id) });
+        booked.push({ entry: entry.id, kind: 'settlement', id, due_day: day });
+      }
+    }
+    return { booked, blocked };
+  }
+
+  /**
+   * Books every due day on or before today (in the household's zone) that has
+   * no booking, for every entry that is not paused: one run after a gap of
+   * months catches the whole gap up, and a second run books nothing. Due days
+   * before the open month are never booked, and those from before a resume
+   * are dropped. The rows are written by the system (`ctx.by` is null).
+   * Returns `{ booked: [{ entry, kind, id, due_day }], blocked: [{ entry, due_day, key }] }`.
+   */
+  function bookDue(ctx) {
+    checkContext(ctx, db, householdId);
+    const today = todayIn(ctx.now, timeZone);
+    return db.transaction(() => {
+      const out = { booked: [], blocked: [] };
+      for (const row of db.all(`SELECT ${COLUMNS} FROM repeating WHERE household_id = ? AND paused = 0 ORDER BY id`, householdId)) {
+        const done = bookEntry(present(row), today, ctx);
+        out.booked.push(...done.booked);
+        out.blocked.push(...done.blocked);
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Makes an entry. `input` is `{ client_id, kind, amount, first_day, ... }`:
+   * for `expense` also `purpose, category, paid_by, split`, for `settlement`
+   * `from_member, to_member, way` and an optional `purpose` label; optional
+   * `last_day`, `day_of_month` (default: the day of `first_day`) and
+   * `interval_months` (1, 2, 3, 4, 6 or 12; default 1). Nothing is booked
+   * here: the next `bookDue` does it. A repeat of the same `client_id` returns
+   * the stored entry with `created: false`. Returns `{ entry, created }`.
+   */
+  function create(input, ctx) {
+    checkContext(ctx, db, householdId);
+    const clientId = input?.client_id;
+    if (typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) throw new ValidationError('client_id', 'error.booking.client_id');
+    if (!['expense', 'settlement'].includes(input.kind)) throw new ValidationError('kind', 'error.repeat.kind');
+    return db.transaction(() => {
+      const again = db.get('SELECT id FROM repeating WHERE household_id = ? AND created_by IS ? AND client_id = ?', householdId, ctx.by, clientId);
+      if (again) return { entry: get(again.id), created: false };
+      const f = checkFields(input.kind, input, null);
+      const { lastInsertRowid } = db.run(
+        `INSERT INTO repeating (household_id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way,
+                                first_day, last_day, day_of_month, interval_months, client_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        householdId, f.kind, f.purpose, f.amount, f.category, f.paid_by, f.split, f.from_member, f.to_member, f.way,
+        f.first_day, f.last_day, f.day_of_month, f.interval_months, clientId, ctx.by, ctx.now.toISOString(),
+      );
+      const entry = get(Number(lastInsertRowid));
+      writeOp(db, householdId, ctx, { entity: 'repeating', entityId: entry.id, action: 'create', after: load(entry.id) });
+      return { entry, created: true };
+    });
+  }
+
+  /** The stored entry for a change: version checked, and not ended. */
+  function guard(id, version) {
+    const stored = load(id);
+    if (!stored) throw new NotFoundError();
+    if (stored.ended_at) throw new ConflictError('id', 'error.repeat.ended');
+    checkVersion(stored.version, version);
+    return stored;
+  }
+
+  /**
+   * Changes an entry. `input` is any of the fields of a create, plus
+   * `version`; a field left out stays. The new values count for the due days
+   * not yet booked: bookings already made are ordinary rows and stay as they
+   * are. The schedule (`first_day`, `day_of_month`, `interval_months`) cannot
+   * change once a due day is booked (ConflictError `error.repeat.booked`):
+   * end the entry and make a new one. `kind` cannot change. Returns the entry.
+   */
+  function update(id, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = guard(id, version);
+      if (input.kind !== undefined && input.kind !== stored.kind) throw new ValidationError('kind', 'error.repeat.kind');
+      const f = checkFields(stored.kind, { ...fieldsOf(stored), ...input }, stored);
+      if (SCHEDULE.some(field => f[field] !== stored[field]) && bookedDays(stored).length > 0) throw new ConflictError('first_day', 'error.repeat.booked');
+      db.run(
+        `UPDATE repeating SET purpose = ?, amount = ?, category = ?, paid_by = ?, split = ?, from_member = ?, to_member = ?, way = ?,
+                first_day = ?, last_day = ?, day_of_month = ?, interval_months = ?, version = version + 1
+          WHERE id = ? AND household_id = ?`,
+        f.purpose, f.amount, f.category, f.paid_by, f.split, f.from_member, f.to_member, f.way,
+        f.first_day, f.last_day, f.day_of_month, f.interval_months, id, householdId,
+      );
+      const after = load(id);
+      writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'update', before: stored, after });
+      return get(id);
+    });
+  }
+
+  /**
+   * Stops booking and projecting. What fell due up to today is booked first, so
+   * a due day from before the pause is not lost. `input` is `{ version }`.
+   */
+  function pause(id, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = guard(id, version);
+      if (stored.paused) throw new ConflictError('id', 'error.repeat.paused');
+      bookEntry(stored, todayIn(ctx.now, timeZone), ctx);
+      db.run('UPDATE repeating SET paused = 1, version = version + 1 WHERE id = ? AND household_id = ?', id, householdId);
+      writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'pause', before: stored, after: load(id) });
+      return get(id);
+    });
+  }
+
+  /**
+   * Starts a paused entry again. The due days that passed while it was paused
+   * are dropped (`skip_before` is today), not booked in a heap. `input` is `{ version }`.
+   */
+  function resume(id, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = guard(id, version);
+      if (!stored.paused) throw new ConflictError('id', 'error.repeat.not_paused');
+      db.run('UPDATE repeating SET paused = 0, skip_before = ?, version = version + 1 WHERE id = ? AND household_id = ?', todayIn(ctx.now, timeZone), id, householdId);
+      writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'resume', before: stored, after: load(id) });
+      return get(id);
+    });
+  }
+
+  /**
+   * Ends an entry for good: `input` is `{ version, day }`, the last day it may
+   * fall due on (default: today). Due days up to that day (or today, if that is
+   * earlier) that are still unbooked are booked first, unless the entry is
+   * paused. An ended entry cannot be changed, paused or resumed. Returns the entry
+   * with `blocked`, the due days that could not be booked (an inactive person)
+   * and now never will be.
+   */
+  function end(id, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireId(id);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const stored = guard(id, version);
+      const today = todayIn(ctx.now, timeZone);
+      const day = input.day === undefined || input.day === null || input.day === '' ? today : input.day;
+      if (!isDay(day) || day < stored.first_day) throw new ValidationError('day', 'error.repeat.last_day');
+      const last = stored.last_day && stored.last_day < day ? stored.last_day : day;
+      // A due day that is blocked now is not retried once the entry is ended, so the caller is told which ones.
+      const blocked = stored.paused ? [] : bookEntry({ ...stored, last_day: last }, today, ctx).blocked;
+      db.run('UPDATE repeating SET last_day = ?, ended_at = ?, version = version + 1 WHERE id = ? AND household_id = ?', last, ctx.now.toISOString(), id, householdId);
+      writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'end', before: stored, after: load(id) });
+      return { ...get(id), blocked };
+    });
+  }
+
+  /** The bookings an entry made, oldest due day first: `[{ kind, id, due_day, deleted }]`. */
+  function bookings(id) {
+    const entry = load(requireId(id));
+    if (!entry) throw new NotFoundError();
+    return db.all(
+      `SELECT id, due_day, deleted_at IS NOT NULL AS deleted FROM ${entry.kind} WHERE household_id = ? AND repeating_id = ? ORDER BY due_day`, householdId, id,
+    ).map(row => ({ kind: entry.kind, id: row.id, due_day: row.due_day, deleted: row.deleted === 1 }));
+  }
+
+  /** The history rows of an entry, oldest first, parsed. */
+  function history(id) {
+    get(id);
+    return db.all("SELECT * FROM op WHERE household_id = ? AND entity = 'repeating' AND entity_id = ? ORDER BY id", householdId, id).map(parseOp);
+  }
+
+  return { create, update, pause, resume, end, bookDue, get, list, bookings, history };
+}

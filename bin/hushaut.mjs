@@ -34,6 +34,7 @@ async function web() {
   let server;
   let internal = null;
   let problems = 0;
+  let catchUpTimer = null;
   try {
     db = openDatabase(config.dataDir);
     // No household is made here: a founder starts one through the app, and
@@ -41,6 +42,15 @@ async function web() {
     // ledger check runs for every household and its problems are summed.
     const stores = createStores(db, { timeZone: config.timeZone });
     for (const id of stores.householdIds()) problems += stores.forHousehold(id).ledger.check().length;
+    // What fell due while the app was down is booked now, before the first
+    // request, and then every hour. A GET never books.
+    const catchUp = () => {
+      const done = stores.catchUp(new Date());
+      if (done.booked || done.blocked || done.failed) log(`repeating: ${done.booked} booked, ${done.blocked} blocked, ${done.failed} households failed`);
+    };
+    catchUp();
+    catchUpTimer = setInterval(catchUp, 60 * 60 * 1000);
+    catchUpTimer.unref();
     const verify = config.authMode === 'none' ? null : createAccessVerifier({
       teamDomain: config.teamDomain,
       audience: config.audience,
@@ -80,6 +90,7 @@ async function web() {
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    clearInterval(catchUpTimer);
     const servers = [server, internal].filter(Boolean);
     const timer = setTimeout(() => { db.close(); process.exit(0); }, 5000);
     timer.unref();

@@ -86,6 +86,8 @@ function personRow(person, context) {
   const state = [
     text(person.role === 'admin' ? 'admin.role_admin' : 'admin.role_member'),
     person.active ? '' : text('admin.inactive'),
+    person.moved_in ? text('admin.stay_in', { day: person.moved_in }) : '',
+    person.moved_out ? text('admin.stay_out', { day: person.moved_out }) : '',
   ].filter(Boolean);
   return `<li class="person admin-person">
 <span class="avatar" aria-hidden="true">${esc(person.short)}</span>
@@ -110,6 +112,8 @@ function personDialogs(person, { me, language, removable }) {
       field({ id: `edit-${person.id}-name`, name: 'name', label: text('admin.name'), value: person.name, extra: { required: true, maxlength: 40, autocomplete: 'off' } }),
       field({ id: `edit-${person.id}-short`, name: 'short', label: text('admin.short'), hint: text('admin.short_hint'), value: person.short, extra: { required: true, minlength: 2, maxlength: 3, autocapitalize: 'characters', autocomplete: 'off' } }),
       field({ id: `edit-${person.id}-language`, name: 'language', label: text('admin.language'), options: languageOptions(person.language) }),
+      field({ id: `edit-${person.id}-moved_in`, name: 'moved_in', label: text('admin.moved_in'), type: 'date', value: person.moved_in ?? '', hint: text('admin.moved_in_hint') }),
+      field({ id: `edit-${person.id}-moved_out`, name: 'moved_out', label: text('admin.moved_out'), type: 'date', value: person.moved_out ?? '', hint: text('admin.moved_out_hint') }),
     ].join('\n'),
   });
   const deactivate = person.active && person.id !== me.id ? dialog({
@@ -170,6 +174,7 @@ ${field({ id: 'invite-email', name: 'email', label: text('admin.address'), type:
 ${field({ id: 'invite-name', name: 'name', label: text('admin.name'), extra: { required: true, maxlength: 40, autocomplete: 'off' } })}
 ${field({ id: 'invite-short', name: 'short', label: text('admin.short'), hint: text('admin.short_hint'), extra: { required: true, minlength: 2, maxlength: 3, autocapitalize: 'characters', autocomplete: 'off', 'data-taken': people.map(p => p.short).join(',') } })}
 ${field({ id: 'invite-language', name: 'language', label: text('admin.language'), options: languageOptions(language) })}
+${field({ id: 'invite-moved_in', name: 'moved_in', label: text('admin.moved_in'), type: 'date', hint: text('admin.moved_in_hint') })}
 ${field({ id: 'invite-role', name: 'role', label: text('admin.role'), options: [{ value: 'member', label: text('admin.role_member'), selected: true }, { value: 'admin', label: text('admin.role_admin') }] })}
 ${bannerSlot()}
 ${button({ label: text('admin.invite_submit'), type: 'submit' })}

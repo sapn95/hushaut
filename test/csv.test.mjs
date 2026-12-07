@@ -5,7 +5,7 @@ import { expensesCsv, parseCsv, raw, settlementsCsv, textCell, toCsv } from '../
 
 const LABELS = {
   id: 'Nr.', date: 'Datum', purpose: 'Zweck', category: 'Kategorie', paid_by: 'Bezahlt von', amount: 'Betrag CHF', split: 'Aufteilung',
-  share: name => `Anteil ${name} CHF`, from: 'Von', to: 'An', way: 'Weg',
+  share: name => `Anteil ${name} CHF`, period_from: 'Zeitraum von', period_to: 'Zeitraum bis', from: 'Von', to: 'An', way: 'Weg',
   // The words of the person's language, as the pages say them.
   category_name: key => ({ groceries: 'Lebensmittel', fixed: 'Fixkosten', other: 'Anderes' })[key],
   mode_name: key => ({ equal: 'Gleich', percent: 'Prozent' })[key],
@@ -78,10 +78,17 @@ test('parseCsv reads what toCsv wrote: empty cells, empty rows of one cell, quot
 
 test('the expenses file has a head, one line per expense and one share column per member, in the labels given', () => {
   const rows = parseCsv(expensesCsv(DATA, LABELS));
-  assert.deepEqual(rows[0], ['Nr.', 'Datum', 'Zweck', 'Kategorie', 'Bezahlt von', 'Betrag CHF', 'Aufteilung', 'Anteil Luca CHF', 'Anteil Mara CHF']);
-  assert.deepEqual(rows[1], ['7', '2026-12-04', 'Example_Coop', 'Lebensmittel', 'Luca', '1234.55', 'Gleich', '617.28', '617.27'], 'words, not keys, and no thousands mark');
-  assert.deepEqual(rows[2], ['8', '2026-12-05', 'Example_Refund', 'Anderes', 'Mara', '-5.00', 'Prozent', '-5.00', '0.00'], 'a missing share is 0.00');
+  assert.deepEqual(rows[0], ['Nr.', 'Datum', 'Zweck', 'Kategorie', 'Bezahlt von', 'Betrag CHF', 'Aufteilung', 'Anteil Luca CHF', 'Anteil Mara CHF', 'Zeitraum von', 'Zeitraum bis']);
+  assert.deepEqual(rows[1], ['7', '2026-12-04', 'Example_Coop', 'Lebensmittel', 'Luca', '1234.55', 'Gleich', '617.28', '617.27', '', ''], 'words, not keys, and no thousands mark');
+  assert.deepEqual(rows[2], ['8', '2026-12-05', 'Example_Refund', 'Anderes', 'Mara', '-5.00', 'Prozent', '-5.00', '0.00', '', ''], 'a missing share is 0.00');
   assert.equal(rows.length, 3);
+});
+
+test('an expense with a period carries its two days in the last two columns, and the columns before them stay where they were', () => {
+  const data = { ...DATA, expenses: [{ ...DATA.expenses[0], period_from: '2026-04-05', period_to: '2027-04-04' }] };
+  const rows = parseCsv(expensesCsv(data, LABELS));
+  assert.deepEqual(rows[1].slice(0, 9), ['7', '2026-12-04', 'Example_Coop', 'Lebensmittel', 'Luca', '1234.55', 'Gleich', '617.28', '617.27']);
+  assert.deepEqual(rows[1].slice(9), ['2026-04-05', '2027-04-04']);
 });
 
 test('the settlements file names both sides, and #id for a person who is not in the list', () => {

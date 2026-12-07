@@ -1,0 +1,22 @@
+// The year view: per person and month, what is owed and what is paid.
+export default {
+  'year.title': 'Year view',
+  'year.intro': 'Per person and month: what somebody carries, what somebody paid and what was settled. The months still to come are projected from the repeating entries and the periods.',
+  'year.prev': 'Previous year',
+  'year.next': 'Next year',
+  'year.caption': 'Year view {year}',
+  'year.scroll_label': 'Table of the months, scroll sideways with the arrow keys',
+  'year.col_month': 'Month',
+  'year.owed': 'Owed',
+  'year.paid': 'Paid',
+  'year.transfers': 'Settled',
+  'year.sent': 'sent {amount}',
+  'year.received': 'received {amount}',
+  'year.status_past': 'Past',
+  'year.status_current': 'This month',
+  'year.status_future': 'Projected',
+  'year.planned_word': 'projected',
+  'year.legend': 'Dashed and tinted: a month still to come. A star: not booked yet, projected from a repeating entry.',
+  'year.total': 'Total {year}',
+  'year.repeating_link': 'Repeating entries',
+};

@@ -106,18 +106,20 @@ function names(members) {
 /**
  * The expenses as a file. `data` is what `exporter.data()` returns, `labels`
  * the column heads in the person's language: `{ id, date, purpose, category,
- * paid_by, amount, split, share(name) }`, and the words of a row in that
+ * paid_by, amount, split, share(name), period_from, period_to }`, and the words of a row in that
  * language: `{ category_name(key), mode_name(key) }`. One column of shares per
  * member.
  */
 export function expensesCsv(data, labels) {
   const name = names(data.members);
-  const head = [labels.id, labels.date, labels.purpose, labels.category, labels.paid_by, labels.amount, labels.split, ...data.members.map(m => labels.share(m.name))];
+  const head = [labels.id, labels.date, labels.purpose, labels.category, labels.paid_by, labels.amount, labels.split, ...data.members.map(m => labels.share(m.name)), labels.period_from, labels.period_to];
   const rows = data.expenses.map(e => {
     const share = new Map(e.shares.map(s => [s.member, s.amount]));
     return [
       raw(e.id), raw(e.day), e.purpose, labels.category_name(e.category), name(e.paid_by), amountCell(e.amount), labels.mode_name(e.split.mode),
       ...data.members.map(m => amountCell(share.get(m.id) ?? 0)),
+      // The two columns are last, so that a reader of the old file finds the old ones where they were. Empty without a period.
+      e.period_from ? raw(e.period_from) : '', e.period_to ? raw(e.period_to) : '',
     ];
   });
   return toCsv([head, ...rows]);

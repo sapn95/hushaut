@@ -15,11 +15,14 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const KEYS = { deleted: 'error.settlement.deleted', not_deleted: 'error.settlement.not_deleted', locked: 'error.settlement.locked' };
 
 // `client_id` stays inside the store, as it does for expenses.
-const COLUMNS = 'id, from_member, to_member, amount, day, way, version, created_by, created_at, deleted_at';
+const COLUMNS = 'id, from_member, to_member, amount, day, way, repeating_id, due_day, version, created_by, created_at, deleted_at';
+
+/** The settlement of a household, deleted or not, or undefined. Exported for the repeating store. */
+export const loadSettlement = (db, householdId, id) => db.get(`SELECT ${COLUMNS} FROM settlement WHERE id = ? AND household_id = ?`, id, householdId);
 
 export function createSettlements(db, { householdId, timeZone }) {
   /** The settlement, deleted or not, or undefined. */
-  const load = id => db.get(`SELECT ${COLUMNS} FROM settlement WHERE id = ? AND household_id = ?`, id, householdId);
+  const load = id => loadSettlement(db, householdId, id);
 
   /** The settlement, deleted ones included, or NotFoundError. */
   function get(id) {

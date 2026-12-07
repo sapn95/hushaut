@@ -67,9 +67,13 @@ const chf = rappen => `<span class="sr-only">CHF </span>${esc(formatAmount(rappe
 /** One row of the list: two lines on a phone, one table row from a wide list. Each value is an element of its own. */
 function row(expense, { language, who, base }) {
   const by = expense.paid_by === who.viewer ? t(language, 'expenses.you_paid') : t(language, 'expenses.paid', { name: who.name(expense.paid_by) });
+  const period = expense.period
+    ? `<span class="c-period">${esc(t(language, 'expenses.period_line', { from: showDay(expense.period.from, language, 'full'), to: showDay(expense.period.to, language, 'full') }))}</span>`
+    : '';
+  const repeating = expense.repeating_id ? `<span class="c-repeat">${esc(t(language, 'repeating.badge'))}</span>` : '';
   return `<li class="row"><a class="row-link" href="${esc(base)}/expenses/${expense.id}">
 <span class="c-purpose">${esc(expense.purpose)}</span>
-<span class="c-meta"><span class="c-date">${esc(showDay(expense.day, language))}</span><span class="c-by">${esc(by)}</span><span class="c-category">${esc(categoryText(language, expense.category))}</span></span>
+<span class="c-meta"><span class="c-date">${esc(showDay(expense.day, language))}</span><span class="c-by">${esc(by)}</span><span class="c-category">${esc(categoryText(language, expense.category))}</span>${period}${repeating}</span>
 <span class="c-amount">${chf(expense.amount)}</span>
 ${effectHtml(effectOf(expense, who.viewer), language)}
 <span class="c-chev" aria-hidden="true">${icon('<path d="m9 5 7 7-7 7"></path>', 16)}</span>
@@ -168,6 +172,7 @@ export function expensesPage({ member, language, version, nav, timeZone, now, mo
 ${monthSwitch({ label, prev, next, category, language, base })}
 ${stats({ rows, who, language, category })}
 ${chips({ month, category, language, base })}
+<a class="toolbar-end" href="${esc(base)}/repeating">${esc(text('repeating.title'))}</a>
 </div>
 ${list}`;
   return appPage({

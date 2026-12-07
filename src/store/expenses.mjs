@@ -2,11 +2,12 @@
 // transaction that holds its checks, the rows, the shares and the history
 // row, and nothing is awaited between a read and a write.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
+import { normalizePeriod } from '../../public/lib/period.js';
 import { computeShares, normalizeSplit } from '../../public/lib/split.js';
 import { ConflictError, ValidationError, NotFoundError } from './errors.mjs';
 import {
-  checkContext, checkDay, cleanText, guardStored, isActiveMember, isMonth, nextMonthStart, parseOp,
-  requireHousehold, requireId, requireVersion, writeOp,
+  checkContext, checkDay, cleanText, guardStored, insertShares, isActiveMember, isMonth, nextMonthStart, parseOp, periodOf,
+  readStays, requireHousehold, requireId, requireVersion, shareOut, writeOp,
 } from './shared.mjs';
 
 /** Checked in code, not in the schema: the list grows with the releases. */
@@ -18,16 +19,30 @@ const KEYS = { deleted: 'error.expense.deleted', not_deleted: 'error.expense.not
 
 // The columns a caller may see. `client_id` is the retry key of one device
 // and says nothing to anybody else, so it never leaves the store.
-const COLUMNS = 'id, amount, purpose, day, category, paid_by, split, version, created_by, created_at, deleted_at';
+const COLUMNS = 'id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, version, created_by, created_at, deleted_at';
+
+/** A stored row as a caller sees it: the two period columns folded into `period`, the split parsed. */
+function present(row, shares) {
+  const rest = { ...row };
+  delete rest.period_from;
+  delete rest.period_to;
+  return { ...rest, split: JSON.parse(row.split), period: periodOf(row), shares };
+}
+
+/**
+ * The expense of a household with its shares and the parsed split, deleted or
+ * not, or undefined. Exported for the repeating store, which books expenses
+ * itself and needs the same row for its history.
+ */
+export function loadExpense(db, householdId, id) {
+  const row = db.get(`SELECT ${COLUMNS} FROM expense WHERE id = ? AND household_id = ?`, id, householdId);
+  if (!row) return undefined;
+  const shares = db.all('SELECT member_id AS member, amount, days FROM share WHERE expense_id = ? ORDER BY member_id', id).map(shareOut);
+  return present(row, shares);
+}
 
 export function createExpenses(db, { householdId, timeZone }) {
-  /** The expense with its shares and the parsed split, deleted or not, or undefined. */
-  function load(id) {
-    const row = db.get(`SELECT ${COLUMNS} FROM expense WHERE id = ? AND household_id = ?`, id, householdId);
-    if (!row) return undefined;
-    const shares = db.all('SELECT member_id AS member, amount FROM share WHERE expense_id = ? ORDER BY member_id', id);
-    return { ...row, split: JSON.parse(row.split), shares };
-  }
+  const load = id => loadExpense(db, householdId, id);
 
   /** The expense, deleted ones included, or NotFoundError. */
   function get(id) {
@@ -57,12 +72,16 @@ export function createExpenses(db, { householdId, timeZone }) {
     }
     const split = normalizeSplit(fields.split);
     if (!split.ok) throw new ValidationError('split', split.key);
-    const computed = computeShares({ amount, paidBy, split: split.split });
-    if (!computed.ok) throw new ValidationError('split', computed.key);
+    const period = normalizePeriod(fields.period);
+    if (!period.ok) throw new ValidationError('period', period.key);
+    // The stays are read only for a period, which is the only thing that weighs them.
+    const stays = period.period ? readStays(db, householdId, split.split.members) : undefined;
+    const computed = computeShares({ amount, paidBy, split: split.split, period: period.period, stays });
+    if (!computed.ok) throw new ValidationError(computed.key.startsWith('error.period.') ? 'period' : 'split', computed.key);
     for (const member of split.split.members) {
       if (!isActiveMember(db, householdId, member) && !stored?.split.members.includes(member)) throw new ValidationError('split', 'error.split.member');
     }
-    return { amount, purpose, day, category: fields.category, paid_by: paidBy, split: split.split, shares: computed.shares };
+    return { amount, purpose, day, category: fields.category, paid_by: paidBy, split: split.split, period: period.period, stays, shares: computed.shares };
   }
 
   /**
@@ -73,7 +92,11 @@ export function createExpenses(db, { householdId, timeZone }) {
    */
   function sameBody(stored, input) {
     const split = normalizeSplit(input.split);
+    const period = normalizePeriod(input.period);
     return split.ok
+      && period.ok
+      && (period.period?.from ?? null) === (stored.period?.from ?? null)
+      && (period.period?.to ?? null) === (stored.period?.to ?? null)
       && input.amount === stored.amount
       && cleanText(input.purpose, 80) === stored.purpose
       && input.day === stored.day
@@ -82,13 +105,9 @@ export function createExpenses(db, { householdId, timeZone }) {
       && JSON.stringify(split.split) === JSON.stringify(stored.split);
   }
 
-  const insertShares = (id, shares) => {
-    for (const { member, amount } of shares) db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, ?, ?)', id, member, amount);
-  };
-
   /**
    * Books an expense. `input` is `{ client_id, amount, purpose, day, category,
-   * paid_by, split }`. Returns `{ expense, created }`. A repeat of the same
+   * paid_by, split, period }`; `period` is `{ from, to }` or absent. Returns `{ expense, created }`. A repeat of the same
    * `client_id` by the same member returns the stored expense with
    * `created: false` and writes nothing, so a double tap or a retry after a
    * lost answer cannot book twice. A repeat with other values is a
@@ -110,12 +129,12 @@ export function createExpenses(db, { householdId, timeZone }) {
       }
       const f = checkFields(input, ctx, null);
       const { lastInsertRowid } = db.run(
-        `INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, client_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        householdId, f.amount, f.purpose, f.day, f.category, f.paid_by, JSON.stringify(f.split), clientId, ctx.by, ctx.now.toISOString(),
+        `INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, period_from, period_to, client_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        householdId, f.amount, f.purpose, f.day, f.category, f.paid_by, JSON.stringify(f.split), f.period?.from ?? null, f.period?.to ?? null, clientId, ctx.by, ctx.now.toISOString(),
       );
       const id = Number(lastInsertRowid);
-      insertShares(id, f.shares);
+      insertShares(db, id, f.shares, f.stays);
       const expense = load(id);
       writeOp(db, householdId, ctx, { entity: 'expense', entityId: id, action: 'create', after: expense });
       return { expense, created: true };
@@ -137,14 +156,14 @@ export function createExpenses(db, { householdId, timeZone }) {
       guardStored({ stored, keys: KEYS, openMonth: requireHousehold(db, householdId).open_month, version, wantDeleted: false });
       const f = checkFields(input, ctx, stored);
       const { changes } = db.run(
-        `UPDATE expense SET amount = ?, purpose = ?, day = ?, category = ?, paid_by = ?, split = ?, version = version + 1
+        `UPDATE expense SET amount = ?, purpose = ?, day = ?, category = ?, paid_by = ?, split = ?, period_from = ?, period_to = ?, version = version + 1
           WHERE id = ? AND household_id = ? AND version = ?`,
-        f.amount, f.purpose, f.day, f.category, f.paid_by, JSON.stringify(f.split), id, householdId, version,
+        f.amount, f.purpose, f.day, f.category, f.paid_by, JSON.stringify(f.split), f.period?.from ?? null, f.period?.to ?? null, id, householdId, version,
       );
       // The guard read the same version in the same transaction.
       if (changes !== 1) throw new Error('an expense changed under its own transaction');
       db.run('DELETE FROM share WHERE expense_id = ?', id);
-      insertShares(id, f.shares);
+      insertShares(db, id, f.shares, f.stays);
       const expense = load(id);
       writeOp(db, householdId, ctx, { entity: 'expense', entityId: id, action: 'update', before: stored, after: expense });
       return expense;
@@ -197,10 +216,10 @@ export function createExpenses(db, { householdId, timeZone }) {
     );
     const byExpense = new Map(rows.map(row => [row.id, []]));
     for (const share of db.all(
-      `SELECT s.expense_id, s.member_id AS member, s.amount FROM share s JOIN expense e ON e.id = s.expense_id
+      `SELECT s.expense_id, s.member_id AS member, s.amount, s.days FROM share s JOIN expense e ON e.id = s.expense_id
         WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.day >= ? AND e.day < ? ORDER BY s.member_id`, householdId, from, to,
-    )) byExpense.get(share.expense_id)?.push({ member: share.member, amount: share.amount });
-    return rows.map(row => ({ ...row, split: JSON.parse(row.split), shares: byExpense.get(row.id) }));
+    )) byExpense.get(share.expense_id)?.push(shareOut(share));
+    return rows.map(row => present(row, byExpense.get(row.id)));
   }
 
   /** The months that have live expenses, newest first. */

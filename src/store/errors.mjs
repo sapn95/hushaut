@@ -1,6 +1,8 @@
 // What a store function refuses with. The store holds no texts: each error
 // carries an i18n key under `error.`, and the web layer picks the status and
 // the text. The classes are the table in the build plan, section 5.3.
+import { PERIOD_ERROR_KEYS } from '../../public/lib/period.js';
+import { REPEAT_ERROR_KEYS } from '../../public/lib/repeat.js';
 import { SPLIT_ERROR_KEYS } from '../../public/lib/split.js';
 
 /** A value is wrong whatever the state of the data. The web layer answers 400. */
@@ -60,6 +62,8 @@ export class ForbiddenError extends Error {
  */
 export const ERROR_KEYS = [...new Set([
   ...SPLIT_ERROR_KEYS,
+  ...PERIOD_ERROR_KEYS,
+  ...REPEAT_ERROR_KEYS,
   // members
   'error.name',
   'error.name_chars',
@@ -73,6 +77,8 @@ export const ERROR_KEYS = [...new Set([
   'error.member.has_sign_in',
   'error.member.role',
   'error.member.self',
+  'error.member.stay_day',
+  'error.member.stay_order',
   'error.admin.last',
   'error.forbidden',
   // households
@@ -123,6 +129,13 @@ export const ERROR_KEYS = [...new Set([
   'error.start.future',
   'error.start.past',
   'error.start.after_booking',
+  // repeating entries
+  'error.repeat.kind',
+  'error.repeat.ended',
+  'error.repeat.paused',
+  'error.repeat.not_paused',
+  'error.repeat.booked',
   // reads
   'error.ledger.month',
+  'error.ledger.year',
 ])];

@@ -18,10 +18,12 @@ test('the four errors carry what the web layer answers with', () => {
   for (const err of [validation, conflict, stale, new NotFoundError()]) assert.doesNotMatch(err.message, /Example|@/);
 });
 
-test('ERROR_KEYS is the list of keys the store and the split module write, no more and no fewer', () => {
+test('ERROR_KEYS is the list of keys the store and the shared modules write, no more and no fewer', () => {
   const files = [
     ...readdirSync(join(ROOT, 'src', 'store')).filter(f => f.endsWith('.mjs')).map(f => join('src', 'store', f)),
     join('public', 'lib', 'split.js'),
+    join('public', 'lib', 'period.js'),
+    join('public', 'lib', 'repeat.js'),
   ];
   const written = new Set();
   for (const file of files) {

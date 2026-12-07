@@ -138,4 +138,19 @@ export default {
   'error.split.rest': 'Eine Person muss den Rest übernehmen.',
   'error.split.member': 'Diese Person ist nicht mehr im Haushalt. Wähle eine andere.',
   'error.ledger.month': 'Der Monat ist ungültig. Wähle einen Monat aus der Liste.',
+
+  // a period, and the repeating tag
+  'expenses.f_period': 'Gilt für einen Zeitraum',
+  'expenses.f_period_from': 'Erster Tag',
+  'expenses.f_period_to': 'Letzter Tag',
+  'expenses.f_period_hint': 'Für Rechnungen wie Strom oder Versicherung. Jeder Tag des Zeitraums trägt gleich viel, und wer an einem Tag nicht im Haushalt wohnt, zahlt für ihn nichts.',
+  'expenses.period_fixed_off': 'Bei festen Beträgen gibt es keinen Zeitraum.',
+  'expenses.period_months': 'Pro Monat',
+  'expenses.days_of': '{days} von {total} Tagen',
+  'expenses.period_line': 'Zeitraum {from} bis {to}',
+  'expenses.period_none': 'kein Zeitraum',
+  'expenses.d_period': 'Zeitraum',
+  'expenses.h_period': 'Zeitraum geändert von {from} auf {to}',
+  'expenses.d_repeating': 'Gebucht von einem wiederkehrenden Eintrag.',
+  'expenses.d_repeating_link': 'Eintrag ansehen',
 };

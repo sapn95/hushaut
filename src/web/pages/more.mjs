@@ -23,6 +23,19 @@ export const SETTINGS = Object.freeze([
 ].map(Object.freeze));
 
 /**
+ * The pages that plan ahead: the repeating entries and the year view. They
+ * are a card of their own on the More page, and the same rule applies: a link
+ * shows only when the route table has the path.
+ */
+export const PLANNING = Object.freeze([
+  { key: 'repeating', href: '/repeating', label: 'more.link_repeating' },
+  { key: 'year', href: '/year', label: 'more.link_year' },
+].map(Object.freeze));
+
+/** The items of PLANNING whose path is one of `paths`. */
+export const planningFor = paths => PLANNING.filter(item => new Set(paths).has(item.href));
+
+/**
  * The items of SETTINGS whose path is one of `paths`, the GET routes of the
  * table, and that this person may open: the administrators' page only for an
  * administrator.
@@ -85,6 +98,8 @@ export function morePage({ member, language, version, nav, paths = [], facts = {
     ? `<a class="menu-row" href="/switch"><span class="menu-label">${esc(text('more.household'))}</span><span class="menu-value">${esc(household.name)}</span>${icon(CHEVRON_RIGHT, 18)}</a>\n`
     : '';
   const settings = links || switchRow ? card({ title: text('more.settings_title'), body: `<nav class="menu" aria-label="${esc(text('more.settings_title'))}">\n${switchRow}${links}\n</nav>` }) : '';
+  const planning = planningFor(paths).map(item => row(item, { language, timeZone, facts, base })).join('\n');
+  const planningCard = planning ? `${card({ title: text('more.planning_title'), body: `<nav class="menu" aria-label="${esc(text('more.planning_title'))}">\n${planning}\n</nav>` })}\n` : '';
   const install = card({ title: text('install.title'), body: `<p>${esc(text('install.android'))}</p>\n<p>${esc(text('install.ios'))}</p>` });
   // Cloudflare Access ends the session at this path, on its own edge: the app
   // has no route there. Without Access (AUTH_MODE=none) there is no session to end.
@@ -107,7 +122,7 @@ export function morePage({ member, language, version, nav, paths = [], facts = {
     current: 'more',
     exact: true,
     header: { title: text('nav.more') },
-    body: `<div class="page-cols">\n<div class="col">\n${settings}${settings ? '\n' : ''}${install}\n</div>\n<div class="col">\n${session}\n${about}\n</div>\n</div>`,
+    body: `<div class="page-cols">\n<div class="col">\n${planningCard}${settings}${settings ? '\n' : ''}${install}\n</div>\n<div class="col">\n${session}\n${about}\n</div>\n</div>`,
     script: 'more.js',
     nav,
   });

@@ -16,6 +16,7 @@ import { createFeedLookup, createFeeds } from './feeds.mjs';
 import { createHousehold } from './household.mjs';
 import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
+import { createRepeating } from './repeating.mjs';
 import { createSettlements } from './settlements.mjs';
 
 /** The zone the household lives in, when the caller names none (the default of `DISPLAY_TIME_ZONE`). */
@@ -48,7 +49,8 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       household,
       expenses: createExpenses(db, { householdId: id, timeZone }),
       settlements: createSettlements(db, { householdId: id, timeZone }),
-      ledger: createLedger(db, { householdId: id }),
+      repeating: createRepeating(db, { householdId: id, timeZone }),
+      ledger: createLedger(db, { householdId: id, timeZone }),
       events: createEvents(db, { householdId: id }),
       feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
       exporter: createExporter(db, { householdId: id, household }),
@@ -57,7 +59,28 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
     return set;
   }
 
+  /**
+   * Books what is due, for every household: the catch-up that runs on start
+   * and by a timer. It writes as the system (`by` is null). Returns the number
+   * of bookings made and the number of due days that were blocked. A household
+   * that fails is left out and counted in `failed`, so one bad household does
+   * not keep the others from their bookings.
+   */
+  function catchUp(now) {
+    const sum = { booked: 0, blocked: 0, failed: 0 };
+    for (const id of householdIds()) {
+      try {
+        const done = forHousehold(id).repeating.bookDue({ by: null, now });
+        sum.booked += done.booked.length;
+        sum.blocked += done.blocked.length;
+      } catch {
+        sum.failed += 1;
+      }
+    }
+    return sum;
+  }
+
   // `feeds` here is the one unbound call: a calendar app that fetches a link
   // sends no sign-in, so the token alone says which household and member.
-  return { access: createAccess(db, { timeZone }), feeds: createFeedLookup(db), householdIds, forHousehold };
+  return { access: createAccess(db, { timeZone }), feeds: createFeedLookup(db), householdIds, forHousehold, catchUp };
 }
