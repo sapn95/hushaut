@@ -29,6 +29,13 @@ test('control characters a TEXT value may not hold are dropped, and tab and line
   assert.equal(escapeText('x\u0000\u001f\u007f;y'), 'x\\;y', 'dropped before escaping, so nothing is left to escape');
 });
 
+test('a timed entry without a length has no DTEND, and one with a length has', () => {
+  const at = new Date('2026-12-07T17:00:00Z');
+  const lines = end => buildCalendar({ name: 'x', stamp: at, events: [{ uid: 'z@x', summary: 's', allDay: false, start: at, end }] }).split('\r\n');
+  assert.equal(lines(at).some(line => line.startsWith('DTEND')), false);
+  assert.ok(lines(new Date('2026-12-07T18:00:00Z')).includes('DTEND:20261207T180000Z'));
+});
+
 test('a UID with a comma, a semicolon and a line break is escaped in the calendar text', () => {
   const stamp = new Date('2026-12-05T14:05:09Z');
   const uid = 'a,b;c\nd@hushaut';

@@ -84,7 +84,7 @@ test('an all-day entry ends on the day after its last day, and a timed one is wr
     assert.equal(start('20270321'), 'DTSTART:20270321T060000Z');
     assert.equal(start('20270328'), 'DTSTART:20270328T050000Z');
     assert.equal(start('20270404'), 'DTSTART:20270404T050000Z');
-    assert.match(weekly[0].UID, /^UID:e2-\d{8}@hushaut$/);
+    assert.match(weekly[0].UID, /^UID:e2-\d{8}@hushaut\.example\.com$/);
   }, { now: NOW });
 });
 

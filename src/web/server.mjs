@@ -165,6 +165,8 @@ export function createApp(deps) {
   const table = buildTable(routes);
   // The navigation shows an item only for a page that exists in a household.
   const nav = navFor(table.filter(route => route.method === 'GET' && route.scope === 'household').map(route => route.pattern));
+  // The host ends every UID in a feed. The origin is configuration, not a request path, so parsing it is safe.
+  const feedHost = allowedOrigin ? new URL(allowedOrigin).host : undefined;
   // The hint cookie says which household the person looked at last. It is a
   // hint and holds no address and no name; HttpOnly because no script reads it.
   const hintCookie = id => `${HINT_COOKIE}=${id}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${allowedOrigin?.startsWith('https:') ? '; Secure' : ''}`;
@@ -226,7 +228,7 @@ export function createApp(deps) {
       let body = null;
       try {
         const found = stores.feeds.lookup(token);
-        if (found) body = memberCalendar({ stores, found, now: now(), timeZone });
+        if (found) body = memberCalendar({ stores, found, now: now(), timeZone, host: feedHost });
       } catch (err) {
         // The class only: a message could quote a row.
         log(`cal: lookup failed (${className(err)})`);

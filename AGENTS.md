@@ -106,7 +106,11 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   with the same bytes. `src/cal/feed.mjs` writes the feed: short codes only,
   no names, no notes, no `RRULE`, each occurrence an entry of its own. The
   answer keeps the default `cache-control: no-store`, so no copy outlives a
-  link that was turned off or renewed.
+  link that was turned off or renewed. Turning a link off or renewing it only
+  stops future fetches: what a calendar service has already copied stays
+  there, and the app cannot remove it. Each UID ends in the host of
+  `PUBLIC_ORIGIN`, so it is stable over refreshes and renewals and does not
+  clash with another installation.
 - The calendar pages live under `/h/<id>/calendar`, their API under
   `/h/<id>/api/events` and `/h/<id>/api/calendar/feed`. Editing or deleting an
   event changes the whole series. An event stores wall-clock days and times in

@@ -87,7 +87,7 @@ export function createEvents(db, { householdId }) {
     if (!row) return undefined;
     const members = db.all(
       `SELECT em.member_id AS member FROM event_member em JOIN event e ON e.id = em.event_id
-        WHERE e.id = ? AND e.household_id = ? ORDER BY em.member_id`, id, householdId,
+        WHERE e.id = ? AND e.household_id = ? AND em.household_id = e.household_id ORDER BY em.member_id`, id, householdId,
     ).map(r => r.member);
     return { ...row, members };
   }
@@ -128,7 +128,7 @@ export function createEvents(db, { householdId }) {
   }
 
   const insertMembers = (id, members) => {
-    for (const member of members) db.run('INSERT INTO event_member (event_id, member_id) VALUES (?, ?)', id, member);
+    for (const member of members) db.run('INSERT INTO event_member (household_id, event_id, member_id) VALUES (?, ?, ?)', householdId, id, member);
   };
 
   /**
@@ -197,7 +197,7 @@ export function createEvents(db, { householdId }) {
       );
       // The guard read the same version in the same transaction.
       if (changes !== 1) throw new Error('an event changed under its own transaction');
-      db.run('DELETE FROM event_member WHERE event_id IN (SELECT id FROM event WHERE id = ? AND household_id = ?)', id, householdId);
+      db.run('DELETE FROM event_member WHERE household_id = ? AND event_id = ?', householdId, id);
       insertMembers(id, f.members);
       const event = load(id);
       writeOp(db, householdId, ctx, { entity: 'event', entityId: id, action: 'update', before: stored, after: event });
@@ -209,7 +209,9 @@ export function createEvents(db, { householdId }) {
    * Sets `deleted_at` or clears it, and writes the history row. A restore
    * needs no re-check, because no rule can have changed since. A person the
    * event names who has gone inactive meanwhile is dropped from it, and the
-   * history row shows that.
+   * history row shows that. When that would drop everybody the event names,
+   * nobody is dropped: no row at all means everybody, so the event would
+   * turn from one person's into every active member's.
    */
   function toggle(id, input, ctx, { restoring }) {
     checkContext(ctx, db, householdId);
@@ -220,10 +222,9 @@ export function createEvents(db, { householdId }) {
       guardEvent(stored, version, restoring);
       db.run('UPDATE event SET deleted_at = ?, version = version + 1 WHERE id = ? AND household_id = ?', restoring ? null : ctx.now.toISOString(), id, householdId);
       if (restoring) {
-        for (const member of stored.members) {
-          if (!isActiveMember(db, householdId, member)) {
-            db.run('DELETE FROM event_member WHERE event_id = ? AND member_id = ?', id, member);
-          }
+        const gone = stored.members.filter(member => !isActiveMember(db, householdId, member));
+        if (gone.length < stored.members.length) {
+          for (const member of gone) db.run('DELETE FROM event_member WHERE household_id = ? AND event_id = ? AND member_id = ?', householdId, id, member);
         }
       }
       const event = load(id);
@@ -249,7 +250,7 @@ export function createEvents(db, { householdId }) {
     const byEvent = new Map();
     for (const { event_id: id, member } of db.all(
       `SELECT em.event_id, em.member_id AS member FROM event_member em JOIN event e ON e.id = em.event_id
-        WHERE e.household_id = ? AND e.deleted_at IS NULL ORDER BY em.member_id`, householdId,
+        WHERE e.household_id = ? AND em.household_id = e.household_id AND e.deleted_at IS NULL ORDER BY em.member_id`, householdId,
     )) {
       if (!byEvent.has(id)) byEvent.set(id, []);
       byEvent.get(id).push(member);
@@ -281,8 +282,10 @@ export function createEvents(db, { householdId }) {
     const rows = db.all(
       `SELECT ${COLUMNS} FROM event
         WHERE household_id = ? AND deleted_at IS NULL AND start_day <= ?
-          AND (recurrence <> 'none' OR end_day >= ?) AND (recur_until IS NULL OR recur_until >= ?)`,
-      householdId, to, from, from,
+          AND (recurrence <> 'none' OR end_day >= ?) AND (recur_until IS NULL OR recur_until >= date(?, ?))`,
+      // recur_until is the last day an occurrence may START on, so the last
+      // one can still reach into the window by up to MAX_REPEAT_SPAN days.
+      householdId, to, from, from, `-${MAX_REPEAT_SPAN} days`,
     );
     const found = [];
     for (const event of withMembers(rows, membersByEvent())) {

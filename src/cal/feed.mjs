@@ -21,8 +21,12 @@ export const MAX_ENTRIES = 1000;
 /**
  * The text of the calendar for `found`, what `stores.feeds.lookup` returned
  * (`{ household, member, short }`). `stores` is the unbound set, `now` a Date.
+ * `host` is the host of the public origin: it ends every UID, so two
+ * installations never hand a calendar app the same UID for different entries.
+ * It does not change with a refresh or a renewed link, so the app keeps
+ * matching an entry to its copy.
  */
-export function memberCalendar({ stores, found, now, timeZone }) {
+export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' }) {
   const bound = stores.forHousehold(found.household);
   const shorts = new Map(bound.members.list().map(m => [m.id, m.short]));
   const today = localDate(now, timeZone);
@@ -40,7 +44,7 @@ export function memberCalendar({ stores, found, now, timeZone }) {
       entries.push({
         sort: `${occurrence.start_day} ${occurrence.start_time ?? ''}`,
         entry: {
-          uid: `e${event.id}-${occurrence.start_day.replaceAll('-', '')}@hushaut`,
+          uid: `e${event.id}-${occurrence.start_day.replaceAll('-', '')}@${host}`,
           summary,
           location: event.place,
           // A client takes an edit when the sequence is higher than before.
