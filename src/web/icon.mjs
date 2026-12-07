@@ -31,6 +31,7 @@ const SAMPLES = 4;
  */
 export const ICONS = {
   'apple-touch-icon.png': { size: 180, bleed: true, motif: 1 },
+  'icon-48.png': { size: 48, bleed: false, motif: 1 },
   'icon-192.png': { size: 192, bleed: false, motif: 1 },
   'icon-512.png': { size: 512, bleed: false, motif: 1 },
   'icon-maskable-512.png': { size: 512, bleed: true, motif: 0.72 },

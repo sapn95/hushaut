@@ -262,6 +262,12 @@ export function createApp(deps) {
       // Access like everything else; the page asks for the manifest with its
       // cookie (crossorigin="use-credentials" in the layout).
       if (path === '/manifest.webmanifest') return send(res, 200, 'application/manifest+json', JSON.stringify(manifest(version)));
+      // A browser that does not take the SVG icon, or shows a page without
+      // the links (an error page of its own, a bookmark), asks for this path
+      // without being told to. It gets the small PNG: every browser reads a
+      // PNG under this name. A day, so a new drawing arrives without a new
+      // address.
+      if (path === '/favicon.ico') return send(res, 200, 'image/png', iconPng('icon-48.png'), { 'cache-control': 'private, max-age=86400' });
       // At the root, not under /static/: a worker's scope is the path it was
       // served from. no-cache, so a release reaches the browser at once.
       if (path === '/sw.js') {
