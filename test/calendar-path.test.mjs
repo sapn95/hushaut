@@ -7,7 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
-import { withApp } from './fixtures/app.mjs';
+import { LUCA, withApp, withHome } from './fixtures/app.mjs';
+import { token as access } from './fixtures/access.mjs';
 
 /** Sends one request with `target` exactly as given, and returns `{ status, body }`. */
 function raw(port, method, target) {
@@ -77,4 +78,62 @@ test('under /cal/ only /cal/test.ics answers, to GET and HEAD, and the raw path 
     assert.deepEqual(wrong, []);
     // The 404s under /cal/ leave a fixed label and never the target.
     for (const line of lines.filter(l => l.startsWith('cal:'))) assert.match(line, /^cal: (test feed served \((GET|HEAD)\) to|unknown path \((GET|HEAD|POST)\) from) -$/);
+  }));
+
+test('a member\'s feed answers only on the exact path of its token, and every other shape is the same 404 as an unknown path', () =>
+  withHome(async ({ call, members, port, lines }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
+    const issued = await call('/api/calendar/feed', { method: 'POST', jwt: access({ email: LUCA }), body: {} });
+    const { token } = JSON.parse(issued.body);
+    assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+    const wrongToken = 'B'.repeat(43);
+    const unknown = await raw(port, GET, '/cal/nothing.ics');
+    assert.equal(unknown.status, 404);
+
+    const ok = [
+      [GET, `/cal/${token}.ics`, 'the feed'],
+      ['HEAD', `/cal/${token}.ics`, 'the same without a body'],
+      [GET, `/cal/${token}.ics?x=1`, 'a query string is not part of the path'],
+    ];
+    const gone = [
+      [GET, `/cal/${token}.ics/`, 'trailing slash'],
+      [GET, `/cal/${token}.ICS`, 'the extension is case sensitive'],
+      [GET, `/cal/${token}.ics;x`, 'path parameter'],
+      [GET, `/cal//${token}.ics`, 'double slash'],
+      [GET, `/cal/./${token}.ics`, 'a dot segment'],
+      [GET, `/cal/%2e/${token}.ics`, 'an escaped dot segment'],
+      [GET, `/cal/%2f${token}.ics`, 'an escaped slash'],
+      [GET, `/cal/${token.slice(0, 10)}%2f${token.slice(11)}.ics`, 'an escaped slash inside the token'],
+      [GET, `/cal/${token.slice(0, 10)}%00${token.slice(13)}.ics`, 'an escaped NUL inside the token'],
+      [GET, `/cal/${token.slice(0, 42)}.ics`, 'a token of 42 characters'],
+      [GET, `/cal/${token}A.ics`, 'a token of 44 characters'],
+      [GET, `/cal/${token.slice(0, 42)}=.ics`, 'an equals sign in the token'],
+      [GET, `/cal/${token.slice(0, 42)}+.ics`, 'a plus sign in the token'],
+      [GET, `/cal/${token}`, 'no extension'],
+      ['POST', `/cal/${token}.ics`, 'only GET and HEAD'],
+      [GET, `/cal/${wrongToken}.ics`, 'a well-formed token nobody has'],
+    ];
+    const wrong = [];
+    for (const [method, target, note] of ok) {
+      const res = await raw(port, method, target);
+      if (res.status !== 200 || (method === GET && !res.body.includes('BEGIN:VCALENDAR')) || (method === 'HEAD' && res.body !== '')) wrong.push(`${method} ${note}: got ${res.status}`);
+    }
+    for (const [method, target, note] of gone) {
+      const res = await raw(port, method, target);
+      if (res.status !== 404 || (method === GET && res.body !== unknown.body)) wrong.push(`${method} ${note}: wanted the plain 404, got ${res.status}`);
+    }
+    assert.deepEqual(wrong, []);
+    // The upper-case and escaped forms of the prefix are not under /cal/ at all.
+    assert.equal((await raw(port, GET, `/CAL/${token}.ics`)).status, 403);
+    assert.equal((await raw(port, GET, `/cal%2f${token}.ics`)).status, 403);
+    assert.equal((await raw(port, GET, `//cal/${token}.ics`)).status, 400);
+
+    // A rotated token is dead, the new one lives; a turned-off one is dead.
+    const jwt = access({ email: LUCA });
+    const second = JSON.parse((await call('/api/calendar/feed', { method: 'POST', jwt, body: {} })).body).token;
+    assert.equal((await raw(port, GET, `/cal/${token}.ics`)).status, 404);
+    assert.equal((await raw(port, GET, `/cal/${second}.ics`)).status, 200);
+    await call('/api/calendar/feed/remove', { method: 'POST', jwt, body: {} });
+    assert.equal((await raw(port, GET, `/cal/${second}.ics`)).status, 404);
+    for (const line of lines.filter(l => l.startsWith('cal:'))) assert.match(line, /^cal: (feed served \((GET|HEAD)\) to|unknown path \((GET|HEAD|POST)\) from) -$/);
   }));

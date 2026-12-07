@@ -13,7 +13,7 @@ import { expenseFormPage, fewMembersPage } from '../src/web/pages/expense-form.m
 import { isAnswer, json, page, redirect, download } from '../src/web/answers.mjs';
 
 const MEMBER = { name: 'Luca', short: 'LU' };
-const ALL = ['/', '/expenses', '/expenses/new', '/settle', '/more'];
+const ALL = ['/', '/expenses', '/expenses/new', '/calendar', '/settle', '/more'];
 
 /** A frame with the navigation for `paths`, the fields not under test left at a plain value. */
 const frame = (paths, extra = {}) => appPage({
@@ -39,15 +39,15 @@ test('the frame holds the skip link first, then the rail with the navigation, th
   assert.match(html, /<script type="module" src="\/static\/1\.2\.3\/frame\.js"><\/script>/);
 });
 
-test('the navigation lists all five items in the order new, overview, expenses, settle, more', () => {
+test('the navigation lists all six items in the order new, overview, expenses, calendar, settle, more', () => {
   const html = frame(ALL);
-  assert.deepEqual(keys(html), ['new', 'overview', 'expenses', 'settle', 'more']);
-  assert.deepEqual(NAV.map(i => i.key), ['new', 'overview', 'expenses', 'settle', 'more']);
-  assert.deepEqual(NAV.map(i => i.href), ['/expenses/new', '/', '/expenses', '/settle', '/more']);
-  assert.deepEqual([...html.matchAll(/data-nav="[a-z]+" href="([^"]+)"/g)].map(m => m[1]), ALL.toSorted((a, b) => ['/expenses/new', '/', '/expenses', '/settle', '/more'].indexOf(a) - ['/expenses/new', '/', '/expenses', '/settle', '/more'].indexOf(b)));
+  assert.deepEqual(keys(html), ['new', 'overview', 'expenses', 'calendar', 'settle', 'more']);
+  assert.deepEqual(NAV.map(i => i.key), ['new', 'overview', 'expenses', 'calendar', 'settle', 'more']);
+  assert.deepEqual(NAV.map(i => i.href), ['/expenses/new', '/', '/expenses', '/calendar', '/settle', '/more']);
+  assert.deepEqual([...html.matchAll(/data-nav="[a-z]+" href="([^"]+)"/g)].map(m => m[1]), ALL.toSorted((a, b) => ['/expenses/new', '/', '/expenses', '/calendar', '/settle', '/more'].indexOf(a) - ['/expenses/new', '/', '/expenses', '/calendar', '/settle', '/more'].indexOf(b)));
   assert.match(html, /class="nav-item nav-new" data-nav="new"/, 'the round button is the first and the only primary');
   assert.equal(html.match(/nav-new/g).length, 1);
-  for (const label of ['Neue Ausgabe', 'Übersicht', 'Ausgaben', 'Abrechnung', 'Mehr']) assert.match(html, new RegExp(`<span class="nav-label">${label}</span>`), label);
+  for (const label of ['Neue Ausgabe', 'Übersicht', 'Ausgaben', 'Kalender', 'Abrechnung', 'Mehr']) assert.match(html, new RegExp(`<span class="nav-label">${label}</span>`), label);
 });
 
 test('an item whose page is not in the route table is not rendered, and a POST route is not a page', () => {
@@ -272,7 +272,7 @@ test('inside a household every path the frame writes carries the prefix, and the
     nav: { ...navFor([...ALL, '/more/profile']), base: '/h/2', household, memberships: [{ household: 1, name: 'Example_Home', member: 1, role: 'member' }, { household: 2, name: 'Example_Flat', member: 4, role: 'admin' }] },
   });
   assert.match(html, /<body class="app-body" data-base="\/h\/2">/);
-  assert.deepEqual([...html.matchAll(/data-nav="[a-z]+" href="([^"]+)"/g)].map(m => m[1]), ['/h/2/expenses/new', '/h/2/', '/h/2/expenses', '/h/2/settle', '/h/2/more']);
+  assert.deepEqual([...html.matchAll(/data-nav="[a-z]+" href="([^"]+)"/g)].map(m => m[1]), ['/h/2/expenses/new', '/h/2/', '/h/2/expenses', '/h/2/calendar', '/h/2/settle', '/h/2/more']);
   assert.match(html, /class="back" href="\/h\/2\/more"/);
   assert.match(html, /class="rail-user" href="\/h\/2\/more\/profile"/);
   // The name of the household under the person, as the way to the others: only for somebody who has several.

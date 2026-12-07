@@ -239,7 +239,7 @@ test('the more page offers the way to the other households only to a person who 
 test('every link a household page writes carries that household, for both households', () =>
   withApp(async ({ call, stores }) => {
     const s = seed(stores);
-    const allowed = /^(\/h\/[0-9]+\/|\/static\/|\/switch$|\/welcome$|\/manifest\.webmanifest$|\/favicon\.ico$|\/$|#)/;
+    const allowed = /^(\/h\/[0-9]+\/|\/static\/|\/switch$|\/welcome$|\/manifest\.webmanifest$|\/favicon\.ico$|\/$|#|\/cdn-cgi\/access\/logout$)/;
     for (const [id, who] of [[s.a, LUCA], [s.a, MARA], [s.b, MARA]]) {
       for (const path of ['/', '/expenses', '/expenses/new', '/settle', '/more', '/more/members', '/more/profile', '/more/start', '/more/privacy', '/more/export']) {
         const res = await call(`/h/${id}${path}`, as(who));

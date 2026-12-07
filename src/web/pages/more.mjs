@@ -75,7 +75,7 @@ function row(item, context) {
  * `paths` are the GET routes of the table (see routePaths), `facts` what the
  * notes beside the links say (see `note`), and `timeZone` the household's.
  */
-export function morePage({ member, language, version, nav, paths = [], facts = { name: member.name, members: [], startMonth: null }, timeZone = 'Europe/Zurich' }) {
+export function morePage({ member, language, version, nav, paths = [], facts = { name: member.name, members: [], startMonth: null }, timeZone = 'Europe/Zurich', signOut = false }) {
   const text = key => t(language, key);
   const { base = '', household, memberships = [] } = nav;
   const links = settingsFor(paths, { admin: member.role === 'admin' }).map(item => row(item, { language, timeZone, facts, base })).join('\n');
@@ -86,9 +86,14 @@ export function morePage({ member, language, version, nav, paths = [], facts = {
     : '';
   const settings = links || switchRow ? card({ title: text('more.settings_title'), body: `<nav class="menu" aria-label="${esc(text('more.settings_title'))}">\n${switchRow}${links}\n</nav>` }) : '';
   const install = card({ title: text('install.title'), body: `<p>${esc(text('install.android'))}</p>\n<p>${esc(text('install.ios'))}</p>` });
+  // Cloudflare Access ends the session at this path, on its own edge: the app
+  // has no route there. Without Access (AUTH_MODE=none) there is no session to end.
+  const signOutBlock = signOut
+    ? `\n${button({ label: text('more.signout'), kind: 'secondary', href: '/cdn-cgi/access/logout' })}\n<p class="hint">${esc(text('more.signout_hint'))}</p>`
+    : '';
   const session = card({
     title: text('more.session_title'),
-    body: `${button({ label: text('session.reset'), kind: 'secondary', id: 'reset' })}\n<p class="hint">${esc(text('session.reset_hint'))}</p>`,
+    body: `${button({ label: text('session.reset'), kind: 'secondary', id: 'reset' })}\n<p class="hint">${esc(text('session.reset_hint'))}</p>${signOutBlock}`,
   });
   const about = card({
     title: text('more.about_title'),

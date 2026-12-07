@@ -20,6 +20,19 @@ const patternOf = (path, scope) => new RegExp(`^${scope === 'person' ? '' : '/h/
 const known = ROUTES.map(r => ({ method: r.method, path: r.path, scope: r.scope, re: patternOf(r.path, r.scope) }));
 const hasRoute = (method, path) => known.some(r => r.method === method && r.re.test(path));
 
+/**
+ * The calendar links every month from 2000 to 2099 and every day of each, so
+ * a walk that follows all of them never ends and meets no new kind of page.
+ * It follows the calendar's links only around the days of this test, which is
+ * enough to reach the neighbouring months and both ends of the agenda.
+ */
+const CALENDAR_WINDOW = ['2026-10', '2027-02'];
+function beyondCalendarWindow(url) {
+  if (!/\/calendar(?:\/agenda)?$/.test(url.pathname)) return false;
+  const at = url.searchParams.get('month') ?? url.searchParams.get('day') ?? url.searchParams.get('from');
+  return at !== null && (at.slice(0, 7) < CALENDAR_WINDOW[0] || at.slice(0, 7) > CALENDAR_WINDOW[1]);
+}
+
 const decode = s => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
 
 /** The attributes of one start tag, as `{ name: value }` (a bare attribute has the value ''). */
@@ -99,6 +112,13 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
     assert.equal(undone.status, 201);
     assert.equal((await send('POST', `/api/settlements/${undone.json.id}/remove`, { version: undone.json.version })).status, 200);
 
+    // The calendar: a repeating event for both of them, one for Luca, and a deleted one.
+    const weekly = await send('POST', '/api/events', { client_id: 'links-test-event-0001', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03', start_time: '07:00', end_time: '07:30', recurrence: 'weekly' });
+    const dinner = await send('POST', '/api/events', { client_id: 'links-test-event-0002', title: 'Example_Dinner', place: 'Example_Place', start_day: '2026-12-12', end_day: '2026-12-13', members: [1] });
+    const cancelled = await send('POST', '/api/events', { client_id: 'links-test-event-0003', title: 'Example_Cancelled', start_day: '2026-12-15', end_day: '2026-12-15' });
+    assert.deepEqual([weekly.status, dinner.status, cancelled.status], [201, 201, 201]);
+    assert.equal((await send('POST', `/api/events/${cancelled.json.id}/remove`, { version: cancelled.json.version })).status, 200);
+
     const setLanguage = async language => {
       const profile = await call('/more/profile', { jwt });
       const version = Number(/<form id="profile" data-version="(\d+)"/.exec(profile.body)[1]);
@@ -115,6 +135,12 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       `/expenses/${dropped.id}/edit`,
       `/expenses?month=2026-12&deleted=${dropped.id}`,
       '/expenses?month=2026-10&category=groceries',
+      `/calendar/${weekly.json.id}`,
+      `/calendar/${dinner.json.id}/edit`,
+      `/calendar/${cancelled.json.id}`,
+      `/calendar/${cancelled.json.id}/edit`,
+      `/calendar?month=2026-12&day=2026-12-12&deleted=${cancelled.json.id}`,
+      '/calendar/new?day=2026-12-10',
       `/settle?undo=${undone.json.id}`,
       `/settle?undo=${live.json.id}`,
       '/settle?undo=999',
@@ -126,6 +152,10 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       const problems = [];
       const reached = new Map(); // path and query -> { status, from, via, type }
       const outside = [];
+      // Paths that Cloudflare Access answers on its own edge. The app has no
+      // route there (in this test it would answer 404), so the walk records
+      // them and does not fetch them.
+      const edge = [];
       const queue = [{ path: '/h/1/', from: '(start)', via: 'start' }];
       for (const path of named) queue.push({ path, from: '(named in the task)', via: 'named' });
 
@@ -205,10 +235,15 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
           if (/^(?:mailto|tel):/i.test(target.value)) continue;
           let url;
           try { url = new URL(target.value, `${HOST}${end}`); } catch { problems.push(`${target.via} on ${path}: ${target.value} is not a URL`); continue; }
+          if (url.origin === HOST && url.pathname.startsWith('/cdn-cgi/')) {
+            edge.push(url.pathname);
+            continue;
+          }
           if (url.origin !== HOST) {
             outside.push({ from: path, via: target.via, value: target.value });
             continue;
           }
+          if (beyondCalendarWindow(url)) continue;
           queue.push({ path: url.pathname + url.search, from: path, via: target.via, method: target.method });
         }
       }
@@ -218,7 +253,7 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       // ----- the walk was a real one -----
       const paths = [...reached.keys()];
       // The walk finds the pages of the frame, the settings, a booking and the downloads.
-      for (const must of ['/expenses/new', '/expenses', '/settle', '/more', '/more/profile', '/more/members', '/more/start', '/more/export', '/more/privacy', `/expenses/${december.id}`, '/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'].map(p => `/h/1${p}`)) {
+      for (const must of ['/expenses/new', '/expenses', '/settle', '/more', '/more/profile', '/more/members', '/more/start', '/more/export', '/more/privacy', '/calendar', '/calendar/agenda', '/calendar/new?day=2026-12-10', '/calendar/feed', `/calendar/${weekly.json.id}`, `/expenses/${december.id}`, '/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'].map(p => `/h/1${p}`)) {
         assert.ok(reached.has(must), `${language}: ${must} was reached`);
       }
       assert.ok(paths.some(p => /^\/static\/[^/]+\/app\.css$/.test(p)), `${language}: the stylesheet was fetched`);
@@ -226,6 +261,8 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       assert.ok(paths.some(p => /\.woff2$/.test(p)), `${language}: a font was fetched through the stylesheet`);
       assert.ok(paths.some(p => p.startsWith('/h/1/expenses?month=')), `${language}: the month switch was followed`);
       assert.ok(paths.length > 40, `${language}: only ${paths.length} addresses were followed`);
+      // The one link to the edge is the sign-out on the More page.
+      assert.deepEqual([...new Set(edge)], ['/cdn-cgi/access/logout'], `${language}: the links to the edge`);
       // A link that leaves the app goes to https.
       assert.deepEqual(outside.filter(o => !o.value.startsWith('https://')), [], `${language}: a link out of the app that is not https`);
     }
@@ -238,6 +275,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
+    await send('POST', '/api/events', { client_id: 'links-reach-event-01', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03' });
 
     // Breadth first over `<a href>` only: which GET routes of the table can a person get to by clicking?
     const seen = new Set(['/h/1/']);
@@ -250,7 +288,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
       for (const { via, value } of pointsAt(res.body)) {
         if (via !== '<a href>' || value.startsWith('#')) continue;
         const url = new URL(value, `${HOST}${path.split('?')[0]}`);
-        if (url.origin !== HOST) continue;
+        if (url.origin !== HOST || url.pathname.startsWith('/cdn-cgi/') || beyondCalendarWindow(url)) continue;
         const next = url.pathname + url.search;
         if (!seen.has(next)) { seen.add(next); queue.push(next); }
       }

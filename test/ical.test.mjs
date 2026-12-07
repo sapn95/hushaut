@@ -108,3 +108,17 @@ test('a calendar without entries is still a calendar', () => {
   assert.ok(text.startsWith('BEGIN:VCALENDAR\r\n'));
   assert.ok(!text.includes('VEVENT'));
 });
+
+test('a location and a sequence are written when given, escaped and folded, and left out when not', () => {
+  const stamp = new Date('2026-12-05T14:05:09Z');
+  const base = { uid: 'e1-20261210@hushaut', summary: 'Example_Bins', allDay: true, start: '2026-12-10', end: '2026-12-11' };
+  const plain = unfold(buildCalendar({ name: 'x', events: [base], stamp }));
+  assert.ok(!plain.some(l => l.startsWith('LOCATION') || l.startsWith('SEQUENCE')));
+  const place = 'Example_Zürich, Bärenplatz; Café Über den Dächern der Stadt, im zweiten Stock links';
+  const text = buildCalendar({ name: 'x', events: [{ ...base, location: place, sequence: 0 }, { ...base, uid: 'e2@hushaut', location: '', sequence: 4 }], stamp });
+  const lines = unfold(text);
+  assert.ok(lines.includes(`LOCATION:${place.replaceAll(',', String.raw`\,`).replaceAll(';', String.raw`\;`)}`));
+  assert.deepEqual(lines.filter(l => l.startsWith('SEQUENCE')), ['SEQUENCE:0', 'SEQUENCE:4'], 'a sequence of 0 is written');
+  assert.equal(lines.filter(l => l.startsWith('LOCATION')).length, 1, 'an empty place is not a location');
+  for (const line of text.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75, line);
+});

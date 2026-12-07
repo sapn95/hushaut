@@ -238,8 +238,8 @@ const PAGES = [
 const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'];
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
-/** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. */
-const ELSEWHERE = ['/switch', '/more/admin'];
+/** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs. */
+const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit'];
 
 test('this file visits every GET route of the app', () => {
   const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);
@@ -455,7 +455,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       const json = await get('luca', '/export/hushaut.json');
       assert.equal(json.status, 200);
       const data = JSON.parse(json.body);
-      assert.deepEqual(Object.keys(data).toSorted(), ['expenses', 'household', 'members', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
+      assert.deepEqual(Object.keys(data).toSorted(), ['events', 'expenses', 'household', 'members', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
       assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }], `${note}: the people in the JSON`);
       assert.deepEqual(data.start.balances, want.start, `${note}: the start balance in the JSON`);
       assert.deepEqual(

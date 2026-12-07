@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEV_EMAIL } from '../config.mjs';
 import { pickLanguage, t } from '../i18n/index.mjs';
+import { memberCalendar } from '../cal/feed.mjs';
 import { testFeed } from '../cal/testfeed.mjs';
 import { isAnswer, redirect } from './answers.mjs';
 import { HINT_COOKIE, chosen, hintFrom, landing } from './choice.mjs';
@@ -40,6 +41,14 @@ export const BODY_LIMIT = 16 * 1024;
  * so it is refused like any other path, but it may carry a feed's secret.
  */
 const shownPath = path => (/^\/cal(?:\/|%2f|%5c)/i.test(path) ? '(a calendar path)' : path.slice(0, 200));
+
+/**
+ * A member's feed, on the raw path: 43 characters of the token alphabet and
+ * `.ics`, nothing before or after. Matched with one exact expression and
+ * before anything is looked up, so a path of any other shape never reaches the
+ * database.
+ */
+const FEED_PATH = /^\/cal\/([A-Za-z0-9_-]{43})\.ics$/;
 
 /** A request target is an absolute path: no host, no backslash (some parsers read it as a slash), no controls. */
 const SAFE_PATH = /^\/[\u0021-\u005b\u005d-\u007e\u0080-\uffff]*$/;
@@ -192,10 +201,11 @@ export function createApp(deps) {
 
   /**
    * /cal/ is reachable without sign-in, so the app decides alone and tells
-   * nothing: the one file there is served, and everything else is a plain 404,
-   * never a 403 or a redirect, which a calendar client could not make sense
-   * of. The log gets a fixed label and never the URL: the real feed will put a
-   * secret in the path.
+   * nothing: the test file and a member's own feed are served, and everything
+   * else is a plain 404, never a 403 or a redirect, which a calendar client
+   * could not make sense of. A wrong token, a path that is no token and a
+   * failed lookup all answer with the same bytes. The log gets a fixed label
+   * and never the URL: the path holds the feed's secret.
    *
    * The log does say how the file was asked for and by whom. The test file
    * is there to learn how Google Calendar and Outlook fetch a subscription,
@@ -206,9 +216,27 @@ export function createApp(deps) {
   function calendar(req, res, path) {
     // An empty name counts as none.
     const client = String(req.headers['user-agent'] || '-').replace(/[^\x20-\x7e]/g, '?').slice(0, CLIENT_NAME_MAX);
-    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/cal/test.ics') {
+    const reads = req.method === 'GET' || req.method === 'HEAD';
+    if (reads && path === '/cal/test.ics') {
       log(`cal: test feed served (${req.method}) to ${client}`);
       return send(res, 200, 'text/calendar', testFeed({ now: now(), timeZone }));
+    }
+    const token = reads ? FEED_PATH.exec(path)?.[1] : undefined;
+    if (token) {
+      let body = null;
+      try {
+        const found = stores.feeds.lookup(token);
+        if (found) body = memberCalendar({ stores, found, now: now(), timeZone });
+      } catch (err) {
+        // The class only: a message could quote a row.
+        log(`cal: lookup failed (${className(err)})`);
+      }
+      if (body !== null) {
+        log(`cal: feed served (${req.method}) to ${client}`);
+        // One person's calendar: the default no-store stays, so no copy
+        // outlives a link that was turned off or renewed.
+        return send(res, 200, 'text/calendar', body);
+      }
     }
     log(`cal: unknown path (${req.method}) from ${client}`);
     return send(res, 404, 'text/plain', 'not found');
@@ -380,7 +408,7 @@ export function createApp(deps) {
     // household handler gets the bound stores and never the address: only a
     // handler of a route without a household can read it.
     const language = languageForFailure();
-    const common = { req, language, params, query, body, now: now(), version, timeZone, t: (key, values) => t(language, key, values) };
+    const common = { req, language, params, query, body, now: now(), version, timeZone, signOut: Boolean(verify), t: (key, values) => t(language, key, values) };
     const context = inside
       ? { ...common, member: inside.member, household: inside.household, base, memberships: mine, stores: stores.forHousehold(inside.household.id), nav: inside.nav }
       : { ...common, email: who.email, founder, memberships: mine, hint: hintFrom(req.headers.cookie), stores, nav };
