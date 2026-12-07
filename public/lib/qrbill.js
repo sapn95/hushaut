@@ -59,9 +59,18 @@ function creditorOf(lines) {
   return null;
 }
 
-/** Whether the reference fits its type: 27 digits (QRR), an ISO 11649 creditor reference (SCOR), or none (NON). */
+const MOD10_CARRY = [0, 9, 4, 6, 8, 2, 7, 1, 3, 5];
+
+/** Whether the last digit of a QR reference is the recursive modulo 10 check digit of the digits before it. */
+function qrrChecksumOk(reference) {
+  let carry = 0;
+  for (const char of reference.slice(0, -1)) carry = MOD10_CARRY[(carry + Number(char)) % 10];
+  return (10 - carry) % 10 === Number(reference.at(-1));
+}
+
+/** Whether the reference fits its type: 27 digits with a right check digit (QRR), an ISO 11649 creditor reference (SCOR), or none (NON). */
 function referenceFits(type, reference) {
-  if (type === 'QRR') return /^[0-9]{27}$/.test(reference);
+  if (type === 'QRR') return /^[0-9]{27}$/.test(reference) && qrrChecksumOk(reference);
   // The check digits are the same mod 97 rule as an IBAN's, so a mistyped creditor reference is refused too.
   if (type === 'SCOR') return /^RF[0-9]{2}[0-9A-Z]{1,21}$/.test(reference) && ibanChecksumOk(reference);
   return type === 'NON' && reference === '';

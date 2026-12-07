@@ -331,7 +331,8 @@ export function createApp(deps) {
     const languageForFailure = () => inside?.member.language ?? accept;
     /** A member who mistypes a path keeps the navigation: the error page sits in the frame for them. Anybody else gets the bare page. */
     const frameForFailure = () => (inside ? { member: inside.member, nav: inside.nav } : undefined);
-    const refuse = (status, key, extra, as) => fail(res, { status, api, language: languageForFailure(), key, extra, frame: frameForFailure(), as });
+    // The share target's body is never read, so every answer to it, a refusal too, must end the connection.
+    const refuse = (status, key, extra, as) => fail(res, { status, api, language: languageForFailure(), key, extra: sharing ? { ...extra, connection: 'close' } : extra, frame: frameForFailure(), as });
     // The 500 answer is made outside this function and needs the same language.
     at.language = languageForFailure;
 
@@ -475,7 +476,8 @@ export function createApp(deps) {
           // Method, path without the query, and the reason: enough to find the
           // cause, and no address and no token.
           log(`refused ${req.method} ${shownPath(path)}: ${who.reason}`);
-          return fail(res, { status: 403, api: isApi(path), language: pickLanguage(req.headers['accept-language']) });
+          const unread = req.method === 'POST' && path === SHARE_PATH;
+          return fail(res, { status: 403, api: isApi(path), language: pickLanguage(req.headers['accept-language']), extra: unread ? { connection: 'close' } : undefined });
         }
         await dispatch(req, res, who, path, new URLSearchParams(at < 0 ? '' : target.slice(at + 1)), target, where);
       } catch (err) {

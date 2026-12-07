@@ -53,8 +53,8 @@ browser, as an installed app, and in a desktop browser.
   and reads a Swiss QR-bill, "Choose photo" reads one from a picture. The
   amount (CHF only), the purpose (payee and message) and today's day go into
   the form, and a box under it shows payee, IBAN and reference to compare with
-  the paper. Nothing is booked until you tap Save, and nothing leaves the
-  device. See "Reading a bill and sharing to hushaut".
+  the paper. Nothing is booked until you tap Save, and the app sends nothing
+  of the bill to the server. See "Reading a bill and sharing to hushaut".
 - Sharing to hushaut (0.8.0): in the installed app on Android, a picture or a
   PDF of a bill can be shared to hushaut from another app. It opens the form
   for a new expense, which reads a QR code in the picture and otherwise takes
@@ -392,7 +392,7 @@ the only one, or the one the hint cookie names, else the page "Your households".
 The service worker takes that POST on the device. It keeps the first picture or
 PDF (at most 25 MiB) and the words in a cache of its own and answers 303 to
 `/share?shared=1`, which the server turns into the form with a marker. The
-server never receives the file. On the form, the picture is read for a QR code
+server does not get the file on this path. On the form, the picture is read for a QR code
 as above and shown as a small preview. For a PDF, or when there is no code, the
 page says "No QR code found, please type in the amount" and takes the shared
 title or text as the purpose. A plain amount in the shared text ("CHF 45.90")
@@ -402,7 +402,7 @@ deleted when the worker starts and on the next visit of the page.
 
 Where there is no worker for the POST (the app is not installed, or another
 browser shares), `POST /share` and `GET /share` redirect to the form with a line
-that says what works. The POST body is not read. A shared item cannot be read in
+that says what works. The POST body is not read or stored, but the browser has already sent it. A shared item cannot be read in
 a browser that does not support the share target (iOS, desktop). With several
 households and no hint cookie yet, the shared item lands on the choice page and
 is kept for ten minutes, but the form is not opened.
@@ -507,9 +507,12 @@ provider is asked once a day and not on every page.
 ## Privacy
 
 There is no telemetry and no third-party request from the browser: fonts are
-served from the app. A bill that is scanned, chosen or shared stays on the
+served from the app. A bill that is scanned or chosen stays on the
 device: the picture and the code are read by the browser and the server gets
-nothing but what is saved with the expense. The server fetches Cloudflare's public keys and nothing
+nothing but what is saved with the expense. A bill shared from another app stays on
+the device when the installed service worker takes the share. Where no worker
+does, the browser's own request `POST /share` carries the file to the server,
+which does not read or store the body but cannot undo that the bytes were sent. The server fetches Cloudflare's public keys and nothing
 else, unless the option `SIGNIN_PICTURE=1` is on (see "The picture of the
 sign-in account"). Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
 that household's sign-in addresses and nobody else's. The example backup job copies it

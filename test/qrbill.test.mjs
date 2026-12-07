@@ -107,7 +107,7 @@ test('the reference fits its type: 27 digits, an RF creditor reference, or none'
   assert.equal(parseQrBill(payload({ 27: 'SCOR', 28: 'RF18539007547034', 3: IBAN })).bill.referenceType, 'SCOR');
   assert.equal(reason(payload({ 27: 'SCOR', 28: 'RF99539007547034', 3: IBAN })), 'reference', 'bad check digits');
   assert.equal(parseQrBill(payload({ 27: 'NON', 28: '', 3: IBAN })).bill.reference, '');
-  for (const over of [{ 28: '123' }, { 28: `${QRR}0` }, { 28: 'x'.repeat(27) }, { 27: 'SCOR', 28: '123456' }, { 27: 'SCOR', 28: 'RF18' }, { 27: 'NON', 28: 'RF18539007547034' }, { 27: 'XXX' }, { 27: '' }]) {
+  for (const over of [{ 28: '123' }, { 28: `${QRR}0` }, { 28: `${QRR.slice(0, 26)}8` }, { 28: 'x'.repeat(27) }, { 27: 'SCOR', 28: '123456' }, { 27: 'SCOR', 28: 'RF18' }, { 27: 'NON', 28: 'RF18539007547034' }, { 27: 'XXX' }, { 27: '' }]) {
     assert.equal(reason(payload(over)), 'reference', JSON.stringify(over));
   }
 });
