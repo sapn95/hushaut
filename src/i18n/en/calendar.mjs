@@ -127,6 +127,5 @@ export default {
   'cal.feed_other_copy': 'Copy the link. In your app look for "Subscribe by URL", "Add calendar from URL" or "Internet calendar", and paste the link there.',
   'cal.feed_confirm_rotate': 'The old link stops working at once. Make a new one?',
   'cal.feed_confirm_off': 'The link stops working at once. Turn it off?',
-  'cal.feed_removed': 'The link is turned off.',
   'cal.feed_test': 'To check that your calendar app can read a feed, use the test calendar:',
 };

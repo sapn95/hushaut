@@ -64,14 +64,19 @@ test('no text carries a dash, and the German ones address the person as du', () 
 test('every key the code uses exists', () => {
   const used = new Set();
   const dir = join(import.meta.dirname, '..', 'src');
-  for (const file of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.mjs'))) {
+  // The dictionaries define the keys; reading them as source would make every key count as used.
+  for (const file of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.mjs') && !/^i18n[\\/](de|en)[\\/]/.test(f))) {
     const source = readFileSync(join(dir, file), 'utf8');
     for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline|people|members|profile|start|privacy|settle|export|admin|switch|cal|repeating|year|picture|budget)(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
     // The expense part names its keys with a part of its own, and its error keys with two dots.
     for (const m of source.matchAll(/['"`]((?:expenses|error\.(?:expense|split|day|booking|version|ledger))(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
     // The error pages build their keys from their kind: page.<kind>_title and _text.
-    for (const m of source.matchAll(/`(page)\.\$\{kind\}_(title|text)`/g)) for (const kind of ['forbidden', 'not_found', 'method', 'server']) used.add(`${m[1]}.${kind}_${m[2]}`);
+    for (const m of source.matchAll(/`(page)\.\$\{kind\}_(title|text)`/g)) for (const kind of ['forbidden', 'admin_only', 'not_found', 'method', 'bad_request', 'server']) used.add(`${m[1]}.${kind}_${m[2]}`);
   }
+  // Keys the code builds from a variable: the category and split mode names and the "by you" lines.
+  for (const category of ['groceries', 'drinks', 'household', 'fixed', 'going_out', 'other']) used.add(`expenses.cat_${category}`);
+  for (const mode of ['equal', 'percent', 'fixed']) used.add(`expenses.mode_${mode}`);
+  for (const key of ['entered_by_you', 'changed_by_you', 'deleted_by_you']) used.add(`expenses.${key}`);
   for (const key of used) assert.ok(Object.hasOwn(de, key), `${key} is used but has no text`);
   // The store's refusals have three-part keys, which the pattern above cannot see: they are used by the store.
   for (const key of Object.keys(de)) assert.ok(used.has(key) || ERROR_KEYS.includes(key), `${key} has a text but nothing uses it`);
