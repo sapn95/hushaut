@@ -290,7 +290,7 @@ test('a handler gets the context of the plan, and a redirect, a download and a p
     const res = await call('/expenses/42?month=2026-12&category=groceries', { language: 'en' });
     assert.equal(res.status, 200);
     // A household handler gets the household and the bound stores, and never the address.
-    assert.deepEqual(Object.keys(seen).sort(), ['base', 'body', 'household', 'language', 'member', 'memberships', 'nav', 'now', 'params', 'query', 'req', 'stores', 't', 'timeZone', 'version'].sort());
+    assert.deepEqual(Object.keys(seen).sort(), ['base', 'body', 'household', 'language', 'member', 'memberships', 'nav', 'now', 'params', 'query', 'req', 'signOut', 'stores', 't', 'timeZone', 'version'].sort());
     assert.ok(!('email' in seen), 'no household handler can read the address');
     assert.deepEqual(seen.params, { id: 42 });
     assert.equal(seen.query.get('month'), '2026-12');
@@ -314,7 +314,7 @@ test('a handler gets the context of the plan, and a redirect, a download and a p
 
     // A person handler gets the address, the browser's language and the whole store set, and no household.
     assert.equal((await call('/switch', { language: 'en' })).status, 200);
-    assert.deepEqual(Object.keys(person).sort(), ['body', 'email', 'founder', 'hint', 'language', 'memberships', 'nav', 'now', 'params', 'query', 'req', 'stores', 't', 'timeZone', 'version'].sort());
+    assert.deepEqual(Object.keys(person).sort(), ['body', 'email', 'founder', 'hint', 'language', 'memberships', 'nav', 'now', 'params', 'query', 'req', 'signOut', 'stores', 't', 'timeZone', 'version'].sort());
     assert.equal(person.email, LUCA);
     assert.equal(person.founder, true);
     assert.equal(person.language, 'en');
@@ -644,7 +644,7 @@ test('every answer of every route carries the headers of send(), with the same p
       assert.ok(!/\sstyle\s*=/i.test(res.body), `${what}: no style attribute`);
       assert.ok(!/<[^>]*\son[a-z]+\s*=/i.test(res.body), `${what}: no event handler attribute`);
       assert.ok(!/javascript:/i.test(res.body), `${what}: no javascript: URL`);
-      for (const script of res.body.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)) assert.match(script[0], /^<script type="module" src="\/static\/0\.0\.0-test\/[a-z]+\.js"><\/script>$/, `${what}: only a module file, no body`);
+      for (const script of res.body.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/g)) assert.match(script[0], /^<script type="module" src="\/static\/0\.0\.0-test\/[a-z-]+\.js"><\/script>$/, `${what}: only a module file, no body`);
     }
   }, { routes });
 });

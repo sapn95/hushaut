@@ -59,14 +59,20 @@ function eventLines(event, stamp) {
   } else {
     lines.push(`DTSTART:${utcValue(event.start)}`, `DTEND:${utcValue(event.end)}`);
   }
-  lines.push(`SUMMARY:${escapeText(event.summary)}`, 'END:VEVENT');
+  lines.push(`SUMMARY:${escapeText(event.summary)}`);
+  // Both are optional. A SEQUENCE that rises with an edit is what makes a
+  // client take the changed entry instead of keeping its old copy.
+  if (event.location) lines.push(`LOCATION:${escapeText(event.location)}`);
+  if (Number.isInteger(event.sequence)) lines.push(`SEQUENCE:${event.sequence}`);
+  lines.push('END:VEVENT');
   return lines;
 }
 
 /**
  * The text of a calendar. `events` hold `uid`, `summary` and either
  * `allDay: true` with `start` and `end` as `YYYY-MM-DD` (end exclusive), or
- * `start` and `end` as Dates. `stamp` is the DTSTAMP of every entry.
+ * `start` and `end` as Dates. `location` and `sequence` are optional. `stamp`
+ * is the DTSTAMP of every entry.
  */
 export function buildCalendar({ name, events, stamp }) {
   const lines = [

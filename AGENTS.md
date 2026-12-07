@@ -44,10 +44,11 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the icons, `node:sqlite` for storage.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - A household owns every row. Stores are bound: `stores.forHousehold(id)`
-  returns `members`, `household`, `expenses`, `settlements`, `ledger` and
-  `exporter` for that one household, and a handler reaches them through
+  returns `members`, `household`, `expenses`, `settlements`, `events`,
+  `feeds` (a member's own link), `ledger` and `exporter` for that one household, and a handler reaches them through
   `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
-  household). A new table gets `household_id`, a trigger that refuses a
+  household), and `stores.feeds.lookup(token)`, which has no household because
+  the request that calls it carries only the token. A new table gets `household_id`, a trigger that refuses a
   cross-household row, and its store inside `forHousehold`. A query on a
   household table names `household_id`; `test/store-sql-net.test.mjs` fails
   on one that does not.
@@ -98,6 +99,22 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   at all: Access lets `/cal/*` through unchecked and unlogged. Match the raw
   path exactly and never normalise it (no `startsWith`, no decoding, no
   `new URL`). `test/calendar-path.test.mjs` pins it with raw targets.
+- A member's feed is `/cal/<43 characters>.ics`, matched by one exact regular
+  expression in `calendar()` in `src/web/server.mjs`. The token is shown once,
+  in the answer to `POST /api/calendar/feed`, and the database keeps only its
+  SHA-256. A wrong token, a path of another shape and a failed lookup answer
+  with the same bytes. `src/cal/feed.mjs` writes the feed: short codes only,
+  no names, no notes, no `RRULE`, each occurrence an entry of its own. The
+  answer keeps the default `cache-control: no-store`, so no copy outlives a
+  link that was turned off or renewed.
+- The calendar pages live under `/h/<id>/calendar`, their API under
+  `/h/<id>/api/events` and `/h/<id>/api/calendar/feed`. Editing or deleting an
+  event changes the whole series. An event stores wall-clock days and times in
+  the household's zone, never UTC instants.
+- The sign-out link on the More page goes to `/cdn-cgi/access/logout`, a path
+  Cloudflare Access answers on its own edge. The app has no route there, the
+  page shows the link only when Access is on (`ctx.signOut`), and
+  `test/links.test.mjs` records such paths and does not fetch them.
 - `AUTH_MODE=none` listens on loopback by default. Any other `HOST` needs
   `INSECURE_NO_SIGN_IN=1`, because every request is then the same made-up
   member.
@@ -138,10 +155,10 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
-| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households. `choice.mjs` picks the household for a path without one |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar. `choice.mjs` picks the household for a path without one |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
-| `src/cal/` | iCalendar writer, zone arithmetic, the test feed |
+| `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), a member's feed (`feed.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
 | `public/lib/` | Code shared by browser and server: money, splits, periods, the API and form helpers |
@@ -202,3 +219,19 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   prefixes it looks for: a new prefix goes into that list.
 - A German text must not say `Sie` for a page or a thing either: the i18n
   test refuses the word. Write "die Seite" instead.
+- A page that links to every day of a hundred years (the calendar) makes a
+  link walk endless. `test/links.test.mjs` follows the calendar's links only
+  within a window of a few months around its test data.
+- The navigation bar has six places on a phone, with the round button in the
+  middle. The labels are set a size smaller and cut with an ellipsis, so that
+  "Abrechnung" does not push its neighbour at 320 pixels. A seventh item needs
+  a different design, not a smaller font.
+- `withHome` hands a test `stores.feeds` as the unbound token lookup, because
+  `feeds` is also a name on the unbound set. A test that issues a feed link
+  calls the API, or `env.stores.forHousehold(1).feeds`.
+- An event with a repetition spans at most seven days, and a window asked of
+  the store at most 62 days. A page that needs more clamps its window to the
+  days an event may use (2000-01-01 to 2099-12-31) before it asks.
+- Every key of a calendar text is written out in full where it is used. The
+  i18n test finds keys by their literal text, so a key built from a variable
+  looks unused.

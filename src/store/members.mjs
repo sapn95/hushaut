@@ -298,7 +298,7 @@ export function createMembers(db, { householdId }) {
 
   /**
    * Deletes a person who has no sign-in address and nothing that refers to
-   * them: no share, carry row, expense or settlement, and no history row
+   * them: no share, carry row, expense, settlement or event, and no history row
    * written by them about anything but themselves. Administrators only.
    */
   function remove(memberId, ctx) {
@@ -315,10 +315,15 @@ export function createMembers(db, { householdId }) {
         OR EXISTS (SELECT 1 FROM carry WHERE member_id = ?1)
         OR EXISTS (SELECT 1 FROM expense WHERE paid_by = ?1 OR created_by = ?1)
         OR EXISTS (SELECT 1 FROM settlement WHERE from_member = ?1 OR to_member = ?1 OR created_by = ?1)
-        OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1)) AS used`,
+        OR EXISTS (SELECT 1 FROM event_member WHERE member_id = ?1)
+        OR EXISTS (SELECT 1 FROM event WHERE created_by = ?1)
+        OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1) AND entity <> 'feed') AS used`,
         id,
       ).used;
       if (used) throw new ConflictError('member', 'error.member.has_bookings');
+      // A feed alone does not keep a person: its link goes with them, and the
+      // history rows about it (entity `feed`) are no booking either.
+      db.run('DELETE FROM cal_feed WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member WHERE id = ? AND household_id = ?', id, householdId);
       writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'remove', before: snapshot(before) });
       return { id };

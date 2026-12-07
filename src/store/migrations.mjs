@@ -325,4 +325,87 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'history actor is in another household'); END;
     `,
   },
+  {
+    version: 4,
+    // The calendar (0.4.0). The tables are new, so no row is migrated. Every
+    // table names its household and carries triggers that refuse a row which
+    // points at a member of another one, as the bookings do. The repetition
+    // list is checked in code: it will grow, and SQLite cannot alter a CHECK.
+    // "day IS date(day)" and not "=": for a text that is no date, date() is
+    // NULL, and a CHECK that evaluates to NULL passes. The end day is
+    // inclusive, because a person says "Monday to Wednesday". Times are
+    // wall-clock values in the household's zone, so a weekly 07:00 stays at
+    // 07:00 over a clock change.
+    sql: `
+      CREATE TABLE event (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        title TEXT NOT NULL,
+        place TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        start_day TEXT NOT NULL CHECK (start_day IS date(start_day)),
+        start_time TEXT CHECK (start_time IS NULL OR start_time GLOB '[0-2][0-9]:[0-5][0-9]'),
+        end_day TEXT NOT NULL CHECK (end_day IS date(end_day) AND end_day >= start_day),
+        end_time TEXT CHECK (end_time IS NULL OR end_time GLOB '[0-2][0-9]:[0-5][0-9]'),
+        recurrence TEXT NOT NULL DEFAULT 'none',
+        recur_until TEXT CHECK (recur_until IS NULL OR recur_until IS date(recur_until)),
+        version INTEGER NOT NULL DEFAULT 1,
+        client_id TEXT,
+        created_by INTEGER REFERENCES member(id),
+        created_at TEXT NOT NULL,
+        deleted_at TEXT,
+        CHECK ((start_time IS NULL) = (end_time IS NULL))
+      ) STRICT;
+      CREATE UNIQUE INDEX event_client ON event(created_by, client_id) WHERE client_id IS NOT NULL;
+      CREATE INDEX event_range ON event(household_id, start_day);
+
+      -- Who an event concerns. No row at all means everybody, so a member who
+      -- joins later sees the event too.
+      CREATE TABLE event_member (
+        event_id INTEGER NOT NULL REFERENCES event(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        PRIMARY KEY (event_id, member_id)
+      ) STRICT;
+      CREATE INDEX event_member_member ON event_member(member_id);
+
+      -- One subscription link per member. Only the SHA-256 of the secret is
+      -- kept, so the database cannot show a link again.
+      CREATE TABLE cal_feed (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (household_id, member_id)
+      ) STRICT;
+
+      -- No row points across households. IS NOT so that a missing member
+      -- (NULL) counts as different. NULL in created_by is the system.
+      CREATE TRIGGER event_author_insert BEFORE INSERT ON event
+      WHEN NEW.created_by IS NOT NULL
+        AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by)
+      BEGIN SELECT RAISE(ABORT, 'event author is in another household'); END;
+      CREATE TRIGGER event_author_update BEFORE UPDATE ON event
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.created_by IS NOT NULL
+            AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'event author is in another household'); END;
+
+      CREATE TRIGGER event_member_household_insert BEFORE INSERT ON event_member
+      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
+           IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      BEGIN SELECT RAISE(ABORT, 'event concerns a member of another household'); END;
+      CREATE TRIGGER event_member_household_update BEFORE UPDATE OF event_id, member_id ON event_member
+      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
+           IS NOT (SELECT household_id FROM event WHERE id = NEW.event_id)
+      BEGIN SELECT RAISE(ABORT, 'event concerns a member of another household'); END;
+
+      CREATE TRIGGER cal_feed_household_insert BEFORE INSERT ON cal_feed
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'feed is for a member of another household'); END;
+      CREATE TRIGGER cal_feed_household_update BEFORE UPDATE OF household_id, member_id ON cal_feed
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'feed is for a member of another household'); END;
+    `,
+  },
 ];

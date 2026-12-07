@@ -40,7 +40,7 @@ test('a database filled at version 1 (0.1.1) comes through migrations 2 and 3 un
   version1(dir).close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 3);
+    assert.equal(db.version(), 4);
     assert.deepEqual(db.all('SELECT id, household_id, name, short, active, role FROM member ORDER BY id'), [
       { id: 1, household_id: 1, name: 'Luca', short: 'LU', active: 1, role: 'admin' },
       { id: 2, household_id: 1, name: 'Mara', short: 'MA', active: 0, role: 'member' },
@@ -112,7 +112,7 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 3);
+    assert.equal(db.version(), 4);
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1, 'the keys are on again');
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     assert.deepEqual(db.all('SELECT id, name, start_month, open_month, created_at FROM household'), [
@@ -227,7 +227,7 @@ test('running the program again on a migrated database changes nothing', () => w
   openDatabase(dir).close();
   const again = openDatabase(dir);
   try {
-    assert.equal(again.version(), 3);
+    assert.equal(again.version(), 4);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM member').n, 3);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM expense').n, 2);
   } finally {
@@ -501,6 +501,54 @@ test('a client id is unique per author, and a NULL author is never a repeat', ()
     assert.doesNotThrow(() => insert(null, 'Example_client_00000001'));
     assert.doesNotThrow(() => insert(1, null));
     assert.doesNotThrow(() => insert(1, null));
+  } finally {
+    db.close();
+  }
+}));
+
+test('a 0.3.0 database (version 3) upgrades to the calendar and keeps every row', () => withDir(dir => {
+  const old = openDatabase(dir, MIGRATIONS.slice(0, 3));
+  assert.equal(old.version(), 3);
+  old.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Example_Home', '2026-11', '2026-11', '2026-11-01T08:00:00.000Z'), (2, 'Example_Other', '2026-11', '2026-11', '2026-11-02T08:00:00.000Z')");
+  old.run("INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (1, 1, 'Luca', 'LU', 'de', 'admin', 'now'), (2, 1, 'Mara', 'MA', 'en', 'member', 'now'), (3, 2, 'Noah', 'NO', 'de', 'admin', 'now')");
+  old.run("INSERT INTO member_email (household_id, email, member_id) VALUES (1, 'luca@example.com', 1), (2, 'noah@example.com', 3)");
+  old.run("INSERT INTO expense (id, household_id, amount, purpose, day, category, paid_by, split, created_by, created_at) VALUES (5, 1, 4580, 'Example_Shop', '2026-11-04', 'groceries', 1, '{\"mode\":\"equal\",\"members\":[1,2]}', 1, 'now')");
+  old.run('INSERT INTO share (expense_id, member_id, amount) VALUES (5, 1, 2290), (5, 2, 2290)');
+  old.run("INSERT INTO settlement (id, household_id, from_member, to_member, amount, day, way, created_by, created_at) VALUES (4, 1, 2, 1, 800, '2026-11-06', 'twint', 2, 'now')");
+  old.run("INSERT INTO op (household_id, at, member_id, entity, entity_id, action, after) VALUES (1, 't1', 1, 'expense', 5, 'create', '{}')");
+  const tables = ['household', 'member', 'member_email', 'expense', 'share', 'settlement', 'carry', 'op'];
+  const snapshot = Object.fromEntries(tables.map(table => [table, old.all(`SELECT * FROM ${table} ORDER BY 1, 2`)]));
+  old.close();
+
+  const db = openDatabase(dir);
+  try {
+    assert.equal(db.version(), 4);
+    assert.equal(MIGRATIONS[3].rebuild, undefined, 'the calendar tables are new, so no table is rebuilt');
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
+    for (const table of ['event', 'event_member', 'cal_feed']) assert.equal(db.get(`SELECT COUNT(*) AS n FROM ${table}`).n, 0, table);
+    // The old data and the new tables work together: an event, its people, a link, and the balance of the old rows.
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    const home = stores.forHousehold(1);
+    const { event } = home.events.create({ client_id: 'Example_client_00000001', title: 'Example_Bins out', start_day: '2026-12-10', end_day: '2026-12-10', recurrence: 'weekly', members: [2] }, { by: 1, now: new Date('2026-12-05T14:00:00Z') });
+    assert.deepEqual([event.id, event.members], [1, [2]]);
+    assert.equal(home.feeds.issue({ by: 2, now: new Date('2026-12-05T14:00:00Z') }).created, true);
+    assert.equal(stores.forHousehold(2).events.listEvents().length, 0, 'household 2 sees nothing of it');
+    assert.deepEqual(home.ledger.balances().map(row => row.balance), [1490, -1490], 'the old bookings still count');
+  } finally {
+    db.close();
+  }
+}));
+
+test('migration 4 is not edited after release: its tables, triggers and indexes are the ones listed', () => withDir(dir => {
+  const db = openDatabase(dir);
+  try {
+    const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND name GLOB '*event*' OR type = ? AND name GLOB '*cal_feed*' ORDER BY name", type, type).map(r => r.name);
+    assert.deepEqual(names('table'), ['cal_feed', 'event', 'event_member']);
+    assert.deepEqual(names('trigger'), [
+      'cal_feed_household_insert', 'cal_feed_household_update', 'event_author_insert', 'event_author_update', 'event_member_household_insert', 'event_member_household_update',
+    ]);
+    assert.deepEqual(names('index').filter(n => !n.startsWith('sqlite_')), ['event_client', 'event_member_member', 'event_range']);
   } finally {
     db.close();
   }

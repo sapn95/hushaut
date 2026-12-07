@@ -50,7 +50,7 @@ export function literals(source) {
   return found;
 }
 
-const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op'];
+const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op', 'event', 'cal_feed'];
 const TOUCH = new RegExp(`\\b(?:INSERT INTO|UPDATE|FROM|JOIN)\\s+(?:${TABLES.join('|')})\\b`);
 
 /** The literals that read or write one of the six tables without naming `household_id`. */
@@ -77,6 +77,20 @@ test('the net catches a statement without the household, and lets a filtered one
   assert.deepEqual(unfiltered("db.all('SELECT id FROM member WHERE household_id = ? ORDER BY id')"), []);
   assert.deepEqual(unfiltered("db.get('SELECT id FROM household')"), [], 'the household table itself is no row of a household');
   assert.deepEqual(unfiltered("db.get('SELECT 1 FROM share WHERE expense_id = ?')"), [], 'share belongs to its expense');
+});
+
+test('the net covers the calendar tables: event and cal_feed need the household, event_member belongs to its event', () => {
+  assert.equal(unfiltered("db.all('SELECT id FROM event WHERE id = ?')").length, 1);
+  assert.equal(unfiltered("db.run('UPDATE event SET title = ? WHERE id = ?')").length, 1);
+  assert.equal(unfiltered("db.run('INSERT INTO event (title) VALUES (?)')").length, 1);
+  assert.equal(unfiltered("db.run('DELETE FROM cal_feed WHERE member_id = ?')").length, 1);
+  assert.equal(unfiltered("db.get('SELECT 1 FROM x JOIN cal_feed f ON f.member_id = x.id')").length, 1);
+  assert.deepEqual(unfiltered("db.all('SELECT id FROM event WHERE household_id = ?')"), []);
+  assert.deepEqual(unfiltered("db.all('SELECT member_id FROM event_member WHERE event_id = ?')"), [], 'event_member is reached through its event, like share');
+  const files = readdirSync(STORE);
+  assert.ok(files.includes('events.mjs') && files.includes('feeds.mjs'), 'the calendar stores are scanned');
+  const sql = literals(readFileSync(join(STORE, 'events.mjs'), 'utf8')).concat(literals(readFileSync(join(STORE, 'feeds.mjs'), 'utf8')));
+  assert.ok(sql.some(text => /\b(?:FROM|INTO|UPDATE) event\b/.test(text)) && sql.some(text => /\b(?:FROM|INTO|UPDATE) cal_feed\b/.test(text)), 'and they do touch both tables');
 });
 
 test('every statement in the store on a table with household_id names it', () => {

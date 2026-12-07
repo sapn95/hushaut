@@ -111,6 +111,6 @@ test('forHousehold: an id that is no household is NotFoundError, the same for ev
   for (const err of answers) assert.equal(err?.constructor.name, 'NotFoundError');
   assert.equal(root.forHousehold(1), root.forHousehold(1));
   assert.equal(root.forHousehold(1).id, 1);
-  assert.deepEqual(Object.keys(root.forHousehold(1)), ['id', 'members', 'household', 'expenses', 'settlements', 'ledger', 'exporter']);
-  assert.deepEqual(Object.keys(root), ['access', 'householdIds', 'forHousehold']);
+  assert.deepEqual(Object.keys(root.forHousehold(1)), ['id', 'members', 'household', 'expenses', 'settlements', 'ledger', 'events', 'feeds', 'exporter']);
+  assert.deepEqual(Object.keys(root), ['access', 'feeds', 'householdIds', 'forHousehold']);
 }));

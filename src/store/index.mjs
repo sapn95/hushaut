@@ -10,7 +10,9 @@
 import { createAccess } from './access.mjs';
 import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
+import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
+import { createFeedLookup, createFeeds } from './feeds.mjs';
 import { createHousehold } from './household.mjs';
 import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
@@ -21,9 +23,10 @@ export const DEFAULT_TIME_ZONE = 'Europe/Zurich';
 
 /**
  * Builds the stores on `db`. `timeZone` decides what "today" is for the day
- * rules and which month a new household starts in.
+ * rules and which month a new household starts in. `randomBytes` replaces the
+ * source of feed tokens, for a test.
  */
-export function createStores(db, { timeZone = DEFAULT_TIME_ZONE } = {}) {
+export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } = {}) {
   const bound = new Map();
 
   /** The household ids, ascending. */
@@ -46,11 +49,15 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE } = {}) {
       expenses: createExpenses(db, { householdId: id, timeZone }),
       settlements: createSettlements(db, { householdId: id, timeZone }),
       ledger: createLedger(db, { householdId: id }),
+      events: createEvents(db, { householdId: id }),
+      feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
       exporter: createExporter(db, { householdId: id, household }),
     };
     bound.set(id, set);
     return set;
   }
 
-  return { access: createAccess(db, { timeZone }), householdIds, forHousehold };
+  // `feeds` here is the one unbound call: a calendar app that fetches a link
+  // sends no sign-in, so the token alone says which household and member.
+  return { access: createAccess(db, { timeZone }), feeds: createFeedLookup(db), householdIds, forHousehold };
 }

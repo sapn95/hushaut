@@ -27,6 +27,11 @@ browser, as an installed app, and in a desktop browser.
 - Settling up: record a payment between two people, with a proposal for the
   amount that makes you even.
 - Export: expenses and settlements as CSV, everything as JSON.
+- Calendar (0.4.0): a month view and an agenda, events with a place, a note,
+  the people they concern and an optional weekly, monthly or yearly
+  repetition. Editing or deleting an event changes the whole series. Each
+  person can make a private link and subscribe to the calendar in Google
+  Calendar, Outlook or on a phone (see below).
 
 Amounts are whole Rappen, shown as CHF. The app has one currency.
 
@@ -36,17 +41,21 @@ Planned, each release usable on its own:
 2. Fixed costs, the month close, moving out.
 3. Receipt photos and the QR bill.
 4. Chores, waste collection and Web Push.
-5. Calendar with a subscription link.
-6. An MCP server.
+5. An MCP server.
 
 The expense period comes after 0.3.0: an expense that covers a span of days,
 split by who lived in the household on each day, never spread over months. Its
 arithmetic is already in `public/lib/period.js` and `public/lib/split.js`, but
 no form, store or page uses it yet.
 
-The calendar path `/cal/test.ics` already exists. It serves a fixed test file
-so you can check that Google Calendar or Outlook can reach and read a feed
-before there is real data in it.
+The calendar feed is a link per person: Calendar, Subscribe makes it.
+The link looks like `https://<host>/cal/<43 characters>.ics`. It is shown once,
+when you make it, and the app keeps only a hash of it, so a lost link is
+replaced by a new one, which stops the old one at once. Anybody who has the
+link can read the events that concern you and the ones that concern everybody,
+and nothing else: titles, places and the short codes of the people, no names,
+no notes. The test file `/cal/test.ics` is still there to check that your
+calendar app can read a feed at all.
 
 ## Run it on a laptop
 
@@ -91,12 +100,13 @@ The public server (`PORT`) sits behind a Cloudflare Tunnel. Every route needs
 a valid Cloudflare Access token, except two:
 
 - `GET /healthz` answers `ok` without a token, because the kubelet probes it.
-- `/cal/test.ics` and everything else under `/cal/` need no sign-in.
-  Calendar clients such as Google Calendar cannot sign in to Access, so a
-  subscription link has to work on its own. For now it serves a fixed test
-  file with no personal data, to `GET` and `HEAD`. Every other path under
-  `/cal/` answers 404. The server matches the raw request path exactly and
-  never normalises it, so `/cal/./test.ics` and `/cal/test.ics/` are 404 as
+- `/cal/test.ics`, a member's feed `/cal/<43 characters>.ics` and everything
+  else under `/cal/` need no sign-in. Calendar clients such as Google Calendar
+  cannot sign in to Access, so a subscription link has to work on its own. The
+  test file has no personal data. A feed is served to `GET` and `HEAD` for a
+  token that belongs to an active member. Every other path under `/cal/`, and
+  a token nobody has, answers the same plain 404. The server matches the raw
+  request path exactly and never normalises it, so `/cal/./test.ics` and `/cal/test.ics/` are 404 as
   well. A malformed request target gets 400, as it does anywhere else. The
   log notes each fetch with its method and the name the client gives itself,
   and never the path.
