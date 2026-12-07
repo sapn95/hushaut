@@ -294,3 +294,41 @@ test('the old versions are cleaned up without touching the hand-over, and the wo
   assert.ok(SOURCE.includes(`const HANDOVER_MAX_AGE_MS = ${handover.HANDOVER_MAX_AGE_MS / 60000} * 60 * 1000;`), 'the same age limit');
   assert.doesNotMatch(SOURCE.slice(SOURCE.indexOf('async function takeShare'), SOURCE.indexOf("self.addEventListener('install'")), /\bfetch\(/, 'a share goes to no server');
 });
+
+test('a sweep that read an old description does not delete the hand-over a share wrote meanwhile', async () => {
+  const worker = loadWorker();
+  // Let the sweep that runs when the worker starts finish before the old entry exists.
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const old = await worker.caches.open(SHARE_CACHE);
+  await old.put(META, new Response(JSON.stringify({ at: Date.now() - 11 * 60 * 1000, title: 'old', text: '', file: null })));
+  // The first read of the description waits, as a slow cache does, while a share arrives.
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let gated = false;
+  const open = worker.caches.open;
+  worker.caches.open = async name => {
+    const cache = await open(name);
+    if (name !== SHARE_CACHE) return cache;
+    return {
+      ...cache,
+      match: async request => {
+        const answer = await cache.match(request);
+        if (gated) return answer;
+        gated = true;
+        await gate;
+        return answer;
+      },
+    };
+  };
+  const sweeping = worker.dispatch('activate', {});
+  // The share starts only once the sweep holds the old description.
+  while (!gated) await new Promise(resolve => setTimeout(resolve, 1));
+  await new Promise(resolve => setTimeout(resolve, 1));
+  const sharing = worker.fetchEvent('/share', { method: 'POST', formData: async () => sharedForm({ title: ['Example_new'] }) });
+  // Give the share every chance to finish before the sweep goes on.
+  await new Promise(resolve => setTimeout(resolve, 20));
+  release();
+  await Promise.all([sweeping, sharing]);
+  const meta = await worker.stores.get(SHARE_CACHE)?.get(META)?.json();
+  assert.equal(meta?.title, 'Example_new', 'the new hand-over survived');
+});

@@ -31,7 +31,7 @@ const makeStream = () => {
  * raw values, or a function that decides. `supported` is false for a browser
  * with no BarcodeDetector.
  */
-function world({ supported = true, formats = ['qr_code', 'ean_13'], camera = true, shared = false, codes = [], caches = null, ready = 4, image = async () => ({ width: 640, height: 480, close() { this.closed = true; } }), now = Date.now(), dataset = {} } = {}) {
+function world({ supported = true, formats = ['qr_code', 'ean_13'], camera = true, shared = false, codes = [], caches = null, ready = 4, image = async () => ({ width: 640, height: 480, close() { this.closed = true; } }), now = Date.now(), dataset = {}, hold = null } = {}) {
   const elements = {};
   for (const id of ['scan-buttons', 'scan-unsupported', 'scan-view', 'scan-shared', 'scan-preview', 'scan-box', 'scan-note', 'scan-message']) elements[id] = element({ hidden: true });
   const events = [];
@@ -57,6 +57,7 @@ function world({ supported = true, formats = ['qr_code', 'ean_13'], camera = tru
     static async getSupportedFormats() { return formats; }
     async detect(source) {
       looks.push(source);
+      if (hold) await hold.promise;
       const found = typeof codes === 'function' ? codes(source) : codes;
       return found.map(rawValue => ({ rawValue, format: 'qr_code' }));
     }
@@ -212,6 +213,19 @@ test('the camera stops when the view is closed, when the page is hidden and when
   assert.equal(visible.streams[0].track.stopped, false, 'becoming visible does not stop it');
 });
 
+test('a detection that finishes after the camera was closed changes nothing', async () => {
+  let release;
+  const hold = { promise: new Promise(resolve => { release = resolve; }) };
+  const w = world({ codes: () => [bill()], hold });
+  await open(w);
+  w.elements['scan-close'].listeners.click();
+  release();
+  await settle();
+  assert.deepEqual(w.events, [], 'the form was not touched');
+  assert.equal(w.elements['scan-box'].hidden, true);
+  assert.equal(w.listeners.timer, null, 'no new look was planned');
+});
+
 test('a stream that opens after the page was left is stopped, and a refused camera is explained', async () => {
   const late = world({ camera: 'late' });
   await settle();
@@ -273,18 +287,18 @@ test('a photo: the file is decoded, the bill fills the form, a picture with no c
   assert.equal(failing.message(), 'None found.');
 });
 
-test('a bill in euros or with no amount leaves the amount alone and says why; the day is the form\'s own day; the other fields are not touched', async () => {
+test('a bill in euros or with no amount clears an amount from an earlier scan and says why; the day is the form\'s own day; the other fields are not touched', async () => {
   for (const [over, note] of [[{ 19: 'EUR' }, 'In euros.'], [{ 18: '' }, 'No amount.'], [{ 18: '100000.01' }, 'Too large.']]) {
     const w = world({ codes: () => [bill(over)] });
     w.elements.amount.value = '5.00';
     w.elements.day.value = '2026-11-01';
     await open(w);
     await w.next();
-    assert.equal(w.elements.amount.value, '5.00', JSON.stringify(over));
+    assert.equal(w.elements.amount.value, '', JSON.stringify(over));
     assert.equal(w.elements.day.value, '2026-12-07');
     assert.equal(w.elements['scan-note'].hidden, false);
     assert.equal(w.elements['scan-note'].textContent, note);
-    assert.ok(!w.events.some(e => e[0] === 'amount'), 'no input event for a field that was not written');
+    assert.ok(w.events.some(e => e[0] === 'amount'), 'the form is told that the amount is empty now');
     assert.equal(w.elements.purpose.value, 'Example_Muster AG, Rechnung 4711');
   }
   const w = world({ codes: () => [bill({ 27: 'NON', 28: '', 3: 'CH5800791123000889012' })] });

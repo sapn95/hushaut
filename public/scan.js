@@ -57,7 +57,8 @@ function setField(id, value) {
 function apply(bill) {
   const day = byId('day');
   const fill = formFill(bill, { today: day.defaultValue });
-  if (fill.amount !== '') setField('amount', fill.amount);
+  // Always written, also when empty, so a bill with no usable amount does not leave the amount of an earlier scan in the form.
+  setField('amount', fill.amount);
   setField('purpose', fill.purpose);
   // The day the form offered when it was written is today, in the household's zone.
   setField('day', fill.day);
@@ -108,9 +109,14 @@ async function look(mine) {
   if (mine !== session) return;
   const video = byId('scan-video');
   try {
-    if (video.readyState >= 2 && offer(await detector.detect(video))) {
-      stopCamera();
-      return;
+    if (video.readyState >= 2) {
+      const codes = await detector.detect(video);
+      // The camera may have been closed or restarted while the detector worked: that result is not for this session.
+      if (mine !== session) return;
+      if (offer(codes)) {
+        stopCamera();
+        return;
+      }
     }
   } catch {
     // A frame that cannot be read is skipped; the next one may be fine.

@@ -78,6 +78,7 @@ test('a POST to /share with no worker is answered with a redirect, whatever it c
   // Without the sign-in it is the 403 of every other path.
   const anonymous = await raw(port, { method: 'POST', target: '/share', headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '5' }, pieces: ['hello'], wait: 1000 });
   assert.equal(anonymous.status, 403);
+  assert.equal(anonymous.headers.connection, 'close', 'a refusal leaves the unread body on no kept connection either');
 }));
 
 test('only /share has this exception: another write without the custom header is still refused, and so is a POST to /share under a household', () => withHome(async ({ call, members }) => {

@@ -40,8 +40,17 @@ const SHARE_TYPE = /^(?:image\/[a-z0-9.+-]+|application\/pdf)$/i;
 /** A form value as short text; a file or nothing is an empty text. */
 const shortText = value => (typeof value === 'string' ? value.slice(0, SHARE_TEXT_MAX) : '');
 
+// Changes to the hand-over cache run one after the other. Otherwise a sweep that read the metadata of the old entry could delete the entry a share has just written.
+let handoverQueue = Promise.resolve();
+const exclusive = task => {
+  const run = handoverQueue.then(task);
+  handoverQueue = run.catch(() => {});
+  return run;
+};
+
 /** Deletes a hand-over nobody collected within ten minutes. Runs when the worker starts and when a new version takes over. */
-async function sweepHandover() {
+const sweepHandover = () => exclusive(sweepNow);
+async function sweepNow() {
   try {
     if (!(await caches.has(HANDOVER))) return;
     const answer = await (await caches.open(HANDOVER)).match(HANDOVER_META);
@@ -66,6 +75,16 @@ async function takeShare(request) {
   if (origin === 'cross-site' || origin === 'same-site') return Response.redirect(new URL(`${SHARE}?shared=none`, self.location.origin).href, 303);
   try {
     const form = await request.formData();
+    await exclusive(() => keepShare(form));
+  } catch {
+    await caches.delete(HANDOVER).catch(() => {});
+  }
+  return Response.redirect(new URL(`${SHARE}?shared=1`, self.location.origin).href, 303);
+}
+
+/** Replaces the hand-over with the shared form. Runs inside `exclusive`; a failure leaves nothing behind. */
+async function keepShare(form) {
+  try {
     const meta = { at: Date.now(), title: shortText(form.get('title')), text: shortText(form.get('text')), file: null };
     // The first picture or PDF; the browser filters by `accept`, the worker does not rely on it.
     const shared = form.getAll('files').find(item => item && typeof item === 'object' && typeof item.size === 'number' && SHARE_TYPE.test(item.type) && item.size <= SHARE_FILE_MAX);
@@ -81,7 +100,6 @@ async function takeShare(request) {
   } catch {
     await caches.delete(HANDOVER).catch(() => {});
   }
-  return Response.redirect(new URL(`${SHARE}?shared=1`, self.location.origin).href, 303);
 }
 
 self.addEventListener('install', event => {
