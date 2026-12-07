@@ -8,7 +8,7 @@ import { formatAmount } from '../../../public/lib/money.js';
 import { t } from '../../i18n/index.mjs';
 import { localDate } from '../../cal/zone.mjs';
 import { appPage, esc } from './layout.mjs';
-import { amount, attrs, banner, bannerSlot, button, card, empty, field, formAttrs, leader, receipt, rule } from './parts.mjs';
+import { amount, attrs, banner, bannerSlot, button, card, empty, field, formAttrs, leader, peoplePath, receipt, rule } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 
 /** A `YYYY-MM-DD` day as a moment in the middle of that day, which is the same day in every zone the household could live in. */
@@ -196,7 +196,7 @@ ${button({ label: text('settle.save'), type: 'submit' })}
  * either changes nothing. With fewer than two active members there is nobody
  * to settle with, so the page says that and offers no settlement.
  */
-export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false }) {
+export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false, base = '' }) {
   const text = key => t(language, key);
   if (stores.members.list().filter(m => m.active === 1).length < 2) {
     return appPage({
@@ -207,7 +207,7 @@ export function settlePage({ member, language, version, timeZone, now, nav, stor
       current: 'settle',
       exact: true,
       header: { title: text('nav.settle'), date: formatDate(now, language, timeZone, 'header') },
-      body: banner({ kind: 'info', text: text('settle.few_members'), action: { href: '/more/members', label: text('settle.few_members_action') } }),
+      body: banner({ kind: 'info', text: text('settle.few_members'), action: { href: `${base}${peoplePath(member)}`, label: text('settle.few_members_action') } }),
       nav,
     });
   }
@@ -271,7 +271,7 @@ ${settleDialog({ language, today, people })}`;
 }
 
 /** The export page: three downloads. */
-export function exportPage({ member, language, version, nav }) {
+export function exportPage({ member, language, version, nav, base = '' }) {
   const text = key => t(language, key);
   const download = (title, hint, link, href) => card({
     title: text(title),
@@ -287,11 +287,11 @@ export function exportPage({ member, language, version, nav }) {
     body: `<p class="lead-text">${esc(text('export.intro'))}</p>
 <div class="page-cols">
 <div class="col">
-${download('export.expenses_title', 'export.expenses_hint', 'export.expenses_link', '/export/expenses.csv')}
-${download('export.settlements_title', 'export.settlements_hint', 'export.settlements_link', '/export/settlements.csv')}
+${download('export.expenses_title', 'export.expenses_hint', 'export.expenses_link', `${base}/export/expenses.csv`)}
+${download('export.settlements_title', 'export.settlements_hint', 'export.settlements_link', `${base}/export/settlements.csv`)}
 </div>
 <div class="col">
-${download('export.json_title', 'export.json_hint', 'export.json_link', '/export/hushaut.json')}
+${download('export.json_title', 'export.json_hint', 'export.json_link', `${base}/export/hushaut.json`)}
 </div>
 </div>`,
     nav,

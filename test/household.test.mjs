@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../src/store/db.mjs';
-import { ConflictError, ValidationError } from '../src/store/errors.mjs';
+import { ConflictError, ForbiddenError, ValidationError } from '../src/store/errors.mjs';
 import { createStores } from '../src/store/index.mjs';
 import { NOW, ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
 
@@ -15,17 +15,17 @@ const refusal = (fn, Class, key) => {
   return err;
 };
 
-test('init makes the row once, with both months set to the month of now in the household zone', () => {
+const founder = (name = 'Example_Home') => ({ email: 'luca@example.com', household: name, name: 'Luca', short: 'lu', language: 'de' });
+
+test('a household is made by createHousehold, with both months set to the month of now in the household zone', () => {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-household-'));
   const db = openDatabase(dir);
   try {
-    const { household } = createStores(db, { timeZone: 'Europe/Zurich' });
-    assert.equal(household.get(), undefined, 'nothing before init');
-    assert.deepEqual(household.init(NOW), { start_month: '2026-12', open_month: '2026-12' });
-    // A second call, even in another month, leaves the row alone.
-    assert.deepEqual(household.init(new Date('2027-03-01T10:00:00Z')), { start_month: '2026-12', open_month: '2026-12' });
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    assert.deepEqual(stores.householdIds(), []);
+    const { household: id } = stores.access.createHousehold(founder(), NOW);
+    assert.deepEqual(stores.forHousehold(id).household.get(), { id, name: 'Example_Home', start_month: '2026-12', open_month: '2026-12' });
     assert.equal(db.get('SELECT created_at FROM household').created_at, NOW.toISOString());
-    assert.equal(db.get('SELECT COUNT(*) AS n FROM op').n, 0, 'the system sets up without a history row');
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });
@@ -45,7 +45,9 @@ test('the month is the one of the zone, not the one of UTC, on both sides of mid
     const dir = mkdtempSync(join(tmpdir(), 'hushaut-household-'));
     const db = openDatabase(dir);
     try {
-      assert.equal(createStores(db, { timeZone }).household.init(new Date(instant)).start_month, month, `${timeZone} ${instant}`);
+      const stores = createStores(db, { timeZone });
+      const { household } = stores.access.createHousehold(founder(), new Date(instant));
+      assert.equal(stores.forHousehold(household).household.get().start_month, month, `${timeZone} ${instant}`);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
@@ -53,30 +55,36 @@ test('the month is the one of the zone, not the one of UTC, on both sides of mid
   }
 });
 
-test('a store that books needs the household: without init it stops with a set-up error, not a validation error', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'hushaut-household-'));
-  const db = openDatabase(dir);
-  try {
-    const stores = createStores(db);
-    stores.members.add({ name: 'Luca', short: 'LU', language: 'de' }, ctxOf(null));
-    const err = thrown(() => stores.expenses.create({ client_id: 'Example_client_0000000x', amount: 1, purpose: 'x', day: '2026-12-04', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1] } }, ctxOf(1)));
-    assert.match(err.message, /household is not set up/);
-    assert.ok(!(err instanceof ValidationError));
-    assert.throws(() => stores.household.start(), /household is not set up/);
-    assert.throws(() => stores.ledger.balances(), /household is not set up/);
-    assert.deepEqual(stores.ledger.check(), [{ problem: 'household_missing', id: null }]);
-  } finally {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+test('rename: administrators only, 1 to 40 characters, one history row with the names and nothing else', () => withLedger(({ stores, db, ctx }) => {
+  assert.equal(stores.household.rename('  Example_Flat ', ctx(1)).name, 'Example_Flat');
+  assert.equal(stores.household.get().name, 'Example_Flat');
+  const op = stores.ledger.recent(1)[0];
+  assert.deepEqual([op.entity, op.entity_id, op.action, op.before, op.after], ['household', 1, 'rename', { name: 'Home' }, { name: 'Example_Flat' }]);
+  assert.throws(() => stores.household.rename('Example_Other', ctx(2)), ForbiddenError, 'a member is no administrator');
+  for (const name of ['', '   ', 'x'.repeat(41), 5, null, undefined, 'bad\u0000name', '\u200b']) refusal(() => stores.household.rename(name, ctx(1)), ValidationError, 'error.household.name');
+  assert.equal(refusal(() => stores.household.rename('', ctx(1)), ValidationError, 'error.household.name').field, 'household');
+  assert.equal(stores.household.rename('x'.repeat(40), ctx(1)).name.length, 40);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM op WHERE action = 'rename'").n, 2, 'the refusals wrote nothing');
+}));
+
+test('a household is bound by its id: the other household neither sees nor changes this name or start balance', () => withLedger(({ stores, root }) => {
+  const { household: otherId, member } = root.access.createHousehold({ email: 'noah@example.com', household: 'Example_Other', name: 'Noah', short: 'no', language: 'en' }, NOW);
+  const other = root.forHousehold(otherId);
+  other.household.rename('Example_Renamed', ctxOf(member));
+  other.household.setStart({ start_month: '2026-11', balances: { [member]: 0 } }, ctxOf(member));
+  assert.equal(stores.household.get().name, 'Home');
+  assert.deepEqual(stores.household.get(), { id: 1, name: 'Home', start_month: '2026-12', open_month: '2026-12' });
+  assert.equal(other.household.get().start_month, '2026-11');
+  // A member of household 1 cannot act in household 2: that is a caller bug.
+  assert.throws(() => other.household.rename('Example_X', ctxOf(1)), /member of this household/);
+}));
 
 test('setStart sets the month and the balances, replaces earlier ones, drops zeros and writes one history row', () => withLedger(({ stores, db, ctx }) => {
   const { household } = stores;
   assert.deepEqual(household.start(), { start_month: '2026-12', balances: [] });
   const first = household.setStart({ start_month: '2026-11', balances: { 2: -712, 1: 712 } }, ctx(1));
   assert.deepEqual(first, { start_month: '2026-11', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
-  assert.deepEqual(household.get(), { start_month: '2026-11', open_month: '2026-11' }, 'both months move');
+  assert.deepEqual(household.get(), { id: 1, name: 'Home', start_month: '2026-11', open_month: '2026-11' }, 'both months move');
   // A second call replaces the rows. A zero is not stored.
   const second = household.setStart({ start_month: '2026-10', balances: { 1: 0, 2: 0 } }, ctx(2));
   assert.deepEqual(second, { start_month: '2026-10', balances: [] });

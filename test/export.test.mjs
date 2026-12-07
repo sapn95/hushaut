@@ -8,7 +8,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['members', 'start', 'expenses', 'settlements']);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements']);
   assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
@@ -21,10 +21,9 @@ test('the export holds members, the start balance, expenses with shares and sett
 }));
 
 test('the export never holds an address or a client id, however many a member has', () => withLedger(({ stores, ctx, expense, settlement }) => {
-  stores.members.claim(1, 'luca@example.com', ctx(1));
-  // A second address comes in through addEmail: a person with a sign-in can no longer be claimed.
-  stores.members.addEmail(1, 'luca.private@example.com');
-  stores.members.claim(2, 'mara@example.com', ctx(2));
+  stores.members.attach(1, 'luca@example.com', ctx(1));
+  stores.members.attach(1, 'luca.private@example.com', ctx(1));
+  stores.members.attach(2, 'mara@example.com', ctx(1));
   expense({ client_id: 'Example_client_secret_0001' });
   settlement({ client_id: 'Example_client_secret_0002' });
   const text = JSON.stringify(stores.exporter.data({ includeDeleted: true }));
@@ -55,6 +54,7 @@ test('deleted bookings are left out, unless asked for, and then they say so', ()
 
 test('the export of an empty household is empty lists and an empty start', () => withLedger(({ stores }) => {
   assert.deepEqual(stores.exporter.data(), {
+    household: { name: 'Home' },
     members: [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }],
     start: { start_month: '2026-12', balances: [] },
     expenses: [],

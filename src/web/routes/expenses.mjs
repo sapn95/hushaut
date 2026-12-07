@@ -89,7 +89,7 @@ export const routes = [
       const expense = stores.expenses.get(params.id);
       const openMonth = stores.household.get().open_month;
       // Nothing to edit on a deleted expense or one in a closed month: its page says why.
-      if (expense.deleted_at || isLocked(expense.day, openMonth)) return redirect(`/expenses/${expense.id}`);
+      if (expense.deleted_at || isLocked(expense.day, openMonth)) return redirect(`${ctx.base}/expenses/${expense.id}`);
       return page(expenseFormPage({ ...ctx, expense, members: stores.members.list(), openMonth }));
     },
   },

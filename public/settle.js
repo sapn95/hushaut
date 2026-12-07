@@ -3,6 +3,7 @@
 // script shows is in a data attribute of the page, written by the server in
 // the person's language. The numbers on the page are the server's, so after
 // each change that went through the page is loaded again instead of patched.
+import { go } from './lib/api.js';
 import { formatAmount, parseAmount } from './lib/money.js';
 import { clearErrors, clientId, fieldError, report, resetClientId, send, showBanner } from './lib/form.js';
 
@@ -83,7 +84,7 @@ async function save(version) {
   if (result.status === 200 || result.status === 201) {
     resetClientId(form);
     // The flag makes the page say "Saved", as ?undo= makes it offer the undo.
-    location.assign('/settle?saved=1');
+    go('/settle?saved=1');
     return;
   }
   if (result.status === 409 && result.data?.field === 'version' && Number.isSafeInteger(result.data.current)) {
@@ -101,7 +102,7 @@ async function remove(button) {
   const { id, version } = button.dataset;
   const result = await send(list, 'POST', `/api/settlements/${id}/remove`, { version: Number(version) });
   if (result.busy) return;
-  if (result.status === 200) location.assign(`/settle?undo=${id}`);
+  if (result.status === 200) go(`/settle?undo=${id}`);
   else report(list, result);
 }
 
@@ -109,7 +110,7 @@ async function remove(button) {
 async function restore(undo) {
   const result = await send(list, 'POST', `/api/settlements/${undo.dataset.id}/restore`, { version: Number(undo.dataset.version) });
   if (result.busy) return;
-  if (result.status === 200) location.assign('/settle');
+  if (result.status === 200) go('/settle');
   else report(list, result);
 }
 

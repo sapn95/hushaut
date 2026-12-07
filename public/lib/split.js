@@ -1,8 +1,9 @@
 // Who takes part in an expense and how much each person carries. This file
 // runs unchanged in the browser, where it drives the live preview of a form,
 // and on the server, which always computes the shares itself. It has no DOM
-// and no Node API, and the only import is its sibling.
+// and no Node API, and the only imports are its siblings.
 import { MAX_AMOUNT } from './money.js';
+import { dayNumber, isDay, stayRange } from './period.js';
 
 /** The ways to split an expense. */
 export const SPLIT_MODES = ['equal', 'percent', 'fixed'];
@@ -24,6 +25,7 @@ export const SPLIT_ERROR_KEYS = [
   'error.split.fixed',
   'error.split.fixed_over',
   'error.split.rest',
+  'error.period.fixed',
 ];
 
 // A member id as the key of a JSON object. A member id matches it, `__proto__`
@@ -101,13 +103,24 @@ export function normalizeSplit(input) {
  * otherwise to the member with the largest weight (the lowest id on a tie),
  * so that a person who typed 0 % is not charged by rounding.
  * Fixed: what was typed, and the rest to `rest`.
+ *
+ * With a `period` ({ from, to }, as `normalizePeriod` returns it) and the
+ * `stays` of the members ({ '<id>': { moved_in, moved_out } }, each a day or
+ * null), the amount is spread over the days of the period instead, see
+ * `computeByDay`. Each share then also says `days`, the days of the period the
+ * member was in the household. A fixed split has no period.
  */
-export function computeShares({ amount, paidBy, split }) {
+export function computeShares({ amount, paidBy, split, period, stays }) {
   if (!Number.isSafeInteger(amount) || amount < 0 || amount > MAX_AMOUNT) return refuse('error.expense.amount');
   if (!isId(paidBy)) return refuse('error.expense.paid_by');
   const checked = normalizeSplit(split);
   if (!checked.ok) return checked;
   const { mode, members } = checked.split;
+
+  if (period) {
+    if (mode === 'fixed') return refuse('error.period.fixed');
+    return computeByDay({ amount, paidBy, split: checked.split, period, stays });
+  }
 
   if (mode === 'fixed') {
     const { fixed, rest } = checked.split;
@@ -127,6 +140,96 @@ export function computeShares({ amount, paidBy, split }) {
       // Strictly greater, so the lowest id wins a tie.
       target = members[0];
       for (const id of members) if (weight(id) > weight(target)) target = id;
+    }
+    shares.find(share => share.member === target).amount += left;
+  }
+  return { ok: true, shares };
+}
+
+/**
+ * Greatest common divisor and least common multiple of two positive BigInts,
+ * for the common denominator of `computeByDay`.
+ */
+function gcd(a, b) {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+
+/**
+ * The shares of an expense for a period, as `computeShares` answers.
+ *
+ * Each day of the period carries amount / days. That day is shared by the
+ * members who were in the household on it, each weighted by the split mode (1
+ * for equal, the percent for percent). When nobody was there, or only people
+ * with 0 %, the payer carries the day if the payer is a member of the split,
+ * and otherwise all members share it by their weight.
+ *
+ * It is computed exactly in integers. The days are grouped by the total weight
+ * W of that day, and a member's share of the amount is
+ * amount * sum(weight / W) / days. The fractions get the common denominator D,
+ * the least common multiple of the W that occur, and the division happens once
+ * in BigInt, rounded down. The Rappen left over go by the rule of the plain
+ * split: to the payer when the payer carries part of the amount, and else to
+ * the member who carries the most, the lowest id on a tie.
+ */
+function computeByDay({ amount, paidBy, split, period, stays }) {
+  const { mode, members } = split;
+  const base = id => (mode === 'equal' ? 1 : split.percent[String(id)]);
+
+  // The stays must be given for every member, each as a day or null.
+  const dayOrNull = value => value === null || isDay(value);
+  if (!isRecord(stays)) return refuse('error.split.members');
+  const ranges = new Map();
+  const days = new Map();
+  for (const id of members) {
+    const stay = Object.hasOwn(stays, String(id)) ? stays[String(id)] : null;
+    if (!isRecord(stay) || !dayOrNull(stay.moved_in) || !dayOrNull(stay.moved_out)) return refuse('error.split.members');
+    const range = stayRange(period, stay);
+    ranges.set(id, range);
+    days.set(id, range ? range[1] - range[0] + 1 : 0);
+  }
+
+  const first = dayNumber(period.from);
+  const count = dayNumber(period.to) - first + 1;
+  // For each total weight W that occurs: the sum of the weights of each member
+  // over the days on which the total was W.
+  const byTotal = new Map();
+  const add = (total, id, weight) => {
+    if (!byTotal.has(total)) byTotal.set(total, new Map(members.map(member => [member, 0])));
+    const row = byTotal.get(total);
+    row.set(id, row.get(id) + weight);
+  };
+  const payerTakesPart = members.includes(paidBy);
+  for (let day = first; day < first + count; day++) {
+    const present = members.filter(id => ranges.get(id) && ranges.get(id)[0] <= day && day <= ranges.get(id)[1] && base(id) > 0);
+    if (present.length > 0) {
+      const total = present.reduce((sum, id) => sum + base(id), 0);
+      for (const id of present) add(total, id, base(id));
+    } else if (payerTakesPart) {
+      add(1, paidBy, 1);
+    } else {
+      // Equal gives n and percent gives 100, so the total is never 0 here.
+      const total = members.reduce((sum, id) => sum + base(id), 0);
+      for (const id of members) add(total, id, base(id));
+    }
+  }
+
+  let denominator = 1n;
+  for (const total of byTotal.keys()) denominator = denominator / gcd(denominator, BigInt(total)) * BigInt(total);
+  const carried = new Map(members.map(id => [id, 0n]));
+  for (const [total, row] of byTotal) {
+    for (const [id, weight] of row) carried.set(id, carried.get(id) + BigInt(weight) * (denominator / BigInt(total)));
+  }
+  // The carried values add up to count * denominator, so the shares add up to
+  // the amount before rounding.
+  const whole = BigInt(count) * denominator;
+  const shares = members.map(member => ({ member, amount: Number(BigInt(amount) * carried.get(member) / whole), days: days.get(member) }));
+  const left = amount - shares.reduce((sum, share) => sum + share.amount, 0);
+  if (left > 0) {
+    let target = paidBy;
+    if (!payerTakesPart || carried.get(paidBy) === 0n) {
+      target = members[0];
+      for (const id of members) if (carried.get(id) > carried.get(target)) target = id;
     }
     shares.find(share => share.member === target).amount += left;
   }

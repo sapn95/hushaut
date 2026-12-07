@@ -63,10 +63,10 @@ const deleteEffect = (effect, language) => (effect > 0
   : effect < 0 ? t(language, 'expenses.delete_up', { amount: formatAmount(-effect) }) : t(language, 'expenses.delete_same'));
 
 /** The question before a delete, in a dialog the script opens. */
-function deleteDialog({ expense, effect, language }) {
+function deleteDialog({ expense, effect, language, base }) {
   const text = key => esc(t(language, key));
   return `<dialog class="dialog" id="delete-dialog" aria-labelledby="delete-title">
-<form id="delete-form" data-id="${expense.id}" data-version="${expense.version}" data-next="/expenses?month=${esc(expense.day.slice(0, 7))}&amp;deleted=${expense.id}"${formAttrs(language)}>
+<form id="delete-form" data-id="${expense.id}" data-version="${expense.version}" data-next="${esc(base)}/expenses?month=${esc(expense.day.slice(0, 7))}&amp;deleted=${expense.id}"${formAttrs(language)}>
 <h2 class="dialog-title" id="delete-title">${text('expenses.delete_title')}</h2>
 <p>${esc(deleteEffect(effect, language))}</p>
 <p class="hint">${text('expenses.delete_note')}</p>
@@ -85,7 +85,7 @@ ${button({ label: t(language, 'expenses.delete'), kind: 'danger-fill', type: 'su
  * is true after a save (`?saved=1`). The effect of a deleted expense is the
  * one it would have if it were restored: it counts for nothing today.
  */
-export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false }) {
+export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false, base = '' }) {
   const text = key => t(language, key);
   const who = people({ members, viewer: member.id, language });
   const effect = effectOf(expense, member.id);
@@ -115,14 +115,14 @@ ${leader({ label: text(deleted ? 'expenses.d_effect_restored' : 'expenses.d_effe
   const month = expense.day.slice(0, 7);
   let actions = '';
   if (deleted) {
-    actions = `<form id="restore-form" data-id="${expense.id}" data-version="${expense.version}" data-next="/expenses/${expense.id}"${formAttrs(language)}>
+    actions = `<form id="restore-form" data-id="${expense.id}" data-version="${expense.version}" data-next="${esc(base)}/expenses/${expense.id}"${formAttrs(language)}>
 ${bannerSlot()}
 ${button({ label: text('expenses.restore'), kind: 'primary', type: 'submit' })}
 </form>`;
   } else if (!locked) {
     actions = `<div class="btn-row">
 ${button({ label: text('expenses.delete'), kind: 'danger', id: 'delete-open' })}
-${button({ label: text('expenses.edit'), kind: 'primary', href: `/expenses/${expense.id}/edit` })}
+${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expenses/${expense.id}/edit` })}
 </div>`;
   }
   const notice = [
@@ -143,7 +143,7 @@ ${actions}`;
     current: 'expenses',
     exact: false,
     header: { title: text('expenses.detail_title'), back: `/expenses?month=${month}` },
-    body: `<div class="page-grid">\n<div class="col">\n${left}\n</div>\n<div class="col">\n${right}\n</div>\n</div>\n${!deleted && !locked ? deleteDialog({ expense, effect, language }) : ''}`,
+    body: `<div class="page-grid">\n<div class="col">\n${left}\n</div>\n<div class="col">\n${right}\n</div>\n</div>\n${!deleted && !locked ? deleteDialog({ expense, effect, language, base }) : ''}`,
     script: 'expense-detail.js',
     nav,
   });

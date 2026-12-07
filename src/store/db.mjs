@@ -17,23 +17,35 @@ function migrate(db, migrations) {
   const { user_version: current } = db.prepare('PRAGMA user_version').get();
   const latest = migrations.at(-1)?.version ?? 0;
   if (current > latest) throw new Error(`database is at version ${current}, newer than this program (${latest})`);
-  for (const { version, sql } of migrations) {
+  for (const { version, sql, rebuild = false } of migrations) {
     if (version <= current) continue;
-    db.exec('BEGIN IMMEDIATE');
+    // A rebuild drops tables that others point at, which needs the foreign
+    // keys off. The pragma is a no-op inside a transaction, so it comes first.
+    if (rebuild) db.exec('PRAGMA foreign_keys = OFF');
     try {
-      db.exec(sql);
-      // user_version is part of the transaction, so a failed migration leaves
-      // both the schema and the counter as they were.
-      db.exec(`PRAGMA user_version = ${version}`);
-      db.exec('COMMIT');
-    } catch (err) {
-      // Closing the connection, which openDatabase does when this throws,
-      // also rolls an open transaction back, so no test can tell the two
-      // apart: each covers for the other. Both stay, the first because the
-      // transaction should end where it began, the second because the
-      // handle must not leak; a test checks that the file is closed.
-      db.exec('ROLLBACK');
-      throw err;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(sql);
+        if (rebuild && db.prepare('PRAGMA foreign_key_check').all().length > 0) {
+          // No row is named: the message can end up in a log.
+          throw new Error('migration left a foreign key broken');
+        }
+        // user_version is part of the transaction, so a failed migration leaves
+        // both the schema and the counter as they were.
+        db.exec(`PRAGMA user_version = ${version}`);
+        db.exec('COMMIT');
+      } catch (err) {
+        // Closing the connection, which openDatabase does when this throws,
+        // also rolls an open transaction back, so no test can tell the two
+        // apart: each covers for the other. Both stay, the first because the
+        // transaction should end where it began, the second because the
+        // handle must not leak; a test checks that the file is closed.
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    } finally {
+      // After a rollback too, so the connection never stays with keys off.
+      if (rebuild) db.exec('PRAGMA foreign_keys = ON');
     }
   }
 }

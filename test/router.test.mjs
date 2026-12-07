@@ -54,10 +54,16 @@ test('a route that does not fit the rules stops the start', () => {
   assert.throws(() => route({ method: 'HEAD' }), /unsupported method/);
   assert.throws(() => route({ method: 'TRACE' }), /unsupported method/);
   assert.throws(() => route({ handler: 'no' }), /no handler/);
-  assert.throws(() => route({ member: 'yes' }), /member must be/);
+  assert.throws(() => route({ member: true }), /unknown key "member"/, 'the member flag is gone: a household route always needs a member');
+  assert.throws(() => route({ scope: 'installation' }), /scope must be/);
+  assert.throws(() => route({ admin: 'yes' }), /admin and founder must be/);
+  assert.throws(() => route({ founder: 1 }), /admin and founder must be/);
+  assert.throws(() => route({ admin: true, scope: 'person' }), /admin belongs to a household route/);
+  assert.throws(() => route({ founder: true }), /founder belongs to a person route/);
   assert.throws(() => route({ body: 'none' }), /body must be json/);
   assert.throws(() => buildTable([{ method: 'GET', path: '/x', handler, body: 'json' }]), /body must be none/);
-  assert.ok(route({ body: 'json', member: false }));
+  assert.ok(route({ body: 'json', scope: 'person', founder: true }));
+  assert.ok(route({ admin: true }));
   for (const path of ['x', '', '/x/', '/x//y', '/x/:', '/x/:Bad', '/x/a b', '/x/%41', '/x/:a/:a', '/x/..', '/x/.', '/x?y', '/x/*']) {
     assert.throws(() => route({ path }), /route path|segment|slash|parameter/, JSON.stringify(path));
   }
@@ -73,6 +79,34 @@ test('/healthz and /cal/ are decided before the dispatcher, so a route there sto
   assert.equal(buildTable([{ method: 'GET', path: '/calendar', handler }, { method: 'GET', path: '/healthz-x', handler }, { method: 'GET', path: '/cal', handler }]).length, 3);
 });
 
+test('a route path written with the household prefix stops the start', () => {
+  for (const path of ['/h/1/expenses', '/h/:id/expenses', '/h/x', '/h']) {
+    assert.throws(() => buildTable([{ method: 'GET', path, handler }]), /without the \/h\/<id> prefix/, path);
+  }
+  // Only that prefix: a name that starts with the letter is an ordinary route.
+  assert.ok(buildTable([{ method: 'GET', path: '/help', handler }, { method: 'GET', path: '/hx/1', handler }]));
+});
+
+test('person and household routes are matched apart, so one path can be both', () => {
+  const both = buildTable([
+    { method: 'GET', path: '/', handler, scope: 'person' },
+    { method: 'GET', path: '/', handler },
+    { method: 'GET', path: '/switch', handler, scope: 'person' },
+    { method: 'POST', path: '/api/households', handler, scope: 'person', founder: true },
+    { method: 'GET', path: '/more/admin', handler, admin: true },
+  ]);
+  assert.equal(lookup(both, 'GET', '/', 'person').route.scope, 'person');
+  assert.equal(lookup(both, 'GET', '/', 'household').route.scope, 'household');
+  assert.equal(lookup(both, 'GET', '/').route.scope, 'household', 'household is the default scope of a lookup');
+  assert.equal(lookup(both, 'GET', '/switch'), null, 'a person route is not a household route');
+  assert.equal(lookup(both, 'GET', '/switch', 'person').route.pattern, '/switch');
+  assert.equal(lookup(both, 'POST', '/api/households', 'household'), null);
+  assert.equal(lookup(both, 'POST', '/api/households', 'person').route.founder, true);
+  assert.equal(lookup(both, 'GET', '/more/admin').route.admin, true);
+  assert.deepEqual(lookup(both, 'POST', '/switch', 'person'), { allowed: ['GET', 'HEAD'] });
+  assert.equal(lookup(both, 'POST', '/switch', 'household'), null, 'a 405 is for the scope asked');
+});
+
 test('a second route with the same method and shape throws, whatever the name of the id', () => {
   assert.throws(() => buildTable([{ method: 'GET', path: '/a/:x', handler }, { method: 'GET', path: '/a/:y', handler }]), /defined twice/);
   assert.throws(() => buildTable([{ method: 'GET', path: '/', handler }, { method: 'GET', path: '/', handler }]), /defined twice/);
@@ -82,9 +116,17 @@ test('a second route with the same method and shape throws, whatever the name of
 test('the table the app starts with builds, and holds the pages part B shows', () => {
   const built = buildTable(ROUTES);
   const have = built.map(r => `${r.method} ${r.pattern}`);
-  for (const wanted of ['GET /', 'GET /more', 'GET /welcome', 'POST /api/members']) assert.ok(have.includes(wanted), wanted);
+  for (const wanted of ['GET /', 'GET /more', 'GET /welcome', 'GET /switch', 'POST /api/households', 'PUT /api/members/me']) assert.ok(have.includes(wanted), wanted);
   for (const route of built) assert.equal(route.body, route.method === 'GET' ? 'none' : 'json');
-  assert.equal(built.find(r => r.pattern === '/welcome').member, false);
-  assert.equal(built.find(r => r.pattern === '/').member, true);
+  const one = (method, pattern, scope) => built.find(r => r.method === method && r.pattern === pattern && r.scope === scope);
+  // The sign-in routes belong to a person with no household in the path, and only a founder may use them.
+  assert.equal(one('GET', '/welcome', 'person').founder, true);
+  assert.equal(one('POST', '/api/households', 'person').founder, true);
+  assert.equal(one('GET', '/switch', 'person').founder, false);
+  // The root is the choice of household, and the overview of a household is the same path in the other scope.
+  assert.ok(one('GET', '/', 'person'));
+  assert.ok(one('GET', '/', 'household'));
+  // The old sign-up routes are gone with the claim of a member.
+  for (const gone of ['POST /api/members', 'POST /api/members/claim', 'POST /api/members/detach']) assert.ok(!have.includes(gone), gone);
   assert.ok(Object.isFrozen(built[0]));
 });

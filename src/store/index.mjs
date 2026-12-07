@@ -2,6 +2,13 @@
 // `{ by, now }`: `by` is the acting member's id (null for the system) and
 // `now` a Date. `db.transaction` does not nest, so no write function calls
 // another one; they share the helpers in `shared.mjs` instead.
+//
+// A handler never gets the unbound set. `forHousehold(id)` returns stores that
+// carry the household in every query, so a query without the household filter
+// cannot be written in a handler. `access` is the one store that looks across
+// households.
+import { createAccess } from './access.mjs';
+import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
 import { createExporter } from './export.mjs';
 import { createHousehold } from './household.mjs';
@@ -13,17 +20,37 @@ import { createSettlements } from './settlements.mjs';
 export const DEFAULT_TIME_ZONE = 'Europe/Zurich';
 
 /**
- * Builds every store on `db`. `timeZone` decides what "today" is for the day
- * rules and which month the household starts in.
+ * Builds the stores on `db`. `timeZone` decides what "today" is for the day
+ * rules and which month a new household starts in.
  */
 export function createStores(db, { timeZone = DEFAULT_TIME_ZONE } = {}) {
-  const household = createHousehold(db, { timeZone });
-  return {
-    members: createMembers(db),
-    household,
-    expenses: createExpenses(db, { timeZone }),
-    settlements: createSettlements(db, { timeZone }),
-    ledger: createLedger(db),
-    exporter: createExporter(db, { household }),
-  };
+  const bound = new Map();
+
+  /** The household ids, ascending. */
+  const householdIds = () => db.all('SELECT id FROM household ORDER BY id').map(row => row.id);
+
+  /**
+   * The stores of household `id`, cached per id. NotFoundError for an id that
+   * is no household, the same error whether it never existed or is not yours.
+   */
+  function forHousehold(id) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new NotFoundError();
+    const cached = bound.get(id);
+    if (cached) return cached;
+    if (!db.get('SELECT 1 AS found FROM household WHERE id = ?', id)) throw new NotFoundError();
+    const household = createHousehold(db, { householdId: id, timeZone });
+    const set = {
+      id,
+      members: createMembers(db, { householdId: id }),
+      household,
+      expenses: createExpenses(db, { householdId: id, timeZone }),
+      settlements: createSettlements(db, { householdId: id, timeZone }),
+      ledger: createLedger(db, { householdId: id }),
+      exporter: createExporter(db, { householdId: id, household }),
+    };
+    bound.set(id, set);
+    return set;
+  }
+
+  return { access: createAccess(db, { timeZone }), householdIds, forHousehold };
 }

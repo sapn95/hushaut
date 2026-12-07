@@ -54,11 +54,11 @@ test('fifty-odd writes of all kinds end with a clean check and balances that add
 
   // The household: Luca and Mara are there, Noah and Lea join, Lea leaves again.
   const noah = step(() => stores.members.add({ name: 'Noah', short: 'no', language: 'en' }, ctxOf(1, at('01', '08'))));
-  const lea = step(() => stores.members.add({ name: 'Lea', short: 'le', language: 'de' }, ctxOf(2, at('01', '09'))));
-  step(() => stores.members.claim(noah.id, 'noah@example.com', ctxOf(noah.id, at('01', '10'))));
-  step(() => stores.members.claim(lea.id, 'lea@example.com', ctxOf(lea.id, at('01', '11'))));
+  const lea = step(() => stores.members.add({ name: 'Lea', short: 'le', language: 'de' }, ctxOf(1, at('01', '09'))));
+  step(() => stores.members.attach(noah.id, 'noah@example.com', ctxOf(1, at('01', '10'))));
+  const leaSignIn = step(() => stores.members.attach(lea.id, 'lea@example.com', ctxOf(1, at('01', '11'))));
   step(() => stores.members.update(noah.id, { name: 'Noah B', short: 'nb', language: 'en', version: 1 }, ctxOf(noah.id, at('01', '12'))));
-  step(() => stores.members.detach('lea@example.com', ctxOf(lea.id, at('01', '13'))));
+  step(() => stores.members.detach(leaSignIn.id, ctxOf(1, at('01', '13'))));
   step(() => stores.members.remove(lea.id, ctxOf(1, at('01', '14'))));
 
   // The start balance, entered twice: the second replaces the first.
@@ -105,7 +105,7 @@ test('fifty-odd writes of all kinds end with a clean check and balances that add
   assert.ok(thrown(() => stores.expenses.update(odd.id, { ...fieldsOf(odd), version: 2 }, ctxOf(1, at('05', '21')))) instanceof ConflictError);
   assert.ok(thrown(() => stores.expenses.create({ ...body, client_id: clientId(), amount: 0 }, ctxOf(1, at('05', '21')))) instanceof ValidationError);
   assert.ok(thrown(() => stores.expenses.create({ ...body, client_id: clientId(), day: '2026-11-30' }, ctxOf(1, at('05', '21')))) instanceof ValidationError);
-  assert.ok(thrown(() => stores.members.remove(1, ctxOf(2, at('05', '21')))) instanceof ConflictError);
+  assert.ok(thrown(() => stores.members.remove(2, ctxOf(1, at('05', '21')))) instanceof ConflictError);
   assert.equal(ops(), before);
 
   // Settlements: a part, an edit, a delete and a restore, and one the other way round.

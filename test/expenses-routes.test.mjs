@@ -3,7 +3,7 @@
 // the store can give, what the pages show and what they must never show.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LUCA, MARA, withApp } from './fixtures/app.mjs';
+import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 import { ERROR_KEYS } from '../src/store/errors.mjs';
 import de from '../src/i18n/de.mjs';
@@ -36,7 +36,7 @@ const put = (call, path, body, jwt) => call(path, { method: 'PUT', body, ...(jwt
 const data = res => JSON.parse(res.body);
 
 test('POST /api/expenses books an expense (201 with the row), and the same client id again is 200 with the same row', () =>
-  withApp(async ({ call, members, stores }) => {
+  withHome(async ({ call, members, stores }) => {
     people(members);
     const body = booking();
     const first = await post(call, '/api/expenses', body);
@@ -59,7 +59,7 @@ test('POST /api/expenses books an expense (201 with the row), and the same clien
   }));
 
 test('every refusal of the store is a 400 or 409 with the text of the right field, in the language of the person', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members, ['de', 'en']);
     const cases = [
       [{ amount: 0 }, 'amount', 'error.expense.amount'],
@@ -96,7 +96,7 @@ test('every refusal of the store is a 400 or 409 with the text of the right fiel
   }));
 
 test('PUT /api/expenses/:id changes an expense, bumps the version, and refuses a missing, a stale and a deleted one', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     const change = { amount: 5000, purpose: 'Example_Coop Pronto', day: '2026-12-04', category: 'household', paid_by: 2, split: { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } } };
@@ -126,7 +126,7 @@ test('PUT /api/expenses/:id changes an expense, bumps the version, and refuses a
   }));
 
 test('remove and restore set and clear the deletion, and refuse a stale version, a repeat and an unknown id', () =>
-  withApp(async ({ call, members, stores }) => {
+  withHome(async ({ call, members, stores }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     const path = action => `/api/expenses/${made.id}/${action}`;
@@ -151,7 +151,7 @@ test('remove and restore set and clear the deletion, and refuse a stale version,
   }));
 
 test('a booking in a closed month cannot be changed, deleted or restored, and its page says so without buttons', () =>
-  withApp(async ({ call, members, db }) => {
+  withHome(async ({ call, members, db }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     const gone = data(await post(call, '/api/expenses', booking()));
@@ -174,11 +174,11 @@ test('a booking in a closed month cannot be changed, deleted or restored, and it
     assert.ok(locked.body.includes(de['expenses.locked_notice']));
     assert.doesNotMatch(locked.body, /id="delete-open"|\/edit"|<dialog/);
     const edit = await call(`/expenses/${made.id}/edit`);
-    assert.deepEqual([edit.status, edit.headers.location], [303, `/expenses/${made.id}`]);
+    assert.deepEqual([edit.status, edit.headers.location], [303, `/h/1/expenses/${made.id}`]);
   }));
 
 test('GET /expenses shows the month: switch, totals, filter, rows with each value in an element of its own', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     await post(call, '/api/expenses', booking({ amount: 4580, purpose: 'Example_Coop', day: '2026-12-04' }));
     await post(call, '/api/expenses', booking({ amount: 2315, purpose: '<b>Example_Migros</b>', day: '2026-12-03', paid_by: 2, category: 'household' }));
@@ -201,34 +201,34 @@ test('GET /expenses shows the month: switch, totals, filter, rows with each valu
     assert.match(html, /<span class="c-effect neg"><span aria-hidden="true">−11\.57<\/span><span class="sr-only">Dein Saldo sinkt um CHF 11\.57<\/span><\/span>/);
     assert.ok(html.includes('&lt;b&gt;Example_Migros&lt;/b&gt;') && !html.includes('<b>Example_Migros'), 'what a person typed is escaped');
     assert.match(html, /<li class="rows-head" aria-hidden="true">/);
-    assert.match(html, /<a class="row-link" href="\/expenses\/1">/);
+    assert.match(html, /<a class="row-link" href="\/h\/1\/expenses\/1">/);
     // The category filter is a link, and the one in force says so.
-    assert.match(html, /<a class="chip" href="\/expenses\?month=2026-12" aria-current="true">Alle<\/a>/);
-    assert.match(html, /<a class="chip" href="\/expenses\?month=2026-12&amp;category=household">Haushalt<\/a>/);
+    assert.match(html, /<a class="chip" href="\/h\/1\/expenses\?month=2026-12" aria-current="true">Alle<\/a>/);
+    assert.match(html, /<a class="chip" href="\/h\/1\/expenses\?month=2026-12&amp;category=household">Haushalt<\/a>/);
     const filtered = (await call('/expenses?month=2026-12&category=household')).body;
     assert.ok(filtered.includes('Example_Migros') && !filtered.includes('Example_Coop'));
-    assert.match(filtered, /<a class="chip" href="\/expenses\?month=2026-12&amp;category=household" aria-current="true">Haushalt<\/a>/);
+    assert.match(filtered, /<a class="chip" href="\/h\/1\/expenses\?month=2026-12&amp;category=household" aria-current="true">Haushalt<\/a>/);
     assert.match(filtered, /<span class="stat-label">Total Haushalt<\/span><span class="stat-value"><span class="sr-only">CHF <\/span>23\.15<\/span>/, 'the totals follow the filter and say so');
     assert.match(filtered, /<span class="stat-label">Von dir in Haushalt<\/span><span class="stat-value"><span class="sr-only">CHF <\/span>0\.00<\/span>/);
     assert.match(filtered, /<span class="stat-label">Von Mara in Haushalt<\/span>/);
     assert.ok(!filtered.includes('<span class="stat-label">Total</span>'), 'no total that looks like the whole month');
     const none = (await call('/expenses?category=other')).body;
-    assert.ok(none.includes(de['expenses.empty_filter_title']) && none.includes('href="/expenses?month=2026-12"'));
+    assert.ok(none.includes(de['expenses.empty_filter_title']) && none.includes('href="/h/1/expenses?month=2026-12"'));
     assert.doesNotMatch(none, /class="rows"/);
   }));
 
 test('the month switch stops where the books start and where the clock is, and a month with nothing is an empty list', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const december = (await call('/expenses')).body;
     assert.match(december, /<span class="icon-btn" aria-disabled="true" aria-hidden="true">/, 'nowhere to go');
     assert.equal(december.match(/aria-disabled="true"/g).length, 2, 'both ends are muted in the first month');
-    assert.ok(december.includes(de['expenses.empty_title']) && december.includes('href="/expenses/new"'));
+    assert.ok(december.includes(de['expenses.empty_title']) && december.includes('href="/h/1/expenses/new"'));
     const january = (await call('/expenses?month=2027-01')).body;
-    assert.match(january, /<a class="icon-btn" href="\/expenses\?month=2026-12" aria-label="Vorheriger Monat">/);
+    assert.match(january, /<a class="icon-btn" href="\/h\/1\/expenses\?month=2026-12" aria-label="Vorheriger Monat">/);
     assert.equal(january.match(/aria-disabled="true"/g).length, 1, 'next is muted');
     const november = (await call('/expenses?month=2026-11')).body;
-    assert.match(november, /<a class="icon-btn" href="\/expenses\?month=2026-12" aria-label="Nächster Monat">/);
+    assert.match(november, /<a class="icon-btn" href="\/h\/1\/expenses\?month=2026-12" aria-label="Nächster Monat">/);
     assert.match(november, /<span class="month-label">November 2026<\/span>/);
     // Year change in both directions.
     assert.match((await call('/expenses?month=2027-01')).body, /month=2026-12/);
@@ -236,7 +236,7 @@ test('the month switch stops where the books start and where the clock is, and a
   }));
 
 test('a month or category the store refuses is the "request not possible" page, not JSON and not a 500', () =>
-  withApp(async ({ call, members, lines }) => {
+  withHome(async ({ call, members, lines }) => {
     people(members);
     for (const path of ['/expenses?month=2026-13', '/expenses?month=abc', '/expenses?category=holiday', '/expenses?month=1999-01']) {
       const res = await call(path);
@@ -250,13 +250,13 @@ test('a month or category the store refuses is the "request not possible" page, 
   }));
 
 test('"Deleted. Undo" shows for a deleted expense only, and ignores what is not an id', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     assert.doesNotMatch((await call(`/expenses?deleted=${made.id}`)).body, /id="undo-box"/, 'a live expense has nothing to undo');
     const removed = data(await post(call, `/api/expenses/${made.id}/remove`, { version: 1 }));
     const html = (await call(`/expenses?month=2026-12&deleted=${made.id}`)).body;
-    assert.match(html, new RegExp(`<div class="undo" id="undo-box" data-id="${made.id}" data-version="${removed.version}" data-next="/expenses\\?month=2026-12"`));
+    assert.match(html, new RegExp(`<div class="undo" id="undo-box" data-id="${made.id}" data-version="${removed.version}" data-next="/h/1/expenses\\?month=2026-12"`));
     assert.match(html, /<div class="banner banner-undo" role="status"><p class="banner-text">Gelöscht\.<\/p><button type="button" class="banner-action" id="undo">Rückgängig<\/button><\/div>/);
     assert.match(html, /<div class="banner" data-banner role="alert" hidden><\/div>/);
     for (const junk of ['abc', '0', '-1', '999', '1e3', '01']) {
@@ -267,13 +267,13 @@ test('"Deleted. Undo" shows for a deleted expense only, and ignores what is not 
   }));
 
 test('/expenses/new has one row per member, the viewer first, a date of today, no category chosen, and the client script', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const res = await call('/expenses/new');
     assert.equal(res.status, 200);
     const html = res.body;
     assert.match(html, /<h1>Neue Ausgabe<\/h1>/);
-    assert.match(html, /<a class="back" href="\/expenses"/);
+    assert.match(html, /<a class="back" href="\/h\/1\/expenses"/);
     assert.match(html, /<form id="expense-form" class="expense-form" novalidate data-viewer="1" data-members="1,2"/);
     assert.match(html, /<input id="part-1"|id="part-1" name="part_1" checked>/);
     assert.ok(html.indexOf('id="row-1"') < html.indexOf('id="row-2"'));
@@ -296,13 +296,13 @@ test('/expenses/new has one row per member, the viewer first, a date of today, n
   }));
 
 test('with more than two members the form has a row each and no slider; with fewer than two it shows a notice and no form', () =>
-  withApp(async ({ call, members, stores }) => {
+  withHome(async ({ call, members, stores }) => {
     members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     const alone = await call('/expenses/new');
     assert.equal(alone.status, 200);
     assert.doesNotMatch(alone.body, /<form|<input|expense-form\.js/);
     assert.ok(alone.body.includes(de['expenses.few_members']));
-    assert.match(alone.body, /<a class="banner-action" href="\/more\/members">Personen verwalten<\/a>/);
+    assert.match(alone.body, /<a class="banner-action" href="\/h\/1\/more\/admin">Personen verwalten<\/a>/);
     stores.members.add({ name: 'Mara', short: 'MA', language: 'de' }, { by: 1, now: new Date() });
     stores.members.add({ name: 'Noah', short: 'NO', language: 'de' }, { by: 1, now: new Date() });
     const three = (await call('/expenses/new')).body;
@@ -315,7 +315,7 @@ test('with more than two members the form has a row each and no slider; with few
   }));
 
 test('a member who has left stays in the rows of an expense they are part of, marked as such', () =>
-  withApp(async ({ call, members, stores, db }) => {
+  withHome(async ({ call, members, stores, db }) => {
     people(members);
     stores.members.add({ name: 'Noah', short: 'NO', language: 'de' }, { by: 1, now: new Date() });
     const made = data(await post(call, '/api/expenses', booking({ split: { mode: 'equal', members: [1, 2, 3] } })));
@@ -328,12 +328,12 @@ test('a member who has left stays in the rows of an expense they are part of, ma
   }));
 
 test('/expenses/:id/edit is filled from the stored expense: amount, purpose, split, version, the rest of a fixed split', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const fixed = data(await post(call, '/api/expenses', booking({ amount: 5900, purpose: 'Example_Internet', paid_by: 2, category: 'household', split: { mode: 'fixed', members: [1, 2], fixed: { 1: 1000 }, rest: 2 } })));
     const html = (await call(`/expenses/${fixed.id}/edit`)).body;
     assert.match(html, /<h1>Ausgabe bearbeiten<\/h1>/);
-    assert.match(html, /<a class="back" href="\/expenses\/1"/);
+    assert.match(html, /<a class="back" href="\/h\/1\/expenses\/1"/);
     assert.match(html, /data-id="1" data-version="1" data-rest="2"/);
     assert.match(html, /value="59\.00"/);
     assert.match(html, /name="purpose"[^>]*value="Example_Internet"/);
@@ -360,20 +360,20 @@ test('/expenses/:id/edit is filled from the stored expense: amount, purpose, spl
   }));
 
 test('editing a deleted expense goes to its read only page', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     await post(call, `/api/expenses/${made.id}/remove`, { version: 1 });
     const edit = await call(`/expenses/${made.id}/edit`);
-    assert.deepEqual([edit.status, edit.headers.location], [303, `/expenses/${made.id}`]);
+    assert.deepEqual([edit.status, edit.headers.location], [303, `/h/1/expenses/${made.id}`]);
   }));
 
 test('an expense page shows the receipt, who entered it, the split in words and what it does to the balance of the viewer', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking({ amount: 19050, purpose: 'Example_Strom', category: 'fixed', day: '2026-12-02', split: { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } } })));
     const luca = (await call(`/expenses/${made.id}`)).body;
-    assert.match(luca, /<a class="back" href="\/expenses\?month=2026-12"/);
+    assert.match(luca, /<a class="back" href="\/h\/1\/expenses\?month=2026-12"/);
     assert.match(luca, /<span>Fixkosten<\/span><span>Mi 2\.12\.2026<\/span>/);
     assert.match(luca, /<p class="detail-purpose">Example_Strom<\/p>/);
     assert.match(luca, /<p class="big-amount">CHF 190\.50<\/p>/);
@@ -383,7 +383,7 @@ test('an expense page shows the receipt, who entered it, the split in words and 
     assert.match(luca, /<span class="leader-label">Bezahlt von<\/span>.*<span class="mono">Du<\/span>/);
     assert.match(luca, /<span class="amount pos"><span aria-hidden="true">\+76\.20<\/span><span class="sr-only">plus 76\.20<\/span><\/span>/);
     assert.ok(luca.includes('Erfasst von dir, '));
-    assert.match(luca, /<a class="btn btn-primary" href="\/expenses\/1\/edit">Bearbeiten<\/a>/);
+    assert.match(luca, /<a class="btn btn-primary" href="\/h\/1\/expenses\/1\/edit">Bearbeiten<\/a>/);
     assert.match(luca, /<button class="btn btn-danger" type="button" id="delete-open">Löschen<\/button>/);
     assert.match(luca, /<script type="module" src="\/static\/0\.0\.0-test\/expense-detail\.js"><\/script>/);
     const mara = (await call(`/expenses/${made.id}`, { jwt: MARA_JWT() })).body;
@@ -396,7 +396,7 @@ test('an expense page shows the receipt, who entered it, the split in words and 
   }));
 
 test('the delete dialog says what the delete does to the balance of the viewer: it falls, it rises, it stays', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const paidByLuca = data(await post(call, '/api/expenses', booking({ amount: 4580 }))).id;
     const paidByMara = data(await post(call, '/api/expenses', booking({ amount: 2315, paid_by: 2 }), MARA_JWT())).id;
@@ -405,7 +405,7 @@ test('the delete dialog says what the delete does to the balance of the viewer: 
     const falls = await dialog(paidByLuca);
     assert.match(falls, /<p>Dein Saldo sinkt um CHF 22\.90\.<\/p>/);
     assert.match(falls, /<h2 class="dialog-title" id="delete-title">Ausgabe löschen\?<\/h2>/);
-    assert.match(falls, /data-id="1" data-version="1" data-next="\/expenses\?month=2026-12&amp;deleted=1"/);
+    assert.match(falls, /data-id="1" data-version="1" data-next="\/h\/1\/expenses\?month=2026-12&amp;deleted=1"/);
     assert.match(falls, /<button class="btn btn-secondary" type="button" id="delete-cancel" autofocus>Abbrechen<\/button>/);
     assert.match(falls, /<button class="btn btn-danger-fill" type="submit" id="delete-confirm">Löschen<\/button>/);
     assert.match(await dialog(paidByMara), /<p>Dein Saldo steigt um CHF 11\.57\.<\/p>/);
@@ -414,13 +414,13 @@ test('the delete dialog says what the delete does to the balance of the viewer: 
   }));
 
 test('a deleted expense has a read only page with the restore button and no delete, edit or dialog', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     await post(call, `/api/expenses/${made.id}/remove`, { version: 1 }, MARA_JWT());
     const html = (await call(`/expenses/${made.id}`)).body;
     assert.ok(html.includes(de['expenses.deleted_notice']));
-    assert.match(html, /<form id="restore-form" data-id="1" data-version="2" data-next="\/expenses\/1"/);
+    assert.match(html, /<form id="restore-form" data-id="1" data-version="2" data-next="\/h\/1\/expenses\/1"/);
     assert.match(html, /<button class="btn btn-primary" type="submit">Wiederherstellen<\/button>/);
     assert.doesNotMatch(html, /id="delete-open"|\/edit"|<dialog/);
     assert.ok(html.includes('Gelöscht von Mara, '));
@@ -429,7 +429,7 @@ test('a deleted expense has a read only page with the restore button and no dele
   }));
 
 test('the history is one sentence per changed field, newest first, with who and when', () =>
-  withApp(async ({ call, members, stores }) => {
+  withHome(async ({ call, members, stores }) => {
     people(members);
     stores.members.add({ name: 'Noah', short: 'NO', language: 'de' }, { by: 1, now: new Date() });
     const made = data(await post(call, '/api/expenses', booking({ amount: 18700, purpose: 'Example_Strom', day: '2026-12-02', category: 'fixed' })));
@@ -461,7 +461,7 @@ test('the history is one sentence per changed field, newest first, with who and 
   }));
 
 test('English: the pages and the history are in the language of the person, with the same structure', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members, ['en', 'en']);
     const made = data(await post(call, '/api/expenses', booking({ amount: 4580 })));
     await put(call, `/api/expenses/${made.id}`, { ...booking({ amount: 5000 }), version: 1 });
@@ -479,7 +479,7 @@ test('English: the pages and the history are in the language of the person, with
   }));
 
 test('no page and no answer of the expense routes holds an address, and no log line holds what a person typed', () =>
-  withApp(async ({ call, members, lines, stores }) => {
+  withHome(async ({ call, members, lines, stores }) => {
     people(members);
     stores.members.add({ name: 'Noah', short: 'NO', language: 'de' }, { by: 1, now: new Date() });
     const secret = 'Example_Secret_Purpose';
@@ -499,7 +499,7 @@ test('no page and no answer of the expense routes holds an address, and no log l
   }));
 
 test('a GET of an expense page changes nothing in the database, and a failed write changes nothing either', () =>
-  withApp(async ({ call, members, db }) => {
+  withHome(async ({ call, members, db }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     await post(call, `/api/expenses/${made.id}/remove`, { version: 1 });
@@ -516,7 +516,7 @@ test('a GET of an expense page changes nothing in the database, and a failed wri
   }));
 
 test('every route of the expenses is refused from another site, without the header, and as the wrong method', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members);
     const made = data(await post(call, '/api/expenses', booking()));
     const writes = [['POST', '/api/expenses'], ['PUT', `/api/expenses/${made.id}`], ['POST', `/api/expenses/${made.id}/remove`], ['POST', `/api/expenses/${made.id}/restore`]];
@@ -534,10 +534,12 @@ test('every route of the expenses is refused from another site, without the head
     }
   }));
 
-test('a person without a member is sent to /welcome from a page and refused by the API', () =>
-  withApp(async ({ call }) => {
-    for (const path of ['/expenses', '/expenses/new', '/expenses/1']) assert.deepEqual([(await call(path)).status, (await call(path)).headers.location], [303, '/welcome']);
-    assert.equal((await post(call, '/api/expenses', booking())).status, 403);
+test('a founder with no household is sent to the form from the root and an old path, and a household page is a 404 for them', () =>
+  withHome(async ({ call, bare }) => {
+    for (const path of ['/', '/expenses', '/expenses/new', '/expenses/1']) assert.deepEqual([(await bare(path)).status, (await bare(path)).headers.location], [303, '/welcome']);
+    // No household 1 yet, so the household's own pages and API are not there.
+    assert.equal((await call('/expenses')).status, 404);
+    assert.equal((await post(call, '/api/expenses', booking())).status, 404);
   }));
 
 test('every text key of the expense store and the split module has a German and an English text', () => {
@@ -550,7 +552,7 @@ test('every text key of the expense store and the split module has a German and 
 });
 
 test('the totals of a filtered list name the category, in English too, and an unfiltered list names none', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members, ['en', 'en']);
     await post(call, '/api/expenses', booking({ amount: 4580, category: 'going_out' }));
     const filtered = (await call('/expenses?month=2026-12&category=going_out')).body;
@@ -561,7 +563,7 @@ test('the totals of a filtered list name the category, in English too, and an un
   }));
 
 test('a deleted expense says what its effect would be if restored, and not that it is one today; a live one keeps "Effect on your balance"', () =>
-  withApp(async ({ call, members }) => {
+  withHome(async ({ call, members }) => {
     people(members, ['en', 'en']);
     const made = data(await post(call, '/api/expenses', booking()));
     const live = (await call(`/expenses/${made.id}`)).body;
@@ -574,7 +576,7 @@ test('a deleted expense says what its effect would be if restored, and not that 
   }));
 
 test('after a save the list and the page of an expense say "Saved" (?saved=1), and only then; a GET changes nothing', () =>
-  withApp(async ({ call, members, db }) => {
+  withHome(async ({ call, members, db }) => {
     people(members, ['de', 'en']);
     const made = data(await post(call, '/api/expenses', booking()));
     const banner = text => `<div class="banner banner-info" role="status"><p class="banner-text">${text}</p></div>`;

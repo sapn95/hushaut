@@ -1,5 +1,6 @@
 // Brings a deleted expense back. The list ("Deleted. Undo") and the page of a
 // deleted expense both do it, so the call and what follows it live here once.
+import { go } from './lib/api.js';
 import { report, send } from './lib/form.js';
 
 /**
@@ -12,7 +13,7 @@ export async function restoreExpense(box, id, version, next) {
   const result = await send(box, 'POST', `/api/expenses/${id}/restore`, { version });
   if (result.busy) return;
   if (result.status === 200) {
-    location.assign(next);
+    go(next);
     return;
   }
   report(box, result);

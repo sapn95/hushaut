@@ -5,7 +5,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '../src/store/db.mjs';
-import { createMembers } from '../src/store/members.mjs';
+import { createAccess } from '../src/store/access.mjs';
 import { Writable } from 'node:stream';
 import { createInternalApp, startInternalServer } from '../src/web/internal.mjs';
 
@@ -141,7 +141,7 @@ test('everything else is 404, including other methods on the two routes', () => 
 }));
 
 test('/dump streams a valid SQLite file with the rows in it, named by UTC time, and leaves no copy behind', () => withInternal(async ({ call, db, tmp, root }) => {
-  createMembers(db).create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' });
+  createAccess(db, { timeZone: 'Europe/Zurich' }).createHousehold({ email: 'luca@example.com', household: 'Home', name: 'Luca', short: 'LU', language: 'de' }, new Date('2026-12-05T10:00:00Z'));
   const res = await call('/dump');
   assert.equal(res.status, 200);
   assert.equal(res.headers['content-type'], 'application/vnd.sqlite3');

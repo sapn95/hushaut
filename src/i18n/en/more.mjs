@@ -15,5 +15,8 @@ export default {
   'more.link_start': 'Start balance',
   'more.link_export': 'Export data',
   'more.link_privacy': 'Privacy',
+  'more.link_admin': 'Administration',
+  'more.household': 'Household',
+  'more.switch': 'Switch household',
   'more.note_export': 'CSV, JSON',
 };

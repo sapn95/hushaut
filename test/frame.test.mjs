@@ -34,7 +34,7 @@ test('the frame holds the skip link first, then the rail with the navigation, th
   assert.equal(html.match(/<h1>/g).length, 1, 'one h1');
   assert.equal(html.match(/<main/g).length, 1);
   assert.equal(html.match(/<nav/g).length, 1);
-  assert.match(html, /<body class="app-body">/);
+  assert.match(html, /<body class="app-body" data-base="">/);
   assert.match(html, /<title>hushaut<\/title>/);
   assert.match(html, /<script type="module" src="\/static\/1\.2\.3\/frame\.js"><\/script>/);
 });
@@ -107,7 +107,7 @@ test('layout: the bare document names the language, the version path and one scr
   assert.match(html, /<link rel="stylesheet" href="\/static\/a%2Bb\/app\.css">/);
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest" crossorigin="use-credentials">/);
   assert.equal(html.match(/<script/g).length, 2);
-  assert.match(html, /<body class="bare">/);
+  assert.match(html, /<body class="bare" data-base="">/);
   assert.doesNotMatch(html, /<style|\sstyle=|\son[a-z]+=/);
   assert.equal(staticBase('1.0.0'), '/static/1.0.0/');
   assert.equal(esc(`<a href="x">'&`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;');
@@ -125,9 +125,12 @@ test('the more page: install hints, the reset button with its script, the versio
 });
 
 test('the welcome page stays a bare page with the form, and offline and error pages carry nothing personal', () => {
-  const welcome = welcomePage({ language: 'de', version: '1.0.0', email: 'luca@example.com' });
-  assert.match(welcome, /<body class="bare">/);
+  const welcome = welcomePage({ language: 'de', version: '1.0.0' });
+  assert.match(welcome, /<body class="bare" data-base="">/);
   assert.match(welcome, /<form id="welcome"/);
+  // A household is started with its name and the person's own details.
+  for (const name of ['household', 'name', 'short', 'language']) assert.match(welcome, new RegExp(`name="${name}"`), name);
+  assert.doesNotMatch(welcome, /data-pick|id="claim"|data-confirm/, 'no pick-a-person step any more');
   assert.match(welcome, /data-msg-network=/);
   assert.match(welcome, /welcome\.js/);
   assert.doesNotMatch(welcome, /<nav/);
@@ -225,7 +228,7 @@ test('answers: only what the constructors made is an answer, and a redirect only
 test('a member who meets an error gets the page inside the app frame, anybody else and every 403 the bare page', () => {
   const nav = navFor(ALL);
   const framed = errorPage({ language: 'de', version: '1.0.0', kind: 'not_found', member: MEMBER, nav });
-  assert.match(framed, /<body class="app-body">/);
+  assert.match(framed, /<body class="app-body" data-base="">/);
   assert.match(framed, /<nav class="nav" aria-label="Hauptnavigation">/);
   assert.equal(framed.match(/<h1>/g).length, 1);
   assert.match(framed, /<h1>Seite nicht gefunden<\/h1>/);
@@ -233,10 +236,10 @@ test('a member who meets an error gets the page inside the app frame, anybody el
   assert.match(framed, /<a class="btn btn-secondary" href="\/">Zur Übersicht<\/a>/);
   assert.doesNotMatch(framed, /aria-current/, 'no item of the navigation claims the page');
   // No member known, or a 403: the bare page, with nothing personal.
-  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found' }), /<body class="bare">/);
-  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found', member: MEMBER }), /<body class="bare">/, 'the frame needs the navigation too');
+  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found' }), /<body class="bare" data-base="">/);
+  assert.match(errorPage({ language: 'de', version: '1.0.0', kind: 'not_found', member: MEMBER }), /<body class="bare" data-base="">/, 'the frame needs the navigation too');
   const forbidden = errorPage({ language: 'de', version: '1.0.0', kind: 'forbidden', member: MEMBER, nav });
-  assert.match(forbidden, /<body class="bare">/);
+  assert.match(forbidden, /<body class="bare" data-base="">/);
   assert.doesNotMatch(forbidden, /<nav|Luca/);
 });
 
@@ -259,4 +262,34 @@ test('the expense form carries the texts for every required field, a hint with t
   }
   const few = fewMembersPage({ ...args, language: 'de' });
   assert.match(few, /<div class="banner banner-info banner-stack" role="status">/);
+});
+
+test('inside a household every path the frame writes carries the prefix, and the body names it for the scripts', () => {
+  const household = { id: 2, name: 'Example_Flat' };
+  const html = appPage({
+    member: MEMBER, language: 'de', version: '1.2.3', title: 'x', current: 'more',
+    header: { title: 'x', back: '/more' }, body: '<p>BODY</p>',
+    nav: { ...navFor([...ALL, '/more/profile']), base: '/h/2', household, memberships: [{ household: 1, name: 'Example_Home', member: 1, role: 'member' }, { household: 2, name: 'Example_Flat', member: 4, role: 'admin' }] },
+  });
+  assert.match(html, /<body class="app-body" data-base="\/h\/2">/);
+  assert.deepEqual([...html.matchAll(/data-nav="[a-z]+" href="([^"]+)"/g)].map(m => m[1]), ['/h/2/expenses/new', '/h/2/', '/h/2/expenses', '/h/2/settle', '/h/2/more']);
+  assert.match(html, /class="back" href="\/h\/2\/more"/);
+  assert.match(html, /class="rail-user" href="\/h\/2\/more\/profile"/);
+  // The name of the household under the person, as the way to the others: only for somebody who has several.
+  assert.match(html, /<a class="rail-user" href="\/switch"[^>]*><span class="rail-name">Example_Flat<\/span><\/a>/);
+  assert.doesNotMatch(html, /href="\/(expenses|settle|more)/, 'no link without the prefix');
+  const alone = appPage({ member: MEMBER, language: 'de', version: '1.2.3', title: 'x', header: { title: 'x' }, body: '', nav: { ...navFor(ALL), base: '/h/2', household, memberships: [{ household: 2, name: 'Example_Flat', member: 4, role: 'admin' }] } });
+  assert.doesNotMatch(alone, /href="\/switch"/, 'one household has nothing to switch to');
+});
+
+test('the bare layout writes the prefix it is given, escaped, and none by default', () => {
+  assert.match(layout({ language: 'de', title: 'T', version: '1', body: '', prefix: '/h/2' }), /data-base="\/h\/2"/);
+  assert.match(layout({ language: 'de', title: 'T', version: '1', body: '', prefix: '"><x' }), /data-base="&quot;&gt;&lt;x"/);
+  assert.match(layout({ language: 'de', title: 'T', version: '1', body: '' }), /data-base=""/);
+});
+
+test('an error page in a household leads back to that household, and the bare one to the root', () => {
+  const nav = { ...navFor(ALL), base: '/h/2', household: { id: 2, name: 'Example_Flat' }, memberships: [] };
+  assert.match(errorPage({ language: 'de', version: '1', kind: 'not_found', member: MEMBER, nav }), /href="\/h\/2\/" class="btn btn-secondary"|class="btn btn-secondary" href="\/h\/2\/"/);
+  assert.match(errorPage({ language: 'de', version: '1', kind: 'not_found' }), /class="btn btn-secondary" href="\/"/);
 });

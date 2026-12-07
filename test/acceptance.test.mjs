@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ROUTES } from '../src/web/routes/index.mjs';
-import { LUCA, MARA, signUp, withApp } from './fixtures/app.mjs';
+import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 
 // The acceptance test of 0.2.0: two people use the app through HTTP the way a
@@ -238,9 +238,11 @@ const PAGES = [
 const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'];
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
+/** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. */
+const ELSEWHERE = ['/switch', '/more/admin'];
 
 test('this file visits every GET route of the app', () => {
-  const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME]);
+  const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);
   const routes = ROUTES.filter(r => r.method === 'GET').map(r => r.path);
   assert.deepEqual(routes.filter(p => !visited.has(p)), [], 'a GET route this file does not visit');
   assert.deepEqual([...visited].filter(p => !routes.includes(p)), [], 'a path here that is no route');
@@ -249,7 +251,7 @@ test('this file visits every GET route of the app', () => {
 // ---------------------------------------------------------------------------
 
 test('Luca and Mara keep a household for a month and every page and export tells the same numbers', async () => {
-  await withApp(async ({ call, lines }) => {
+  await withHome(async ({ call, bare, members, lines }) => {
     /** Everything the server said, to look for an address at the end. */
     const heard = [];
     const hear = (what, res) => heard.push(`${what} ${res.status}\n${JSON.stringify(res.headers)}\n${res.body}`);
@@ -326,7 +328,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       assert.deepEqual(stats.map(s => s[1]), [chf(month.reduce((sum, e) => sum + e.amount, 0)), chf(paidBy(me)), chf(paidBy(3 - me))], `${viewer}: the totals above the list`);
       assert.deepEqual(stats.slice(1).map(s => s[0]), [W.by(NAME[me], true), W.by(NAME[3 - me], false)], `${viewer}: whom the totals belong to`);
 
-      const rows = [...main.matchAll(/<li class="row"><a class="row-link" href="\/expenses\/(\d+)">([\s\S]*?)<\/a><\/li>/g)].map(([, id, inner]) => ({
+      const rows = [...main.matchAll(/<li class="row"><a class="row-link" href="\/h\/1\/expenses\/(\d+)">([\s\S]*?)<\/a><\/li>/g)].map(([, id, inner]) => ({
         id: Number(id),
         purpose: strip(/<span class="c-purpose">([\s\S]*?)<\/span>/.exec(inner)[1]),
         by: strip(/<span class="c-by">([\s\S]*?)<\/span>/.exec(inner)[1]),
@@ -453,7 +455,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       const json = await get('luca', '/export/hushaut.json');
       assert.equal(json.status, 200);
       const data = JSON.parse(json.body);
-      assert.deepEqual(Object.keys(data).toSorted(), ['expenses', 'members', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
+      assert.deepEqual(Object.keys(data).toSorted(), ['expenses', 'household', 'members', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
       assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU' }, { id: 2, name: 'Mara', short: 'MA' }], `${note}: the people in the JSON`);
       assert.deepEqual(data.start.balances, want.start, `${note}: the start balance in the JSON`);
       assert.deepEqual(
@@ -511,8 +513,9 @@ test('Luca and Mara keep a household for a month and every page and export tells
         }
         for (const path of DOWNLOADS) assert.equal((await get(viewer, path)).status, 200, `${note}: ${viewer} ${path}`);
         const welcome = await get(viewer, WELCOME);
-        assert.equal(welcome.status, 303, `${note}: a member who asks for /welcome is sent on`);
-        assert.equal(welcome.headers.location, '/');
+        assert.equal(welcome.status, 200, `${note}: a founder may open the form to start one more household`);
+        const chooser = await get(viewer, '/switch');
+        assert.equal(chooser.status, 200, `${note}: the household list`);
       }
     }
 
@@ -528,40 +531,27 @@ test('Luca and Mara keep a household for a month and every page and export tells
 
     // ===== Luca signs up and adds Mara =====
 
-    const alone = await get('luca', '/');
-    assert.equal(alone.status, 303, 'an address without a member is sent to the welcome page');
+    const alone = await bare('/', { jwt: JWT.luca });
+    assert.equal(alone.status, 303, 'a founder without a household is sent to the form');
     assert.equal(alone.headers.location, '/welcome');
-    const signedUp = await send('luca', 'POST', '/api/members', signUp({ name: 'Luca', short: 'lu', language: 'de' }));
+    const signedUp = await send('luca', 'POST', '/api/households', { household: 'Example_Home', name: 'Luca', short: 'lu', language: 'de' });
     assert.equal(signedUp.status, 201);
-    assert.deepEqual(signedUp.json, { id: 1, name: 'Luca', short: 'LU', language: 'de' });
+    assert.deepEqual(signedUp.json, { household: 1 });
 
     const few = await get('luca', '/expenses/new');
     assert.equal(few.status, 200);
-    assert.match(few.body, /href="\/more\/members"/, 'with one person there is a link to add another');
+    assert.match(few.body, /href="\/h\/1\/more\/admin"/, 'with one person there is a link to add another, and the founder is an administrator: the page that adds people');
     assert.doesNotMatch(few.body, /<form/, 'and no form to split with nobody');
 
-    const added = await send('luca', 'POST', '/api/members/add', { name: 'Mara', short: 'ma', language: 'en' });
-    assert.equal(added.status, 201);
-    assert.deepEqual(added.json, { id: 2, name: 'Mara', short: 'MA', language: 'en' });
+    // ===== Mara is invited and arrives with her own address =====
 
-    // ===== Mara arrives with her own address and claims that person =====
-
-    const arrival = await get('mara', '/');
+    members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+    const arrival = await bare('/', { jwt: JWT.mara });
     assert.equal(arrival.status, 303);
-    assert.equal(arrival.headers.location, '/welcome');
-    const early = await send('mara', 'POST', '/api/expenses', {});
-    assert.equal(early.status, 403, 'before she has claimed anybody the API is closed to her');
-    const welcome = await get('mara', '/welcome');
-    assert.equal(welcome.status, 200);
-    assert.match(welcome.body, /data-pick="2"/, 'the page offers the person Luca added');
-    const claimed = await send('mara', 'POST', '/api/members/claim', { member: 2 });
-    assert.equal(claimed.status, 200);
-    assert.deepEqual(claimed.json, { name: 'Mara', short: 'MA' });
-    const again = await send('mara', 'POST', '/api/members/claim', { member: 1 });
-    assert.equal(again.status, 409, 'an address that has a member cannot take a second one');
+    assert.equal(arrival.headers.location, '/h/1/', 'one household: the root leads straight into it');
     assert.equal((await get('mara', '/')).status, 200);
-    const members = await get('luca', '/more/members');
-    assert.match(strip(mainOf(members.body)), /Luca \(du\).*Mara/, 'both are in the list');
+    const list = await get('luca', '/more/members');
+    assert.match(strip(mainOf(list.body)), /Luca \(du\).*Mara/, 'both are in the list');
 
     // ===== The start balance =====
 
@@ -637,7 +627,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
     assert.equal(deadPage.status, 200, 'a deleted expense still has its page');
     const deadEdit = await get('luca', '/expenses/3/edit');
     assert.equal(deadEdit.status, 303, 'but nothing to edit');
-    assert.equal(deadEdit.headers.location, '/expenses/3');
+    assert.equal(deadEdit.headers.location, '/h/1/expenses/3');
     const deadAgain = await send('luca', 'POST', '/api/expenses/3/remove', { version: gone.json.version });
     assert.equal(deadAgain.status, 409, 'deleting a deleted expense is refused');
     await checkEverything('with the third expense deleted');
@@ -689,10 +679,10 @@ test('Luca and Mara keep a household for a month and every page and export tells
 // ---------------------------------------------------------------------------
 
 test('a category has one name on the overview, in the list and in the filter', async () => {
-  await withApp(async ({ call }) => {
+  await withHome(async ({ call, members }) => {
     const luca = { jwt: JWT.luca };
-    await call('/api/members', { method: 'POST', body: signUp({ language: 'de' }), ...luca });
-    await call('/api/members/add', { method: 'POST', body: { name: 'Mara', short: 'ma', language: 'en' }, ...luca });
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
+    members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     const book = (n, category) => call('/api/expenses', {
       method: 'POST',
       body: { client_id: `category-test-000${n}`, amount: 1000 * n, purpose: `Example_${category}`, day: '2026-12-04', category, paid_by: 1, split: { mode: 'equal', members: [1, 2] } },

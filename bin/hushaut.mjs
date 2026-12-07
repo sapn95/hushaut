@@ -36,19 +36,19 @@ async function web() {
   let problems = 0;
   try {
     db = openDatabase(config.dataDir);
-    // The household's row is made here and never by a request: its start
-    // month depends on the clock, and a GET must not write.
+    // No household is made here: a founder starts one through the app, and
+    // a database from 0.2.1 has its household from the migration. The
+    // ledger check runs for every household and its problems are summed.
     const stores = createStores(db, { timeZone: config.timeZone });
-    stores.household.init(new Date());
-    problems = stores.ledger.check().length;
+    for (const id of stores.householdIds()) problems += stores.forHousehold(id).ledger.check().length;
     const verify = config.authMode === 'none' ? null : createAccessVerifier({
       teamDomain: config.teamDomain,
       audience: config.audience,
-      allowedEmails: config.allowedEmails,
     });
     server = await startServer({
       verify,
       stores,
+      founders: config.allowedEmails,
       allowedOrigin: config.publicOrigin,
       version,
       timeZone: config.timeZone,

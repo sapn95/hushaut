@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import de from '../src/i18n/de.mjs';
 import en from '../src/i18n/en.mjs';
 import { parseCsv } from '../src/export/csv.mjs';
-import { withApp } from './fixtures/app.mjs';
+import { withHome } from './fixtures/app.mjs';
 import { LUCA, MARA, NOW, clientId, sampleLedger, settle, twoMembers } from './fixtures/money.mjs';
 
 const body = (overrides = {}) => ({ client_id: clientId(), from_member: 2, to_member: 1, amount: 1000, day: '2026-12-05', way: 'twint', ...overrides });
@@ -13,7 +13,7 @@ const json = res => JSON.parse(res.body);
 const post = (call, path, payload, options = {}) => call(path, { method: 'POST', body: payload, ...options });
 
 test('a settlement is made with 201 and the row, a repeat of the client id answers 200 with the same row and books nothing twice', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asMara } = await twoMembers(app);
     const sent = body();
     const first = await post(asMara, '/api/settlements', sent);
@@ -31,7 +31,7 @@ test('a settlement is made with 201 and the row, a repeat of the client id answe
   }));
 
 test('the same client id from another member is another settlement', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     const sent = body();
     assert.equal((await post(asMara, '/api/settlements', sent)).status, 201);
@@ -40,7 +40,7 @@ test('the same client id from another member is another settlement', () =>
   }));
 
 test('a settlement can go the other way round, and a repeated booking moves the balance by what was paid', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     assert.deepEqual(app.stores.ledger.balances(), [{ member: 1, balance: 8420 }, { member: 2, balance: -8420 }]);
@@ -51,7 +51,7 @@ test('a settlement can go the other way round, and a repeated booking moves the 
   }));
 
 test('an update changes the row and its version, and the history keeps what it was', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     const made = json(await post(asMara, '/api/settlements', body()));
     const put = await asLuca(`/api/settlements/${made.id}`, { method: 'PUT', body: { from_member: 1, to_member: 2, amount: 2550, day: '2026-12-04', way: 'cash', version: made.version } });
@@ -64,7 +64,7 @@ test('an update changes the row and its version, and the history keeps what it w
   }));
 
 test('a delete and a restore each answer the row with its new version, and the balance follows', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     const made = json(await post(asLuca, '/api/settlements', body({ amount: 8420 })));
@@ -106,7 +106,7 @@ const REFUSALS = [
 ];
 
 test('every wrong field is a 400 that names the field and says what to do, in the person\'s language', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     for (const [what, change, field, key] of REFUSALS) {
       const sent = { ...body(), ...change };
@@ -121,7 +121,7 @@ test('every wrong field is a 400 that names the field and says what to do, in th
   }));
 
 test('an update is refused for a missing or a wrong version, a deleted row, a row in a closed month and an id that is not there', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const made = json(await post(asLuca, '/api/settlements', body()));
     const put = (id, change) => asLuca(`/api/settlements/${id}`, { method: 'PUT', body: { from_member: 2, to_member: 1, amount: 1200, day: '2026-12-05', way: 'bank', version: 1, ...change } });
@@ -156,7 +156,7 @@ test('an update is refused for a missing or a wrong version, a deleted row, a ro
   }));
 
 test('a delete and a restore are refused for a missing or stale version, the wrong state, a closed month and an id that is not there', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const made = json(await post(asLuca, '/api/settlements', body()));
     const remove = (id, payload) => post(asLuca, `/api/settlements/${id}/remove`, payload);
@@ -178,7 +178,7 @@ test('a delete and a restore are refused for a missing or stale version, the wro
   }));
 
 test('a restore meets the rules of a create: a person who is not a member any more cannot be a side of it', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const third = app.stores.members.add({ name: 'Noah', short: 'no', language: 'de' }, { by: 1, now: NOW });
     const made = json(await post(asLuca, '/api/settlements', body({ from_member: third.id, to_member: 1 })));
@@ -190,7 +190,7 @@ test('a restore meets the rules of a create: a person who is not a member any mo
   }));
 
 test('an id that is not a plain number is no route, and a write needs a member', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     for (const path of ['/api/settlements/01', '/api/settlements/1e3', '/api/settlements/-1', '/api/settlements/%31/remove']) {
       const res = await asLuca(path, { method: 'PUT', body: {} });
@@ -202,7 +202,7 @@ test('an id that is not a plain number is no route, and a write needs a member',
   }));
 
 test('the three downloads: type, file name, no caching, and the same day in every name', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     settle(app.stores);
@@ -233,7 +233,7 @@ test('the three downloads: type, file name, no caching, and the same day in ever
   }));
 
 test('the export is English for a person who chose English, and a purpose with a semicolon, a quote and an equals sign comes back as written, guarded', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     const purpose = '=Example;"q" end';
     app.stores.expenses.create({ client_id: clientId(), amount: 1000, purpose, day: '2026-12-04', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1, 2] } }, { by: 1, now: NOW });
@@ -245,7 +245,7 @@ test('the export is English for a person who chose English, and a purpose with a
   }));
 
 test('CHF 1\'234.56 is written as 1234.56 in both files and parses back as a number, with the category, split and way in the words of the language', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     app.stores.expenses.create({ client_id: clientId(), amount: 123456, purpose: 'Example_Rent', day: '2026-12-04', category: 'going_out', paid_by: 1, split: { mode: 'percent', members: [1, 2], percent: { 1: 50, 2: 50 } } }, { by: 1, now: NOW });
     settle(app.stores, { amount: 123456, way: 'cash' });
@@ -263,18 +263,16 @@ test('CHF 1\'234.56 is written as 1234.56 in both files and parses back as a num
     }
   }));
 
-test('a person without a member gets no download and no API: 303 to the welcome page, and 403 JSON', () =>
-  withApp(async ({ call }) => {
+test('a founder with no household gets no download and no API: the household is not there, 404 page and 404 JSON', () =>
+  withHome(async ({ call }) => {
     for (const path of ['/settle', '/more/export', '/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json']) {
-      const res = await call(path);
-      assert.equal(res.status, 303, path);
-      assert.equal(res.headers.location, '/welcome');
+      assert.equal((await call(path)).status, 404, path);
     }
-    assert.equal((await post(call, '/api/settlements', body())).status, 403);
+    assert.equal((await post(call, '/api/settlements', body())).status, 404);
   }));
 
 test('no page, download or API answer holds an address, and no log line holds an address or what a person typed', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     const secret = 'Example_Secret_Purpose';
     app.stores.expenses.create({ client_id: clientId(), amount: 1000, purpose: secret, day: '2026-12-04', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1, 2] } }, { by: 1, now: NOW });

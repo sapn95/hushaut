@@ -3,6 +3,36 @@
 // instead of a redirect to its login page (which fetch could not show), and
 // it never throws: a failed call is a result, so a form can always show
 // something.
+//
+// A household's pages and API live under /h/<id>/. The server writes that
+// prefix on the body (`data-base`), and this file is the one place that adds
+// it: `call` and `go` take a path as the pages know it (`/api/expenses`,
+// `/expenses?saved=1`), so no other script knows the household.
+
+/** Paths of the API that belong to no household, and so are never prefixed. */
+const PERSON_PATHS = ['/api/households'];
+
+/** The household prefix of this page, `/h/2`, or an empty text on a page that has none. */
+export function baseOf() {
+  return (typeof document !== 'undefined' && document.body?.dataset?.base) || '';
+}
+
+/**
+ * `path` with this page's household in front. A path that names a household
+ * already (`/h/3/expenses`, the way the server writes the addresses it puts
+ * in a data attribute) is left as it is, so it never gets the prefix twice,
+ * and so is a path of the API that has no household.
+ */
+export function withBase(path) {
+  const base = baseOf();
+  if (!base || /^\/h\/[0-9]/.test(path) || PERSON_PATHS.includes(path)) return path;
+  return `${base}${path}`;
+}
+
+/** Goes to the page `path` of this household. Everything that leaves a page for another one uses this, not `location.assign`. */
+export function go(path) {
+  location.assign(withBase(path));
+}
 
 /** How long a call may take before it is given up, in milliseconds. */
 export const TIMEOUT_MS = 15_000;
@@ -25,7 +55,7 @@ export async function call(method, path, body) {
   }, TIMEOUT_MS);
   const writes = method !== 'GET' && method !== 'HEAD';
   try {
-    const res = await fetch(path, {
+    const res = await fetch(withBase(path), {
       method,
       credentials: 'same-origin',
       signal: controller.signal,

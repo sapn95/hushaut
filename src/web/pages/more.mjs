@@ -10,7 +10,8 @@ import { button, card, leader } from './parts.mjs';
  * shows a link only when the route table holds its path, the way the
  * navigation does, so a page that another part adds later (the export) shows
  * up by itself and nothing links to a page that is not there yet. `label` is
- * an i18n key.
+ * an i18n key. `admin: true` marks the page only an administrator of the
+ * household gets (the route is flagged the same way, and refuses anybody else).
  */
 export const SETTINGS = Object.freeze([
   { key: 'profile', href: '/more/profile', label: 'more.link_profile' },
@@ -18,12 +19,17 @@ export const SETTINGS = Object.freeze([
   { key: 'start', href: '/more/start', label: 'more.link_start' },
   { key: 'export', href: '/more/export', label: 'more.link_export' },
   { key: 'privacy', href: '/more/privacy', label: 'more.link_privacy' },
+  { key: 'admin', href: '/more/admin', label: 'more.link_admin', admin: true },
 ].map(Object.freeze));
 
-/** The items of SETTINGS whose path is one of `paths`, the GET routes of the table. */
-export function settingsFor(paths) {
+/**
+ * The items of SETTINGS whose path is one of `paths`, the GET routes of the
+ * table, and that this person may open: the administrators' page only for an
+ * administrator.
+ */
+export function settingsFor(paths, { admin = false } = {}) {
   const have = new Set(paths);
-  return SETTINGS.filter(item => have.has(item.href));
+  return SETTINGS.filter(item => have.has(item.href) && (!item.admin || admin));
 }
 
 let tablePaths;
@@ -36,7 +42,9 @@ let tablePaths;
 export async function routePaths() {
   if (!tablePaths) {
     const { ROUTES } = await import('../routes/index.mjs');
-    tablePaths = ROUTES.filter(route => route.method === 'GET').map(route => route.path);
+    // The household pages only: the pages that belong to no household (the
+    // switch and the start of a household) are not settings of one.
+    tablePaths = ROUTES.filter(route => route.method === 'GET' && route.scope !== 'person').map(route => route.path);
   }
   return tablePaths;
 }
@@ -60,7 +68,7 @@ function note(key, { language, timeZone, facts }) {
 /** One row of the list of links. */
 function row(item, context) {
   const value = note(item.key, context);
-  return `<a class="menu-row" href="${esc(item.href)}"><span class="menu-label">${esc(t(context.language, item.label))}</span>${value ? `<span class="menu-value">${esc(value)}</span>` : ''}${icon(CHEVRON_RIGHT, 18)}</a>`;
+  return `<a class="menu-row" href="${esc(context.base + item.href)}"><span class="menu-label">${esc(t(context.language, item.label))}</span>${value ? `<span class="menu-value">${esc(value)}</span>` : ''}${icon(CHEVRON_RIGHT, 18)}</a>`;
 }
 
 /**
@@ -69,8 +77,14 @@ function row(item, context) {
  */
 export function morePage({ member, language, version, nav, paths = [], facts = { name: member.name, members: [], startMonth: null }, timeZone = 'Europe/Zurich' }) {
   const text = key => t(language, key);
-  const links = settingsFor(paths).map(item => row(item, { language, timeZone, facts })).join('\n');
-  const settings = links ? card({ title: text('more.settings_title'), body: `<nav class="menu" aria-label="${esc(text('more.settings_title'))}">\n${links}\n</nav>` }) : '';
+  const { base = '', household, memberships = [] } = nav;
+  const links = settingsFor(paths, { admin: member.role === 'admin' }).map(item => row(item, { language, timeZone, facts, base })).join('\n');
+  // The way to another household, for somebody who has more than one. One
+  // household has nothing to switch to.
+  const switchRow = household && memberships.length > 1
+    ? `<a class="menu-row" href="/switch"><span class="menu-label">${esc(text('more.household'))}</span><span class="menu-value">${esc(household.name)}</span>${icon(CHEVRON_RIGHT, 18)}</a>\n`
+    : '';
+  const settings = links || switchRow ? card({ title: text('more.settings_title'), body: `<nav class="menu" aria-label="${esc(text('more.settings_title'))}">\n${switchRow}${links}\n</nav>` }) : '';
   const install = card({ title: text('install.title'), body: `<p>${esc(text('install.android'))}</p>\n<p>${esc(text('install.ios'))}</p>` });
   const session = card({
     title: text('more.session_title'),

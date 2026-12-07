@@ -42,6 +42,58 @@ test('call sends JSON with the header Access needs, and returns the status and t
   assert.equal(clock.state.cleared, 1, 'the timer is gone once the answer is in');
 });
 
+/** api.js on a page whose body names `base`, with a location that records where the page goes. */
+function onPage(base) {
+  const sent = [];
+  const assigned = [];
+  const { context } = run(['lib/api.js'], {
+    document: { body: { dataset: base === undefined ? {} : { base } } },
+    fetch: async (url, options) => { sent.push([url, options]); return reply(200, {}); },
+    location: { assign: url => assigned.push(url) },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  });
+  return { context, sent, assigned };
+}
+
+test('a page of a household sends every call and every move under its prefix', async () => {
+  const page = onPage('/h/2');
+  await page.context.call('POST', '/api/expenses', {});
+  await page.context.call('GET', '/export/hushaut.json');
+  assert.deepEqual(page.sent.map(([url]) => url), ['/h/2/api/expenses', '/h/2/export/hushaut.json']);
+  page.context.go('/expenses?saved=1');
+  page.context.go('/');
+  assert.deepEqual(page.assigned, ['/h/2/expenses?saved=1', '/h/2/']);
+});
+
+test('a path that names a household is not prefixed twice, and a call that belongs to no household has none', async () => {
+  const page = onPage('/h/2');
+  await page.context.call('GET', '/h/3/api/x');
+  await page.context.call('POST', '/api/households', {});
+  assert.deepEqual(page.sent.map(([url]) => url), ['/h/3/api/x', '/api/households']);
+  page.context.go('/h/3/expenses');
+  page.context.go('/h/2/expenses/5');
+  assert.deepEqual(page.assigned, ['/h/3/expenses', '/h/2/expenses/5'], 'the server writes full addresses in data attributes, and they stay as written');
+  // Only `/h/` and a digit is a household: a path of another name is still prefixed.
+  page.context.go('/help');
+  assert.equal(page.assigned.at(-1), '/h/2/help');
+});
+
+test('a page without a household (the welcome page, an error page) has no prefix', async () => {
+  for (const base of [undefined, '']) {
+    const page = onPage(base);
+    await page.context.call('POST', '/api/households', {});
+    await page.context.call('GET', '/api/x');
+    page.context.go('/switch');
+    assert.deepEqual(page.sent.map(([url]) => url), ['/api/households', '/api/x']);
+    assert.deepEqual(page.assigned, ['/switch']);
+  }
+  // A document without a body, as a script under test may have, is a page without a household too.
+  const { context } = run(['lib/api.js'], { document: {}, fetch: async () => reply(200, {}), setTimeout: () => 1, clearTimeout: () => {} });
+  assert.equal(context.baseOf(), '');
+  assert.equal(context.withBase('/x'), '/x');
+});
+
 test('call sends an empty object for a write without a body, and no body and no content type for a read', async () => {
   const { call, sent } = api(async () => reply(200, {}));
   await call('POST', '/api/x');

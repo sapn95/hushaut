@@ -4,27 +4,27 @@ import assert from 'node:assert/strict';
 import de from '../src/i18n/de.mjs';
 import en from '../src/i18n/en.mjs';
 import { statementData } from '../src/web/pages/money.mjs';
-import { withApp } from './fixtures/app.mjs';
+import { withHome } from './fixtures/app.mjs';
 import { LUCA, NOW, clientId, sampleLedger, settle, twoMembers } from './fixtures/money.mjs';
 
 /** The text of an HTML piece with its tags removed and white space folded. */
 const plain = html => html.replace(/<span aria-hidden="true">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
 
 test('the overview of one person shows the onboarding card with its three steps and links, and no step is done', () =>
-  withApp(async ({ call }) => {
-    assert.equal((await call('/api/members', { method: 'POST', body: { name: 'Luca', short: 'lu', language: 'de' } })).status, 201);
+  withHome(async ({ call, members }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     const res = await call('/');
     assert.equal(res.status, 200);
     assert.match(res.body, /<h2 class="card-title">Hallo Luca<\/h2>/);
     const steps = [...res.body.matchAll(/<li class="step" data-done="(true|false)">\n<a class="step-link" href="([^"]+)">/g)].map(m => m.slice(1));
-    assert.deepEqual(steps, [['false', '/more/members'], ['false', '/more/start'], ['false', '/expenses/new']]);
+    assert.deepEqual(steps, [['false', '/h/1/more/admin'], ['false', '/h/1/more/start'], ['false', '/h/1/expenses/new']]);
     assert.ok(res.body.includes('Weitere Person hinzufügen') && res.body.includes('Startsaldo festlegen') && res.body.includes('Erste Ausgabe erfassen'));
     // One person has nobody to be even with: the card is all there is.
     for (const gone of ['Ihr seid quitt', 'Stand heute', 'Dieser Monat', 'Letzte Änderungen', 'Begleichen']) assert.ok(!res.body.includes(gone), `${gone} is not shown to a household of one`);
   }));
 
 test('the page title and the heading of the overview are the word the navigation uses', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { mara: 'en' });
     for (const [get, word] of [[asLuca, 'Übersicht'], [asMara, 'Overview']]) {
       const body = (await get('/')).body;
@@ -35,7 +35,7 @@ test('the page title and the heading of the overview are the word the navigation
   }));
 
 test('the onboarding card stays while there is no booking, marks the steps that are done, and goes once there are two members and a booking', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const state = async () => [...(await asLuca('/')).body.matchAll(/<li class="step" data-done="(true|false)">/g)].map(m => m[1]);
     assert.deepEqual(await state(), ['true', 'false', 'false'], 'two members, nothing booked');
@@ -49,8 +49,8 @@ test('the onboarding card stays while there is no booking, marks the steps that 
   }));
 
 test('the onboarding card also shows for one member who has a booking', () =>
-  withApp(async app => {
-    assert.equal((await app.call('/api/members', { method: 'POST', body: { name: 'Luca', short: 'lu', language: 'de' } })).status, 201);
+  withHome(async app => {
+    app.members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     app.stores.expenses.create({
       client_id: clientId(), amount: 1000, purpose: 'Example_Solo', day: '2026-12-04', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1] },
     }, { by: 1, now: NOW });
@@ -58,7 +58,7 @@ test('the onboarding card also shows for one member who has a booking', () =>
   }));
 
 test('the balance receipt: the sentence for each side, the amount, the last bookings with who and when, and the total of the month', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     sampleLedger(app.stores);
     const luca = (await asLuca('/')).body;
@@ -72,8 +72,8 @@ test('the balance receipt: the sentence for each side, the amount, the last book
     assert.ok(!/Total Dezember 2026/.test(text), 'the receipt lists bookings across months, so it has no month total');
     assert.match(text, /Dieser Monat · Dezember 2026 Total CHF 318\.45/, 'the card of the month has it');
     assert.ok(luca.indexOf('Example_Coop') < luca.indexOf('Example_Migros') && luca.indexOf('Example_Migros') < luca.indexOf('Example_Strom'), 'newest first');
-    assert.match(luca, /<a class="btn btn-primary" href="\/settle">Begleichen<\/a>/);
-    assert.match(luca, /<a class="btn btn-secondary" href="\/expenses">Alle Ausgaben<\/a>/);
+    assert.match(luca, /<a class="btn btn-primary" href="\/h\/1\/settle">Begleichen<\/a>/);
+    assert.match(luca, /<a class="btn btn-secondary" href="\/h\/1\/expenses">Alle Ausgaben<\/a>/);
     assert.match(luca, /<span class="date">Samstag, 5\. Dezember<\/span>/);
     const mara = (await asMara('/')).body;
     assert.match(mara, /<p class="lead-text">Du schuldest Luca<\/p>/);
@@ -82,7 +82,7 @@ test('the balance receipt: the sentence for each side, the amount, the last book
   }));
 
 test('the balance sentence has one key per case: even for two, and in total for more than two', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app, { luca: 'en' });
     sampleLedger(app.stores);
     settle(app.stores, { amount: 8420 });
@@ -106,7 +106,7 @@ test('the balance sentences exist in both languages and say the same thing as th
 });
 
 test('"this month": the total, what each person paid, and the categories as bars, largest first', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     const body = (await asLuca('/')).body;
@@ -119,7 +119,7 @@ test('"this month": the total, what each person paid, and the categories as bars
   }));
 
 test('the month shown is the household\'s current month: a booking of an earlier month is not in "this month"', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     app.stores.household.setStart({ start_month: '2026-11', balances: {} }, { by: 1, now: NOW });
     app.stores.expenses.create({ client_id: clientId(), amount: 1000, purpose: 'Example_Old', day: '2026-11-20', category: 'other', paid_by: 1, split: { mode: 'equal', members: [1, 2] } }, { by: 1, now: NOW });
@@ -129,7 +129,7 @@ test('the month shown is the household\'s current month: a booking of an earlier
   }));
 
 test('recent changes say who did what to which booking, and a change by the viewer says you', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     const [internet, strom, migros] = sampleLedger(app.stores);
     const ctx = by => ({ by, now: NOW });
@@ -158,15 +158,15 @@ test('recent changes say who did what to which booking, and a change by the view
     assert.match(english, /Luca changed “Example_Migros”/);
     assert.match(english, /You deleted “Example_Strom”/);
     assert.match(english, /Sat 5 Dec, 15:05/, 'when, in the household\'s zone');
-    assert.match(englishPage, /<a href="\/expenses\/\d+">Luca restored “Example_Strom”<\/a>/, 'a change of an expense links to it');
-    assert.match(englishPage, /<a href="\/settle">You deleted a settlement/, 'a change of a settlement links to the statement');
+    assert.match(englishPage, /<a href="\/h\/1\/expenses\/\d+">Luca restored “Example_Strom”<\/a>/, 'a change of an expense links to it');
+    assert.match(englishPage, /<a href="\/h\/1\/settle">You deleted a settlement/, 'a change of a settlement links to the statement');
     assert.ok(!/<a href="[^"]*">Luca set the start balance/.test(englishPage), 'the start balance has no page of its own to link to');
     const rows = [...english.matchAll(/(?:Luca|You) (?:added|changed|deleted|restored|recorded|set)/g)];
     assert.equal(rows.length, 8, 'the list stops at eight');
   }));
 
 test('a change by nobody in particular (the system) reads "Someone"', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     // The system (no person) books the expense, as fixed costs will from 0.5.0.
@@ -176,7 +176,7 @@ test('a change by nobody in particular (the system) reads "Someone"', () =>
   }));
 
 test('what a person typed is shown as text on the overview and the statement', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     app.stores.members.add({ name: '<i>Noah</i>', short: 'no', language: 'de' }, { by: 1, now: NOW });
     app.stores.expenses.create({ client_id: clientId(), amount: 1000, purpose: '<script>x</script>"&', day: '2026-12-04', category: 'other', paid_by: 3, split: { mode: 'equal', members: [1, 2, 3] } }, { by: 1, now: NOW });
@@ -190,7 +190,7 @@ test('what a person typed is shown as text on the overview and the statement', (
   }));
 
 test('the statement adds up: start balance, paid, share and settlements give the ledger\'s balance for everybody, at every step', () =>
-  withApp(async app => {
+  withHome(async app => {
     await twoMembers(app);
     const { stores } = app;
     const check = () => {
@@ -217,7 +217,7 @@ test('the statement adds up: start balance, paid, share and settlements give the
   }));
 
 test('the statement receipt: the result, each person\'s lines, the settlements and the balances, the viewer first', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     sampleLedger(app.stores);
     settle(app.stores, { amount: 3000 });
@@ -237,7 +237,7 @@ test('the statement receipt: the result, each person\'s lines, the settlements a
   }));
 
 test('how to settle: the open transfer for each side, with "copy amount", and one main button that proposes it', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app);
     sampleLedger(app.stores);
     const luca = (await asLuca('/settle')).body;
@@ -258,7 +258,7 @@ test('how to settle: the open transfer for each side, with "copy amount", and on
   }));
 
 test('at balance zero nothing is open, and the button proposes nothing: the dialog asks who paid whom', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const body = (await asLuca('/settle')).body;
     assert.match(body, /Es ist nichts offen\. Ihr seid quitt\./);
@@ -269,7 +269,7 @@ test('at balance zero nothing is open, and the button proposes nothing: the dial
   }));
 
 test('with three people the main button proposes the transfer that involves the viewer, and a third party reads "A pays B"', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const { stores } = app;
     stores.members.add({ name: 'Noah', short: 'no', language: 'de' }, { by: 1, now: NOW });
@@ -284,7 +284,7 @@ test('with three people the main button proposes the transfer that involves the 
   }));
 
 test('the list of settlements: newest first, with the values the dialog needs, edit and delete for each', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     const first = settle(app.stores, { amount: 1000, day: '2026-12-03', way: 'bank' });
@@ -299,7 +299,7 @@ test('the list of settlements: newest first, with the values the dialog needs, e
   }));
 
 test('a deleted settlement shows "Deleted. Undo" through ?undo=, with the version to restore, and only then', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     const made = settle(app.stores);
@@ -318,7 +318,7 @@ test('a deleted settlement shows "Deleted. Undo" through ?undo=, with the versio
   }));
 
 test('the dialog holds the people, the way, the day and every text a state needs, in both languages', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     const german = (await asLuca('/settle')).body;
     assert.match(german, /<dialog class="dialog" id="settle-dialog" aria-labelledby="settle-title" data-title-new="Ausgleich erfassen" data-title-edit="Ausgleich bearbeiten">/);
@@ -339,7 +339,7 @@ test('the dialog holds the people, the way, the day and every text a state needs
   }));
 
 test('a person who moved out can still be shown in a settlement they are in, but cannot be picked for a new one', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const noah = app.stores.members.add({ name: 'Noah', short: 'no', language: 'de' }, { by: 1, now: NOW });
     settle(app.stores, { from_member: noah.id, to_member: 1 }, 1);
@@ -352,7 +352,7 @@ test('a person who moved out can still be shown in a settlement they are in, but
   }));
 
 test('the statement in English: head, lines and the sentence', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     sampleLedger(app.stores);
     const text = plain((await asMara('/settle')).body);
@@ -365,22 +365,22 @@ test('the statement in English: head, lines and the sentence', () =>
   }));
 
 test('the export page links the three downloads and goes back to "more"; the statement and the export carry the frame', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     const body = (await asLuca('/more/export')).body;
     assert.match(body, /<h1>Daten exportieren<\/h1>/);
-    assert.match(body, /<a class="back" href="\/more"/);
-    for (const href of ['/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json']) assert.match(body, new RegExp(`<a class="btn btn-secondary" href="${href.replace(/\./g, '\\.')}" download>`), href);
+    assert.match(body, /<a class="back" href="\/h\/1\/more"/);
+    for (const href of ['/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json']) assert.match(body, new RegExp(`<a class="btn btn-secondary" href="/h/1${href.replace(/\./g, '\\.')}" download>`), href);
     assert.match(body, /Die Dateien enthalten keine E-Mail-Adressen\./);
-    assert.match(body, /data-nav="more" href="\/more" aria-current="true"/);
+    assert.match(body, /data-nav="more" href="\/h\/1\/more" aria-current="true"/);
     const settle = (await asLuca('/settle')).body;
-    assert.match(settle, /data-nav="settle" href="\/settle" aria-current="page"/);
+    assert.match(settle, /data-nav="settle" href="\/h\/1\/settle" aria-current="page"/);
     assert.match(settle, /<title>Abrechnung · hushaut<\/title>/);
     assert.ok(!/ style=|<style|\son[a-z]+=/.test(settle + body));
   }));
 
 test('a GET of every page of the money part changes nothing', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca } = await twoMembers(app);
     sampleLedger(app.stores);
     const gone = settle(app.stores);
@@ -397,7 +397,7 @@ test('a GET of every page of the money part changes nothing', () =>
   }));
 
 test('the start balance is a change too: "You set the start balance" for the one who set it, a name for the other', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     app.stores.household.setStart({ start_month: '2026-12', balances: { 1: 500, 2: -500 } }, { by: 1, now: NOW });
     assert.match(plain((await asLuca('/')).body), /Du hast das Startsaldo gesetzt/);
@@ -405,16 +405,16 @@ test('the start balance is a change too: "You set the start balance" for the one
   }));
 
 test('a household of one gets a short notice with a link to the members on /settle, and nothing to settle', () =>
-  withApp(async ({ call }) => {
-    assert.equal((await call('/api/members', { method: 'POST', body: { name: 'Luca', short: 'lu', language: 'de' } })).status, 201);
+  withHome(async ({ call, members }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     const body = (await call('/settle')).body;
     assert.match(body, /Zum Ausgleichen braucht der Haushalt mindestens zwei Personen\./);
-    assert.match(body, /<a class="banner-action" href="\/more\/members">Personen verwalten<\/a>/);
+    assert.match(body, /<a class="banner-action" href="\/h\/1\/more\/admin">Personen verwalten<\/a>/);
     for (const gone of ['settle-open', 'settle-dialog', 'data-record', 'Ihr seid quitt', 'Luca (du)', 'settle.js']) assert.ok(!body.includes(gone), `${gone} is not offered to a household of one`);
   }));
 
 test('after a save the statement says "Saved" (?saved=1) and only then, and a GET changes nothing', () =>
-  withApp(async app => {
+  withHome(async app => {
     const { asLuca, asMara } = await twoMembers(app, { mara: 'en' });
     const before = app.db.get('SELECT total_changes() AS n').n;
     assert.match((await asLuca('/settle?saved=1')).body, /<div class="banner banner-info" role="status"><p class="banner-text">Gespeichert\.<\/p><\/div>/);

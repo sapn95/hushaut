@@ -5,10 +5,13 @@ export default {
   // members
   'error.name_chars': 'Der Name muss einen Buchstaben oder eine Ziffer enthalten und darf keine Richtungs- oder unsichtbaren Zeichen enthalten.',
   'error.name_taken': 'Eine Person mit diesem Namen gibt es schon. Wähle einen anderen Namen.',
-  'error.member.claimed': 'Diese Person hat schon eine Anmeldung. Wähle eine andere Person oder lege dich neu an.',
-  'error.member.has_sign_in': 'Diese Person ist angemeldet. Die Person muss zuerst ihre Anmeldung lösen (Profil, Das bin ich nicht). Danach lässt sie sich entfernen.',
+  'error.member.has_sign_in': 'Ein Administrator muss zuerst die Anmeldung entfernen, dann kann die Person entfernt werden.',
   'error.member.email': 'Diese Adresse ist nicht gültig. Melde dich mit einer anderen Adresse an.',
   'error.member.has_bookings': 'Diese Person kommt in Buchungen oder im Startsaldo vor und lässt sich nicht entfernen.',
+  'error.household.name': 'Gib dem Haushalt einen Namen mit 1 bis 40 Zeichen.',
+  'error.member.role': 'Wähle eine Rolle: Administrator oder Mitglied.',
+  'error.member.self': 'Das kannst du bei dir selbst nicht tun. Bitte einen anderen Administrator.',
+  'error.admin.last': 'Der Haushalt braucht mindestens einen aktiven Administrator mit Anmeldung. Mach zuerst jemand anderen zum Administrator.',
   // every write that takes a version
   'error.version.missing': 'Die Version fehlt. Lade die Seite neu und versuche es nochmals.',
   'error.version.stale': 'Das wurde inzwischen geändert. Lade die Seite neu und prüfe die Änderung.',

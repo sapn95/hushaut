@@ -3,7 +3,7 @@
 import { formatAmount } from '../../../public/lib/money.js';
 import { t } from '../../i18n/index.mjs';
 import { appPage, esc } from './layout.mjs';
-import { bannerSlot, banner, button, card, field, formAttrs, leader } from './parts.mjs';
+import { bannerSlot, banner, button, card, field, formAttrs, leader, peoplePath } from './parts.mjs';
 
 /** The frame of a page below "more". */
 function below({ member, language, version, nav, title, body, script }) {
@@ -21,78 +21,37 @@ const languageOptions = selected => [
   { value: 'en', label: 'English', selected: selected === 'en' },
 ];
 
-/** A dialog that asks before something that cannot be undone. The form inside it carries the banner and the texts of form.js. */
-function confirmDialog({ id, language, title, text, confirm, formData = '' }) {
-  return `<dialog class="dialog" id="${esc(id)}" aria-labelledby="${esc(id)}-title">
-<form id="${esc(id)}-form"${formData}${formAttrs(language)}>
-<h2 class="dialog-title" id="${esc(id)}-title">${esc(title)}</h2>
-<p>${esc(text)}</p>
-${bannerSlot()}
-<div class="dialog-actions">
-<button type="button" class="btn btn-secondary" data-close="${esc(id)}">${esc(t(language, 'people.cancel'))}</button>
-<button type="submit" class="btn btn-danger-fill">${esc(confirm)}</button>
-</div>
-</form>
-</dialog>`;
-}
-
-/** Whether the page offers Remove: not yourself, nobody with a sign-in, nobody in the books. */
-const canRemove = (m, me, used) => m.id !== me.id && m.addresses === 0 && !used.has(m.id);
-
 /**
- * The members. `members` are the active ones (`list()` of the store),
- * `used` the ids of people who appear in a booking or in the start balance,
- * and a person with a sign-in address cannot be removed either: the page
- * offers Remove for neither. The store decides in the end and its refusal is
- * shown.
+ * The members, for everybody: name, short code and whether the person can
+ * sign in at all, never the address. `members` are the active ones. Adding,
+ * changing and removing people is the administrators' page.
  */
-export function membersPage({ member, language, version, nav, members, used }) {
+export function membersPage({ member, language, version, nav, members, base = '' }) {
   const text = (key, values) => t(language, key, values);
   const rows = members.map(m => {
     const mine = m.id === member.id;
-    const removable = canRemove(m, member, used);
     const status = m.addresses > 0 ? text('members.signed_in') : text('members.not_signed_in');
-    const remove = removable
-      ? `<button type="button" class="btn btn-quiet" data-open="remove-${esc(m.id)}" aria-label="${esc(text('members.remove_label', { name: m.name }))}">${esc(text('members.remove'))}</button>`
-      : '';
     return `<li class="person">
 <span class="avatar" aria-hidden="true">${esc(m.short)}</span>
 <span class="person-main"><span class="person-name">${esc(m.name)}${mine ? ` <span class="person-you">(${esc(text('members.you'))})</span>` : ''}</span><span class="person-meta"><span>${esc(text('members.short_label', { short: m.short }))}</span><span>${esc(status)}</span></span></span>
-${remove}
 </li>`;
   }).join('\n');
+  const admin = member.role === 'admin';
+  // An administrator is the one who adds people, so the hint for them is the link to where it is done.
+  const aloneKey = admin ? 'members.alone_admin' : 'members.alone';
+  const adminLink = admin ? `\n${button({ label: text('members.admin_link'), kind: 'secondary', href: `${base}/more/admin` })}` : '';
   const list = card({
     title: text('members.list_title'),
-    body: `<ul class="people">\n${rows}\n</ul>${members.length < 2 ? `\n<p class="hint">${esc(text('members.alone'))}</p>` : ''}`,
+    body: `<ul class="people">\n${rows}\n</ul>${members.length < 2 ? `\n<p class="hint">${esc(text(aloneKey))}</p>` : ''}${adminLink}`,
   });
-  const add = card({
-    title: text('members.add_title'),
-    body: `<p>${esc(text('members.add_intro'))}</p>
-<form id="add"${formAttrs(language)}>
-${field({ id: 'name', label: text('members.name'), extra: { required: true, maxlength: 40, autocomplete: 'off' } })}
-${field({ id: 'short', label: text('members.short'), hint: text('members.short_hint'), extra: { required: true, minlength: 2, maxlength: 3, autocapitalize: 'characters', autocomplete: 'off', 'data-taken': members.map(m => m.short).join(',') } })}
-${field({ id: 'language', label: text('members.language'), options: languageOptions(language) })}
-${bannerSlot()}
-${button({ label: text('members.add_submit'), type: 'submit' })}
-</form>`,
-  });
-  const dialogs = members.filter(m => canRemove(m, member, used)).map(m => confirmDialog({
-    id: `remove-${m.id}`,
-    language,
-    title: text('members.remove_title', { name: m.name }),
-    text: text('members.remove_text', { name: m.name }),
-    confirm: text('members.remove_confirm'),
-    formData: ` data-remove="${esc(m.id)}"`,
-  })).join('\n');
   return below({
     member, language, version, nav,
     title: text('members.title'),
-    body: `<div class="page-cols">\n<div class="col">\n${list}\n</div>\n<div class="col">\n${add}\n</div>\n</div>\n${dialogs}`,
-    script: 'members.js',
+    body: `<div class="page-cols">\n<div class="col">\n${list}\n</div>\n</div>`,
   });
 }
 
-/** The profile of the person looking: their details, and "this is not me". `saved` shows the notice after a save. */
+/** The profile of the person looking: their details. `saved` shows the notice after a save. */
 export function profilePage({ member, language, version, nav, saved = false }) {
   const text = (key, values) => t(language, key, values);
   const form = card({
@@ -105,22 +64,11 @@ ${bannerSlot()}
 ${button({ label: text('profile.save'), type: 'submit' })}
 </form>`,
   });
-  const notMe = card({
-    title: text('profile.not_me_title'),
-    body: `<p>${esc(text('profile.not_me_text'))}</p>\n${button({ label: text('profile.not_me'), kind: 'danger', extra: { 'data-open': 'detach' } })}`,
-  });
-  const dialog = confirmDialog({
-    id: 'detach',
-    language,
-    title: text('profile.not_me_dialog_title', { name: member.name }),
-    text: text('profile.not_me_dialog_text', { name: member.name }),
-    confirm: text('profile.not_me_confirm'),
-  });
   const notice = saved ? `${banner({ kind: 'info', text: text('profile.saved') })}\n` : '';
   return below({
     member, language, version, nav,
     title: text('profile.title'),
-    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n<div class="col">\n${notMe}\n</div>\n</div>\n${dialog}`,
+    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n</div>`,
     script: 'profile.js',
   });
 }
@@ -133,7 +81,7 @@ const startOf = (start, id) => start.balances.find(row => row.member === id)?.am
  * balance is asked for, `start` is what `household.start()` returns, and
  * `locked` says a month has been closed since.
  */
-export function startPage({ member, language, version, nav, members, start, locked }) {
+export function startPage({ member, language, version, nav, members, start, locked, base = '' }) {
   const text = (key, values) => t(language, key, values);
   const off = locked ? { disabled: true } : {};
   const monthCard = card({
@@ -161,7 +109,7 @@ ${leader({ label: text('start.sum'), valueHtml: '<span class="mono" id="start-su
 <p class="field-error" id="balances-error" aria-live="polite" hidden></p>`;
   } else {
     mode = 'none';
-    balance = `<p>${esc(text('start.alone'))}</p>\n${button({ label: text('start.members_link'), kind: 'secondary', href: '/more/members' })}`;
+    balance = `<p>${esc(text('start.alone'))}</p>\n${button({ label: text('start.members_link'), kind: 'secondary', href: `${base}${peoplePath(member)}` })}`;
   }
   const balanceCard = card({ body: balance });
   const lock = locked ? banner({ kind: 'info', text: text('start.locked') }) : '';
@@ -175,12 +123,12 @@ ${leader({ label: text('start.sum'), valueHtml: '<span class="mono" id="start-su
 }
 
 /** What is stored, who sees it, where it lies and how to get it out. `hasExport` says the export page exists. */
-export function privacyPage({ member, language, version, nav, hasExport }) {
+export function privacyPage({ member, language, version, nav, hasExport, base = '' }) {
   const text = key => t(language, key);
   const section = (title, body) => card({ title: text(title), body: `<p>${esc(text(body))}</p>` });
   const out = card({
     title: text('privacy.out_title'),
-    body: `<p>${esc(text('privacy.out'))}</p>${hasExport ? `\n${button({ label: text('privacy.export_link'), kind: 'secondary', href: '/more/export' })}` : ''}`,
+    body: `<p>${esc(text('privacy.out'))}</p>${hasExport ? `\n${button({ label: text('privacy.export_link'), kind: 'secondary', href: `${base}/more/export` })}` : ''}`,
   });
   return below({
     member, language, version, nav,

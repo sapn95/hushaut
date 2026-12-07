@@ -6,15 +6,17 @@ import { AUD, TEAM, jwk, otherKey, startCerts, token } from './fixtures/access.m
 /** A verifier against a fake Access whose fetches are counted. */
 async function verifier(opts = {}) {
   const certs = await startCerts();
-  const verify = createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: ['luca@example.com'], fetchImpl: certs.fetchImpl, ...opts });
+  const verify = createAccessVerifier({ teamDomain: TEAM, audience: AUD, fetchImpl: certs.fetchImpl, ...opts });
   return { verify, certs };
 }
 
-test('a token Access signed for this app and an allowed address passes, with the address in lower case', async () => {
+test('a token Access signed for this app passes with the address in lower case, whoever the address is', async () => {
   const { verify, certs } = await verifier();
   try {
     assert.deepEqual(await verify(token({ email: 'Luca@Example.com' })), { email: 'luca@example.com' });
     await verify(token());
+    // Who may come in is the dispatcher's question: an address nobody has heard of is returned like any other.
+    assert.deepEqual(await verify(token({ email: 'Someone@Example.com' })), { email: 'someone@example.com' });
     assert.equal(certs.state.hits, 1, 'keys are cached');
   } finally {
     await certs.close();
@@ -39,7 +41,6 @@ test('every way a token can be wrong is refused, with a reason that holds no par
       [token({ nbf: nowS + 600 }), /not yet valid/],
       [token({ iss: 'https://evil.example.com' }), /issuer/],
       [token({ aud: ['other-app'] }), /another application/],
-      [token({ email: 'someone@example.com' }), /allow list/],
       [token({ email: undefined }), /no address/],
       [token({ email: ['luca@example.com'] }), /no address/],
       [token({ email: 7 }), /no address/],
@@ -96,16 +97,15 @@ test('a key Access publishes later is picked up when a token names it', async ()
   }
 });
 
-test('a failing certs endpoint is an error, and setup needs all three settings', async () => {
-  const failing = createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: ['a@example.com'], fetchImpl: async () => ({ ok: false, status: 503 }) });
+test('a failing certs endpoint is an error, and setup needs both settings', async () => {
+  const failing = createAccessVerifier({ teamDomain: TEAM, audience: AUD, fetchImpl: async () => ({ ok: false, status: 503 }) });
   await assert.rejects(failing(token()), /certs answered 503/);
-  const unreachable = createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: ['a@example.com'], fetchImpl: async () => { throw new TypeError('fetch failed: secret detail'); } });
+  const unreachable = createAccessVerifier({ teamDomain: TEAM, audience: AUD, fetchImpl: async () => { throw new TypeError('fetch failed: secret detail'); } });
   await assert.rejects(unreachable(token()), err => err instanceof AccessError && /could not be fetched \(TypeError\)$/.test(err.message));
-  const notJson = createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: ['a@example.com'], fetchImpl: async () => new Response('not json') });
+  const notJson = createAccessVerifier({ teamDomain: TEAM, audience: AUD, fetchImpl: async () => new Response('not json') });
   await assert.rejects(notJson(token()), /could not be fetched \(SyntaxError\)/);
-  assert.throws(() => createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: [] }), /at least one/);
-  assert.throws(() => createAccessVerifier({ teamDomain: '', audience: AUD, allowedEmails: ['a@example.com'] }));
-  assert.throws(() => createAccessVerifier({ teamDomain: TEAM, audience: '', allowedEmails: ['a@example.com'] }));
+  assert.throws(() => createAccessVerifier({ teamDomain: '', audience: AUD }));
+  assert.throws(() => createAccessVerifier({ teamDomain: TEAM, audience: '' }));
 });
 
 test('a failed refresh keeps the keys already held, and one fetch serves concurrent callers', async () => {
@@ -118,7 +118,7 @@ test('a failed refresh keeps the keys already held, and one fetch serves concurr
     if (fail) return { ok: false, status: 503 };
     return Response.json({ keys: [jwk] });
   };
-  const verify = createAccessVerifier({ teamDomain: TEAM, audience: AUD, allowedEmails: ['luca@example.com'], fetchImpl, now: () => t });
+  const verify = createAccessVerifier({ teamDomain: TEAM, audience: AUD, fetchImpl, now: () => t });
   const fresh = () => token({ exp: t / 1000 + 600, nbf: t / 1000 });
   await Promise.all([verify(fresh()), verify(fresh()), verify(fresh())]);
   assert.equal(calls, 1, 'one fetch for three concurrent first requests');
@@ -134,7 +134,6 @@ function scripted(answer, clock) {
   const verify = createAccessVerifier({
     teamDomain: TEAM,
     audience: AUD,
-    allowedEmails: ['luca@example.com'],
     fetchImpl: async () => { state.calls += 1; return answer(); },
     now: () => clock.t,
   });

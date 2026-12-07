@@ -1,9 +1,14 @@
-// The people of the household. One person can sign in with more than one
-// address (a work and a private GitHub address, say), so addresses live in a
-// table of their own, always in lower case.
+// The people of one household. A member row is one person in one household;
+// the same address may sit in the member rows of several. One person can sign
+// in with more than one address (a work and a private GitHub address, say),
+// so addresses live in a table of their own, always in lower case. Only
+// `adminList` returns addresses, and only to an administrator.
 
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
-import { checkContext, checkVersion, requireId, requireVersion, writeOp } from './shared.mjs';
+import { checkContext, checkVersion, nextMemberId, requireAdmin, requireId, requireVersion, writeOp } from './shared.mjs';
+
+/** Checked in code, not in the schema: the list may grow. */
+export const ROLES = ['admin', 'member'];
 
 // 0.1.1 imports the class from here, so it stays reachable under this name.
 export { ConflictError };
@@ -45,92 +50,84 @@ export function validateMember(input) {
 const key = email => String(email).trim().toLowerCase();
 
 /** What the history keeps of a person. Never an address. */
-const snapshot = member => ({ name: member.name, short: member.short, language: member.language, active: member.active });
+const snapshot = member => ({ name: member.name, short: member.short, language: member.language, active: member.active, role: member.role });
 
-const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.version,
+/**
+ * An address as it is stored, or a ValidationError. A dot in the domain is
+ * the least a mail address needs, and the identity provider sends one. A
+ * non-string would be turned into text by key() and could pass as an address.
+ */
+export function checkedEmail(email) {
+  if (typeof email !== 'string') throw new ValidationError('email', 'error.member.email');
+  const address = key(email);
+  if (address.length > 254 || !/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(address)) throw new ValidationError('email', 'error.member.email');
+  return address;
+}
+
+const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.role, m.version,
                               (SELECT COUNT(*) FROM member_email e WHERE e.member_id = m.id) AS addresses
-                         FROM member m`;
+                         FROM member m WHERE m.household_id = ?`;
 
-/** Member access on top of the database module. */
-export function createMembers(db) {
-  /** The member behind an Access address, or undefined. */
+/** Member access on top of the database module, bound to one household. */
+export function createMembers(db, { householdId }) {
+  /** The member of this household behind an address, or undefined. */
   function findByEmail(email) {
     return db.get(
-      `SELECT m.id, m.name, m.short, m.language, m.active
+      `SELECT m.id, m.name, m.short, m.language, m.active, m.role
          FROM member m JOIN member_email e ON e.member_id = m.id
-        WHERE e.email = ?`,
-      key(email),
+        WHERE e.household_id = ? AND m.household_id = ? AND e.email = ?`,
+      householdId, householdId, key(email),
     );
   }
 
   /** One person with the number of addresses, or NotFoundError. */
   function get(id) {
-    const member = db.get(`${SELECT_MEMBER} WHERE m.id = ?`, requireId(id));
+    const member = db.get(`${SELECT_MEMBER} AND m.id = ?`, householdId, requireId(id));
     if (!member) throw new NotFoundError();
     return member;
   }
 
-  /** Everybody, by id. `addresses` is a count: no address leaves the store. */
+  /** Everybody, by id. `addresses` is a count: no address leaves through here. */
   function list() {
-    return db.all(`${SELECT_MEMBER} ORDER BY m.id`);
+    return db.all(`${SELECT_MEMBER} ORDER BY m.id`, householdId);
   }
 
   /**
-   * The id for a new member: one above every id a member has or ever had.
-   * SQLite hands the highest id out again once its row is deleted, and a
-   * removed person stays in the history by their id. A new person with that
-   * id would inherit what the removed one did. Called inside the transaction
-   * that inserts.
+   * Everybody with their sign-in addresses: the one function that returns
+   * addresses, for the administration page. Administrators only.
    */
-  function nextId() {
-    return db.get(
-      `SELECT 1 + MAX(
-         COALESCE((SELECT MAX(id) FROM member), 0),
-         COALESCE((SELECT MAX(entity_id) FROM op WHERE entity = 'member'), 0),
-         COALESCE((SELECT MAX(member_id) FROM op), 0)
-       ) AS id`,
-    ).id;
+  function adminList(ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    const addresses = new Map();
+    for (const row of db.all('SELECT id, member_id, email FROM member_email WHERE household_id = ? ORDER BY id', householdId)) {
+      if (!addresses.has(row.member_id)) addresses.set(row.member_id, []);
+      addresses.get(row.member_id).push({ id: row.id, address: row.email });
+    }
+    return list().map(row => {
+      const member = { ...row, signIns: addresses.get(row.id) ?? [] };
+      // The count is for list(); here the addresses themselves are the answer.
+      delete member.addresses;
+      return member;
+    });
   }
 
   /**
-   * Refuses a name another member has, whatever the case. `exceptId` is the
-   * member being renamed. Called inside the transaction that writes, and it
-   * looks at inactive members too: they are still shown in the history.
+   * Refuses a name another member of this household has, whatever the case.
+   * `exceptId` is the member being renamed. Called inside the transaction that
+   * writes, and it looks at inactive members too: they are still shown in the
+   * history.
    */
   function checkNameFree(name, exceptId = null) {
     const wanted = nameKey(name);
-    for (const row of db.all('SELECT id, name FROM member')) {
+    for (const row of db.all('SELECT id, name FROM member WHERE household_id = ?', householdId)) {
       if (row.id !== exceptId && nameKey(row.name) === wanted) throw new ConflictError('name', 'error.name_taken');
     }
   }
 
-  /**
-   * Creates a member for `email`, the "I am new" path. The check and the writes
-   * share one transaction, so two requests at once cannot both pass the check.
-   * Throws ConflictError for an address that has a member or a taken short code.
-   */
-  function create({ email, name, short, language }, now = new Date()) {
-    return db.transaction(() => {
-      if (findByEmail(email)) throw new ConflictError('email');
-      if (db.get('SELECT 1 AS taken FROM member WHERE short = ?', short)) throw new ConflictError('short');
-      checkNameFree(name);
-      const { lastInsertRowid } = db.run(
-        'INSERT INTO member (id, name, short, language, created_at) VALUES (?, ?, ?, ?, ?)',
-        nextId(), name, short, language, now.toISOString(),
-      );
-      db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', key(email), lastInsertRowid);
-      // A person who signs themselves up is their own actor.
-      const id = Number(lastInsertRowid);
-      writeOp(db, { by: id, now }, { entity: 'member', entityId: id, action: 'create', after: snapshot({ name, short, language, active: 1 }) });
-      return findByEmail(email);
-    });
-  }
-
-  /** Lets a second address sign in as an existing member. */
-  function addEmail(memberId, email) {
-    if (db.get('SELECT 1 AS taken FROM member_email WHERE email = ?', key(email))) throw new ConflictError('email');
-    db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', key(email), memberId);
-  }
+  const checkShortFree = (short, exceptId = null) => {
+    if (db.get('SELECT 1 AS taken FROM member WHERE household_id = ? AND short = ? AND id IS NOT ?', householdId, short, exceptId)) throw new ConflictError('short');
+  };
 
   /** What a person typed, checked, or a ValidationError for the first wrong field. */
   function checkedInput(input) {
@@ -139,72 +136,162 @@ export function createMembers(db) {
     return checked.value;
   }
 
-  /** Makes a person without an address, whom somebody can claim later. */
+  /** A role from a caller: one of ROLES, or a ValidationError. */
+  function checkedRole(role) {
+    if (!ROLES.includes(role)) throw new ValidationError('role', 'error.member.role');
+    return role;
+  }
+
+  /** Inserts a member and returns its id. The caller is inside a transaction. */
+  function insertMember(value, role, ctx) {
+    checkShortFree(value.short);
+    checkNameFree(value.name);
+    const id = nextMemberId(db);
+    db.run(
+      'INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id, householdId, value.name, value.short, value.language, role, ctx.now.toISOString(),
+    );
+    return id;
+  }
+
+  /** Makes a person without an address. Administrators only. */
   function add(input, ctx) {
-    checkContext(ctx, db);
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
     const value = checkedInput(input);
     return db.transaction(() => {
-      if (db.get('SELECT 1 AS taken FROM member WHERE short = ?', value.short)) throw new ConflictError('short');
-      checkNameFree(value.name);
-      const { lastInsertRowid } = db.run(
-        'INSERT INTO member (id, name, short, language, created_at) VALUES (?, ?, ?, ?, ?)',
-        nextId(), value.name, value.short, value.language, ctx.now.toISOString(),
-      );
-      const id = Number(lastInsertRowid);
-      writeOp(db, ctx, { entity: 'member', entityId: id, action: 'add', after: snapshot({ ...value, active: 1 }) });
+      const id = insertMember(value, 'member', ctx);
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'add', after: snapshot({ ...value, active: 1, role: 'member' }) });
       return get(id);
     });
   }
 
   /**
-   * Binds `email` to an active member who has no address. Somebody who has
-   * one is somebody else's sign-in: claiming them would hand that person's
-   * bookings and profile to whoever picks the name. A second address for the
-   * same person is a later release.
+   * Makes a person and the address they sign in with, in one transaction.
+   * `role` defaults to `member`. The conflict on the address is about this
+   * household only and says nothing of any other.
    */
-  function claim(memberId, email, ctx) {
-    checkContext(ctx, db);
-    // A non-string would be turned into text by key() and could pass as an address.
-    if (typeof email !== 'string') throw new ValidationError('email', 'error.member.email');
-    const address = key(email);
-    // A dot in the domain is the least a mail address needs, and the identity provider sends one.
-    if (address.length > 254 || !/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(address)) throw new ValidationError('email', 'error.member.email');
+  function invite(input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    const address = checkedEmail(input?.email);
+    const value = checkedInput(input);
+    const role = checkedRole(input.role ?? 'member');
     return db.transaction(() => {
-      const member = db.get('SELECT id, name, short, language, active FROM member WHERE id = ? AND active = 1', requireId(memberId));
-      if (!member) throw new NotFoundError();
-      // First, so that a repeat of a claim that went through says so (field `email`).
       if (findByEmail(address)) throw new ConflictError('email');
-      if (db.get('SELECT 1 AS found FROM member_email WHERE member_id = ?', member.id)) throw new ConflictError('member', 'error.member.claimed');
-      db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', address, member.id);
-      writeOp(db, ctx, { entity: 'member', entityId: member.id, action: 'claim', before: snapshot(member), after: snapshot(member) });
-      return get(member.id);
+      const id = insertMember(value, role, ctx);
+      db.run('INSERT INTO member_email (household_id, email, member_id) VALUES (?, ?, ?)', householdId, address, id);
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'invite', after: snapshot({ ...value, active: 1, role }) });
+      return get(id);
     });
   }
 
-  /** Removes one address. The member stays and can be claimed again. */
-  function detach(email, ctx) {
-    checkContext(ctx, db);
+  /**
+   * True when an active administrator who has a sign-in address exists. The
+   * rule "never none" is checked on the state a write leaves behind, inside
+   * its transaction.
+   */
+  const hasSignedInAdmin = () => db.get(
+    `SELECT 1 AS found FROM member m
+      WHERE m.household_id = ? AND m.active = 1 AND m.role = 'admin'
+        AND EXISTS (SELECT 1 FROM member_email e WHERE e.member_id = m.id)`,
+    householdId,
+  ) !== undefined;
+
+  /** Runs `change`, then refuses when it took away the last administrator who can sign in. */
+  function keepAnAdmin(change) {
+    const had = hasSignedInAdmin();
+    const result = change();
+    if (had && !hasSignedInAdmin()) throw new ConflictError('member', 'error.admin.last');
+    return result;
+  }
+
+  /** Adds an address to an active member. A member who has one gets a second. */
+  function attach(memberId, email, ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    const address = checkedEmail(email);
     return db.transaction(() => {
-      const member = findByEmail(email);
+      const member = db.get('SELECT id, name, short, language, active, role FROM member WHERE household_id = ? AND id = ? AND active = 1', householdId, requireId(memberId));
       if (!member) throw new NotFoundError();
-      db.run('DELETE FROM member_email WHERE email = ?', key(email));
-      writeOp(db, ctx, { entity: 'member', entityId: member.id, action: 'detach', before: snapshot(member), after: snapshot(member) });
-      return get(member.id);
+      if (findByEmail(address)) throw new ConflictError('email');
+      const { lastInsertRowid } = db.run('INSERT INTO member_email (household_id, email, member_id) VALUES (?, ?, ?)', householdId, address, member.id);
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: member.id, action: 'attach', before: snapshot(member), after: snapshot(member) });
+      return { id: Number(lastInsertRowid), member: member.id };
     });
   }
 
-  /** Changes name, short code and language. `version` is the one the caller read. */
+  /**
+   * Deletes one address by its id. An administrator cannot remove their own
+   * last one, and the household keeps an administrator who can sign in.
+   */
+  function detach(signInId, ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    return db.transaction(() => {
+      const row = db.get('SELECT id, member_id FROM member_email WHERE household_id = ? AND id = ?', householdId, requireId(signInId));
+      if (!row) throw new NotFoundError();
+      const member = get(row.member_id);
+      if (member.id === ctx.by && member.addresses === 1) throw new ConflictError('member', 'error.member.self');
+      keepAnAdmin(() => db.run('DELETE FROM member_email WHERE id = ? AND household_id = ?', row.id, householdId));
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: member.id, action: 'detach', before: snapshot(member), after: snapshot(member) });
+      return { id: row.id, member: member.id };
+    });
+  }
+
+  /**
+   * Changes name, short code and language. `version` is the one the caller
+   * read. A person changes their own row; changing another needs an administrator.
+   */
   function update(memberId, input, ctx) {
-    checkContext(ctx, db);
+    checkContext(ctx, db, householdId);
+    if (memberId !== ctx.by) requireAdmin(db, householdId, ctx.by);
     const version = requireVersion(input);
     const value = checkedInput(input);
     return db.transaction(() => {
       const before = get(memberId);
       checkVersion(before.version, version);
-      if (db.get('SELECT 1 AS taken FROM member WHERE short = ? AND id <> ?', value.short, before.id)) throw new ConflictError('short');
+      checkShortFree(value.short, before.id);
       checkNameFree(value.name, before.id);
-      db.run('UPDATE member SET name = ?, short = ?, language = ?, version = version + 1 WHERE id = ?', value.name, value.short, value.language, before.id);
-      writeOp(db, ctx, { entity: 'member', entityId: before.id, action: 'update', before: snapshot(before), after: snapshot({ ...value, active: before.active }) });
+      db.run('UPDATE member SET name = ?, short = ?, language = ?, version = version + 1 WHERE id = ? AND household_id = ?', value.name, value.short, value.language, before.id, householdId);
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'update', before: snapshot(before), after: snapshot({ ...value, active: before.active, role: before.role }) });
+      return get(before.id);
+    });
+  }
+
+  /** Changes the role. Administrators only; the last administrator who can sign in stays one. */
+  function setRole(memberId, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    const role = checkedRole(input?.role);
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const before = get(memberId);
+      checkVersion(before.version, version);
+      keepAnAdmin(() => db.run('UPDATE member SET role = ?, version = version + 1 WHERE id = ? AND household_id = ?', role, before.id, householdId));
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'role', before: snapshot(before), after: snapshot({ ...before, role }) });
+      return get(before.id);
+    });
+  }
+
+  /**
+   * Deactivates or reactivates. Administrators only, never oneself. The
+   * addresses stay, so a reactivated person signs in again. A zero balance is
+   * not asked for yet: that rule comes with moving out.
+   */
+  function setActive(memberId, input, ctx) {
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
+    // The route reads a boolean from the body; anything else is its bug.
+    if (typeof input?.active !== 'boolean') throw new TypeError('setActive needs `active`: true or false');
+    const active = input.active ? 1 : 0;
+    const version = requireVersion(input);
+    return db.transaction(() => {
+      const before = get(memberId);
+      if (before.id === ctx.by) throw new ConflictError('member', 'error.member.self');
+      checkVersion(before.version, version);
+      keepAnAdmin(() => db.run('UPDATE member SET active = ?, version = version + 1 WHERE id = ? AND household_id = ?', active, before.id, householdId));
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'active', before: snapshot(before), after: snapshot({ ...before, active }) });
       return get(before.id);
     });
   }
@@ -212,14 +299,15 @@ export function createMembers(db) {
   /**
    * Deletes a person who has no sign-in address and nothing that refers to
    * them: no share, carry row, expense or settlement, and no history row
-   * written by them about anything but themselves. The sign-in is detached
-   * first, by the person it belongs to.
+   * written by them about anything but themselves. Administrators only.
    */
   function remove(memberId, ctx) {
-    checkContext(ctx, db);
+    checkContext(ctx, db, householdId);
+    requireAdmin(db, householdId, ctx.by);
     return db.transaction(() => {
       const before = get(memberId);
       const id = before.id;
+      if (id === ctx.by) throw new ConflictError('member', 'error.member.self');
       if (before.addresses > 0) throw new ConflictError('member', 'error.member.has_sign_in');
       const used = db.get(
         `SELECT
@@ -231,11 +319,14 @@ export function createMembers(db) {
         id,
       ).used;
       if (used) throw new ConflictError('member', 'error.member.has_bookings');
-      db.run('DELETE FROM member WHERE id = ?', id);
-      writeOp(db, ctx, { entity: 'member', entityId: id, action: 'remove', before: snapshot(before) });
+      db.run('DELETE FROM member WHERE id = ? AND household_id = ?', id, householdId);
+      writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'remove', before: snapshot(before) });
       return { id };
     });
   }
 
-  return { findByEmail, create, addEmail, count: () => db.get('SELECT COUNT(*) AS n FROM member').n, get, list, add, claim, detach, update, remove };
+  return {
+    findByEmail, count: () => db.get('SELECT COUNT(*) AS n FROM member WHERE household_id = ?', householdId).n,
+    get, list, adminList, add, invite, attach, detach, update, setRole, setActive, remove,
+  };
 }

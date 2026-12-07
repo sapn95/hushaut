@@ -9,6 +9,8 @@ import { button, card } from './parts.mjs';
 /** The kinds of error page: the text keys, and whether a way back is offered. */
 const KINDS = {
   forbidden: { home: false },
+  // A signed-in member who opened a page for administrators: the way back is the More page.
+  admin_only: { home: true, to: '/more' },
   not_found: { home: true },
   method: { home: true },
   bad_request: { home: true },
@@ -23,8 +25,11 @@ const KINDS = {
  * 403, gets the bare page, which carries nothing personal.
  */
 export function errorPage({ language, version, kind, member, nav }) {
-  const { home } = KINDS[kind];
-  const body = `<p>${esc(t(language, `page.${kind}_text`))}</p>${home ? `\n${button({ label: t(language, 'page.home'), kind: 'secondary', href: '/' })}` : ''}`;
+  const { home, to = '/' } = KINDS[kind];
+  // Inside a household the way back is that household's overview, not the
+  // root, which would only choose one again.
+  const base = member && nav ? nav.base ?? '' : '';
+  const body = `<p>${esc(t(language, `page.${kind}_text`))}</p>${home ? `\n${button({ label: t(language, to === '/' ? 'page.home' : 'page.back_more'), kind: 'secondary', href: `${base}${to}` })}` : ''}`;
   const title = t(language, `page.${kind}_title`);
   if (member && nav && kind !== 'forbidden') {
     return appPage({

@@ -8,7 +8,7 @@ import { t } from '../../i18n/index.mjs';
 import { CATEGORIES } from '../../store/expenses.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
 import { appPage, esc } from './layout.mjs';
-import { banner, bannerSlot, button, card, field, leader } from './parts.mjs';
+import { banner, bannerSlot, button, card, field, leader, peoplePath } from './parts.mjs';
 import { categoryText } from './expenses.mjs';
 
 /** The texts the script shows, as the data attributes of the form (`data-msg-*` and `data-t-*`). */
@@ -98,7 +98,7 @@ ${lines}
  * The form page. `expense` is the stored expense for an edit, or undefined
  * for a new one. `members` is every member (`stores.members.list()`).
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense }) {
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '' }) {
   const text = key => t(language, key);
   const viewer = member.id;
   const editing = Boolean(expense);
@@ -154,7 +154,7 @@ ${preview({ rows, language, viewer })}
 </div>
 ${bannerSlot()}
 <div class="form-actions">
-${button({ label: text('expenses.cancel'), kind: 'quiet', href: editing ? `/expenses/${expense.id}` : '/expenses' })}
+${button({ label: text('expenses.cancel'), kind: 'quiet', href: editing ? `${base}/expenses/${expense.id}` : `${base}/expenses` })}
 ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
 </div>
 </form>`;
@@ -173,7 +173,7 @@ ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
 }
 
 /** What /expenses/new shows when there is nobody to split with: a notice and the way to the people page, and no form. */
-export function fewMembersPage({ member, language, version, nav }) {
+export function fewMembersPage({ member, language, version, nav, base = '' }) {
   const text = key => t(language, key);
   return appPage({
     member,
@@ -183,7 +183,7 @@ export function fewMembersPage({ member, language, version, nav }) {
     current: 'new',
     exact: true,
     header: { title: text('expenses.new_title'), back: '/expenses' },
-    body: banner({ kind: 'info', text: text('expenses.few_members'), stack: true, action: { href: '/more/members', label: text('expenses.few_members_action') } }),
+    body: banner({ kind: 'info', text: text('expenses.few_members'), stack: true, action: { href: `${base}${peoplePath(member)}`, label: text('expenses.few_members_action') } }),
     nav,
   });
 }

@@ -45,6 +45,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** The caller is a member but not an administrator. 403. */
+export class ForbiddenError extends Error {
+  constructor() {
+    super('forbidden');
+    this.key = 'error.forbidden';
+  }
+}
+
 /**
  * Every i18n key the store (and the shared split module) can answer with.
  * A test compares this list with the keys written in the sources, and the
@@ -63,7 +71,12 @@ export const ERROR_KEYS = [...new Set([
   'error.short_taken',
   'error.member.has_bookings',
   'error.member.has_sign_in',
-  'error.member.claimed',
+  'error.member.role',
+  'error.member.self',
+  'error.admin.last',
+  'error.forbidden',
+  // households
+  'error.household.name',
   // every write that takes a version
   'error.version.missing',
   'error.version.stale',

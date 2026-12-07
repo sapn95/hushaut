@@ -105,13 +105,21 @@ test('web serves both ports, starts clean, and on SIGTERM closes the database an
     assert.equal(await (await fetch(`http://127.0.0.1:${app.internal}/version`)).text(), `hushaut v${VERSION} (commit abc1234)`);
     assert.match(app.state.out, /^\S+ internal: there is no \/dump, because DUMP_TOKEN is not set or empty$/m);
     assert.equal((await fetch(`http://127.0.0.1:${app.internal}/dump`)).status, 404, 'no token set, no /dump');
-    const created = await fetch(`http://127.0.0.1:${app.port}/api/members`, {
+    const start = (path, init) => fetch(`http://127.0.0.1:${app.port}${path}`, { redirect: 'manual', ...init });
+    // The made-up address is the one founder and has no household yet: the root sends it to the form.
+    const root = await start('/');
+    assert.equal(root.status, 303);
+    assert.equal(root.headers.get('location'), '/welcome');
+    const created = await start('/api/households', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'x-requested-with': 'XMLHttpRequest' },
-      body: JSON.stringify({ name: 'Luca', short: 'lu', language: 'en' }),
+      body: JSON.stringify({ household: 'Example_Home', name: 'Luca', short: 'lu', language: 'en' }),
     });
     assert.equal(created.status, 201);
-    assert.match(await (await fetch(`http://127.0.0.1:${app.port}/`)).text(), /Hello Luca/);
+    const { household } = await created.json();
+    assert.equal(household, 1);
+    assert.equal((await start('/')).headers.get('location'), '/h/1/', 'one household: the root goes there');
+    assert.match(await (await start('/h/1/')).text(), /Hello Luca/);
     assert.ok(existsSync(join(dir, 'hushaut.db-wal')), 'the log is there while the database is open');
     assert.equal(app.state.err, '', 'no experimental warning on stderr');
     app.child.kill('SIGTERM');

@@ -140,12 +140,25 @@ test('everything else is left to the browser: other versions, no version, the AP
   for (const [path, options] of [
     ['/static/0.0.1/app.css', {}], ['/static/app.css', {}], ['/static/app.css?v=' + VERSION, {}], ['/static/1.2.30/app.css', {}],
     ['/api/members', {}], ['/api/members', { method: 'POST' }],
+    // A household's API sits under its prefix and holds personal data just the same.
+    ['/h/2/api/expenses', {}], ['/h/12/api/expenses/5', {}], ['/h/2/api/x', { mode: 'navigate' }], ['/h/2/api/expenses', { method: 'POST' }],
     ['/manifest.webmanifest', {}], ['/sw.js', {}], ['/cal/test.ics', {}], [`${BASE}app.css`, { method: 'POST' }],
     [`${BASE}app.css`, { origin: 'https://other.example.com' }], ['/api/x', { mode: 'navigate' }],
   ]) {
     assert.equal(await worker.fetchEvent(path, options), undefined, `${options.method ?? 'GET'} ${path}`);
   }
   assert.equal([...worker.stores.values()].reduce((n, s) => n + s.size, 0), 0, 'nothing was kept');
+});
+
+test('a page of a household is a navigation like any other: the network first, and the offline page when there is none', async () => {
+  const down = loadWorker({ network: async url => { if (url.endsWith('/h/2/expenses')) throw new TypeError('offline'); return new Response('from the network'); } });
+  await down.dispatch('install', {});
+  assert.equal(await (await down.fetchEvent('/h/2/expenses', { mode: 'navigate' })).text(), 'from the network', 'the offline page, which the install fetched');
+  const up = loadWorker();
+  assert.equal(await (await up.fetchEvent('/h/2/expenses', { mode: 'navigate' })).text(), 'from the network');
+  // Only a path that looks like /h/<digits>/api/ is skipped: a page whose name merely contains "api" is a page.
+  assert.notEqual(await up.fetchEvent('/h/2/apiary', { mode: 'navigate' }), undefined);
+  assert.notEqual(await up.fetchEvent('/h/x/api/y', { mode: 'navigate' }), undefined, 'not a household id');
 });
 
 test('the worker file never answers a page load from the cache: its only cache lookup for one is the offline page', () => {
