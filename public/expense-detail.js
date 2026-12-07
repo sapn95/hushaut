@@ -1,5 +1,6 @@
 // One expense: the question before a delete, and the restore of a deleted
 // one. The texts come from the data attributes of the forms.
+import { go } from './lib/api.js';
 import { clearErrors, report, send } from './lib/form.js';
 import { restoreExpense } from './expense-restore.js';
 
@@ -20,7 +21,7 @@ deleteForm?.addEventListener('submit', async event => {
   const result = await send(deleteForm, 'POST', `/api/expenses/${deleteForm.dataset.id}/remove`, { version: Number(deleteForm.dataset.version) });
   if (result.busy) return;
   if (result.status === 200) {
-    location.assign(deleteForm.dataset.next);
+    go(deleteForm.dataset.next);
     return;
   }
   report(deleteForm, result);

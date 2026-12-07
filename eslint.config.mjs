@@ -44,12 +44,12 @@ export default [
     },
   },
   {
-    // The two modules the browser and the server share. They must run in both
+    // The modules the browser and the server share. They must run in both
     // places unchanged, so they get no Node global, no DOM global and no
     // import from node:. The globals of the blocks above are switched off here
     // and not left to no-undef alone, because the block for public/ scripts
     // hands out the DOM names. Intl and the language's own objects stay.
-    files: ['public/lib/money.js', 'public/lib/split.js'],
+    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js'],
     languageOptions: {
       globals: Object.fromEntries([
         'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'structuredClone',

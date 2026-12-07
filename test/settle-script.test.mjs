@@ -9,7 +9,7 @@ import { element, plain, run, settle } from './fixtures/dom.mjs';
  * its form, the list with its banner, the buttons that carry data, and the
  * copy status. `buttons` are the elements the script finds by selector.
  */
-function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }), undo = false, clipboard } = {}) {
+function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }), undo = false, clipboard, base = '' } = {}) {
   const names = ['from_member', 'to_member', 'amount', 'day', 'way'];
   const controls = Object.fromEntries(names.map(name => [name, element({ id: name, value: '' })]));
   const slots = Object.fromEntries(names.map(name => [`${name}-error`, element({ hidden: true })]));
@@ -58,6 +58,7 @@ function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }
   const byId = { 'settle-root': root, 'settle-dialog': dialog, 'settle-form': form, 'settle-list': list, 'settle-title': title, 'copy-status': status, 'settle-cancel': cancel, 'undo-restore': undoBox ? restore : null, undo: undoBox, ...slots };
   const groups = { '[data-record]': [record, open], '[data-edit]': [edit], '[data-remove]': [remove], '[data-copy]': [copy] };
   const document = {
+    body: { dataset: { base } },
     getElementById: id => byId[id] ?? null,
     querySelectorAll: selector => groups[selector] ?? [],
     createElement: tag => element({ tag, href: '', textContent: '' }),
@@ -108,6 +109,14 @@ test('the main button at balance zero proposes nothing, so the dialog asks who p
   page.controls.amount.value = '10';
   await page.submitForm();
   assert.deepEqual(plain(page.sent[0][1]), { client_id: 'Example_uuid_1', from_member: null, to_member: null, amount: 1000, day: '2026-12-05', way: 'twint' }, 'both sides are sent, and empty ones as null for the server to refuse');
+});
+
+test('in a household the call and the way back carry its prefix', async () => {
+  const page = statementPage({ answer: created, base: '/h/2' });
+  await click(page.record);
+  await page.submitForm();
+  assert.deepEqual(page.sent.map(c => c[0]), ['/h/2/api/settlements']);
+  assert.deepEqual(page.assigned, ['/h/2/settle?saved=1']);
 });
 
 test('the form always sends from, to, amount in whole Rappen, day and way, with a client id, and goes to the statement on 201', async () => {

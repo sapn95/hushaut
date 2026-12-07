@@ -6,6 +6,13 @@ import { t } from '../../i18n/index.mjs';
 import { esc } from './layout.mjs';
 
 /**
+ * Where a person goes to add somebody: the administration page for an
+ * administrator, the read-only list of members for anybody else (who can only
+ * see who is there and must ask an administrator). Without the household prefix.
+ */
+export const peoplePath = member => (member.role === 'admin' ? '/more/admin' : '/more/members');
+
+/**
  * Attributes as a string, for a part that lets a page add some: `true` writes
  * the bare name, `false`, null and undefined write nothing. A name that could
  * carry a script or a style (`style`, `on...`) throws: the Content-Security-

@@ -23,6 +23,7 @@ configMapGenerator:
       - PUBLIC_ORIGIN=https://hushaut.example.com
       - CF_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com
       - CF_ACCESS_AUD=replace-with-the-application-audience-tag
+      # The addresses that may start a household. Everybody else is invited from the administration page.
       - ALLOWED_EMAILS=luca@example.com,mara@example.com
       - DUMP_ENDPOINT=https://0123456789abcdef.r2.cloudflarestorage.example
       - DUMP_BUCKET=hushaut-backup

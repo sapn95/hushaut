@@ -1,5 +1,5 @@
-// The scripts of the people pages (public/people.js, welcome.js, members.js,
-// profile.js, start.js), run in a node:vm context with a fake document, fetch
+// The scripts of the people pages (public/people.js, welcome.js, profile.js,
+// start.js), run in a node:vm context with a fake document, fetch
 // and location, the way browser.test.mjs runs the welcome script of 0.1.1.
 // What these tests check is each script's own logic: what it sends, what it
 // shows for each answer, and where it goes afterwards.
@@ -101,181 +101,58 @@ test('wireDialogs opens the dialog a button names and closes the one a cancel bu
 
 // ---- welcome.js ------------------------------------------------------------------
 
-/** The claim form of the welcome page: a list of two buttons, a confirm panel and a back button for each. */
-function claimPage({ answer }) {
-  const page = fakeForm({ names: [], dataset: {} });
-  const list = control();
-  const picks = [1, 2].map(id => control({ dataset: { pick: String(id) } }));
-  const questions = { 1: control(), 2: control() };
-  const panels = [1, 2].map(id => control({ hidden: true, dataset: { confirm: String(id) } }));
-  const backs = [1, 2].map(() => control());
-  withSelectors(page.form, {
-    '[data-picks]': list,
-    '[data-pick]': picks,
-    '[data-confirm]': panels,
-    '[data-back]': backs,
-    '[data-confirm="1"] .claim-question': questions[1],
-    '[data-confirm="2"] .claim-question': questions[2],
-    '[data-pick="1"]': picks[0],
-    '[data-pick="2"]': picks[1],
-  });
+/** The form that starts a household, with the fields it has and a fetch that answers with `answer`. */
+function welcomePage({ answer }) {
+  const page = fakeForm({ names: ['household', 'name', 'short', 'language'], values: { household: 'Example_Home', name: 'Luca', short: 'lu', language: 'de' } });
   const net = network(answer);
   const location = where();
-  const document = { ...page.document, getElementById: id => (id === 'claim' ? page.form : null) };
-  const calls = load(['welcome.js'], { document, fetch: net.fetch, location });
-  return { ...page, ...net, list, picks, panels, backs, questions, location, calls, fire: () => submit(page.form) };
+  const calls = load(['welcome.js'], { document: { ...page.document, getElementById: id => (id === 'welcome' ? page.form : page.document.getElementById(id)) }, fetch: net.fetch, location });
+  return { ...page, ...net, location, calls, fire: () => submit(page.form) };
 }
 
-test('welcome.js: a click on "I am Mara" shows that member\'s question and hides the list, and "no, go back" shows the list again', () => {
-  const page = claimPage({ answer: reply(200, {}) });
+test('welcome.js: the household and the person go in one call, and the new household\'s overview follows on 201', async () => {
+  const page = welcomePage({ answer: reply(201, { household: 3 }) });
   assert.equal(page.calls.registered, 1);
-  page.picks[1].click();
-  assert.equal(page.list.hidden, true);
-  assert.deepEqual(page.panels.map(p => p.hidden), [true, false]);
-  assert.equal(page.form.dataset.member, '2');
-  assert.equal(page.questions[2].focused, 1, 'the focus goes to the question');
-  page.backs[1].click();
-  assert.equal(page.list.hidden, false);
-  assert.deepEqual(page.panels.map(p => p.hidden), [true, true]);
-  assert.equal(page.form.dataset.member, '');
-  assert.equal(page.picks[1].focused, 1, 'and back to the button');
-  page.picks[0].click();
-  assert.deepEqual(page.panels.map(p => p.hidden), [false, true], 'another member');
-  assert.equal(page.form.dataset.member, '1');
+  assert.equal(await page.fire(), true, 'the browser\'s own submit is stopped');
+  assert.deepEqual(plain(page.sent), [{ url: '/api/households', method: 'POST', body: { household: 'Example_Home', name: 'Luca', short: 'lu', language: 'de' } }]);
+  assert.deepEqual(page.location.assigned, ['/h/3/']);
 });
 
-test('welcome.js: "yes, I am Mara" sends the member, and the home page follows on 200 and on 409 for the address', async () => {
-  for (const [status, data] of [[200, { name: 'Mara', short: 'MA' }], [409, { error: 'x', field: 'email' }]]) {
-    const page = claimPage({ answer: reply(status, data) });
-    page.picks[1].click();
-    assert.equal(await page.fire(), true, 'the browser\'s own submit is stopped');
-    assert.deepEqual(plain(page.sent), [{ url: '/api/members/claim', method: 'POST', body: { member: 2 } }]);
-    assert.deepEqual(page.location.assigned, ['/'], String(status));
-    assert.equal(page.submit.disabled, false);
-  }
-});
-
-test('welcome.js: a member who is gone shows the server\'s text and stays; the ended session and a lost network show their own', async () => {
-  const gone = claimPage({ answer: reply(404, { error: 'This does not exist, or not any more. Reload the page.' }) });
-  gone.picks[0].click();
-  await gone.fire();
-  assert.equal(gone.banner.textContent, 'This does not exist, or not any more. Reload the page.');
-  assert.deepEqual(gone.location.assigned, []);
-  const expired = claimPage({ answer: reply(401, {}) });
-  expired.picks[0].click();
+test('welcome.js: a refusal stays on the form, under the field it names or in the banner', async () => {
+  const name = welcomePage({ answer: reply(400, { error: 'Give the household a name of 1 to 40 characters.', field: 'household' }) });
+  await name.fire();
+  assert.equal(name.slots['household-error'].textContent, 'Give the household a name of 1 to 40 characters.');
+  assert.equal(name.fields.household.attributes['aria-invalid'], 'true');
+  const expired = welcomePage({ answer: reply(401, {}) });
   await expired.fire();
   assert.equal(expired.banner.textContent, 'Session expired.');
-  const offline = claimPage({ answer: () => { throw new TypeError('network'); } });
-  offline.picks[0].click();
+  const offline = welcomePage({ answer: () => { throw new TypeError('network'); } });
   await offline.fire();
   assert.equal(offline.banner.textContent, 'No connection.');
-  const other = claimPage({ answer: reply(409, { error: 'No.', field: 'member' }) });
-  other.picks[0].click();
-  await other.fire();
-  assert.deepEqual(other.location.assigned, [], 'a 409 for something else is not a success');
-  assert.equal(other.banner.textContent, 'No.');
+  for (const page of [name, expired, offline]) assert.deepEqual(page.location.assigned, []);
 });
 
-test('welcome.js: a submit with nobody chosen sends nothing', async () => {
-  const page = claimPage({ answer: reply(200, {}) });
-  await page.fire();
-  assert.deepEqual(page.sent, []);
-  page.picks[0].click();
-  page.backs[0].click();
-  await page.fire();
-  assert.deepEqual(page.sent, [], 'and not after going back either');
-});
-
-test('welcome.js: the "I am new" form proposes a short code from the name, avoiding the ones in use', () => {
-  const page = fakeForm({ names: ['name', 'short', 'language'], values: {} });
-  page.fields.short.dataset.taken = 'MA';
-  load(['welcome.js'], { document: page.document, fetch: async () => reply(201, {})(), location: where() });
+test('welcome.js: a short code is proposed from the name while the person types', () => {
+  const page = welcomePage({ answer: reply(201, {}) });
   page.fields.name.value = 'Mara';
   page.fields.name.listeners.input();
-  assert.equal(page.fields.short.value, 'MR');
-});
-
-// ---- members.js ------------------------------------------------------------------
-
-function membersPage({ answer }) {
-  const add = fakeForm({ names: ['name', 'short', 'language'], values: { name: 'Noah', short: 'no', language: 'de' } });
-  const removeForm = fakeForm({ names: [], dataset: { remove: '3' } });
-  const real = dialog();
-  const openButton = control({ dataset: { open: 'remove-3' } });
-  const closeButton = control({ dataset: { close: 'remove-3' } });
-  const document = fakeDocument({
-    ids: { add: add.form, 'remove-3': real },
-    lists: { '[data-open]': [openButton], '[data-close]': [closeButton], 'form[data-remove]': [removeForm.form] },
-  });
-  const net = network(answer);
-  const location = where();
-  load(['members.js'], { document: { ...document, getElementById: id => document.getElementById(id) ?? add.document.getElementById(id) }, fetch: net.fetch, location });
-  return { add, removeForm, real, openButton, closeButton, ...net, location };
-}
-
-test('members.js: adding sends the three fields and reloads the list on 201, and puts the store\'s text under the field it names otherwise', async () => {
-  const ok = membersPage({ answer: reply(201, { id: 3 }) });
-  assert.equal(await submit(ok.add.form), true);
-  assert.deepEqual(plain(ok.sent), [{ url: '/api/members/add', method: 'POST', body: { name: 'Noah', short: 'no', language: 'de' } }]);
-  assert.deepEqual(ok.location.assigned, ['/more/members']);
-
-  const taken = membersPage({ answer: reply(409, { error: 'This short code is already taken.', field: 'short' }) });
-  await submit(taken.add.form);
-  assert.equal(taken.add.slots['short-error'].textContent, 'This short code is already taken.');
-  assert.equal(taken.add.fields.short.attributes['aria-invalid'], 'true');
-  assert.deepEqual(taken.location.assigned, []);
-
-  const server = membersPage({ answer: reply(500, {}) });
-  await submit(server.add.form);
-  assert.equal(server.add.banner.textContent, 'Server error.');
-});
-
-test('members.js: the Remove button opens its dialog, the cancel button closes it, and confirming removes the person and reloads', async () => {
-  const page = membersPage({ answer: reply(200, { id: 3 }) });
-  page.openButton.click();
-  assert.equal(page.real.open, true);
-  page.closeButton.click();
-  assert.equal(page.real.open, false);
-  assert.equal(await submit(page.removeForm.form), true);
-  assert.deepEqual(plain(page.sent), [{ url: '/api/members/3/remove', method: 'POST', body: {} }]);
-  assert.deepEqual(page.location.assigned, ['/more/members']);
-});
-
-test('members.js: the store\'s refusal of a removal is shown in the dialog, and nothing reloads', async () => {
-  const page = membersPage({ answer: reply(409, { error: 'This person appears in bookings or in the start balance and cannot be removed.', field: 'member' }) });
-  await submit(page.removeForm.form);
-  assert.equal(page.removeForm.banner.textContent, 'This person appears in bookings or in the start balance and cannot be removed.');
-  assert.equal(page.removeForm.banner.hidden, false);
-  assert.deepEqual(page.location.assigned, []);
-  assert.equal(page.removeForm.submit.disabled, false, 'the button is free again');
-});
-
-test('members.js: an id in the form that is not a whole number is never sent', async () => {
-  for (const bad of ['', '0', '3/../x', '3x', '-1', '01']) {
-    const page = membersPage({ answer: reply(200, {}) });
-    page.removeForm.form.dataset.remove = bad;
-    await submit(page.removeForm.form);
-    assert.deepEqual(page.sent, [], JSON.stringify(bad));
-  }
+  assert.equal(page.fields.short.value, 'MA', 'a new household has nobody who took a code');
 });
 
 // ---- profile.js ------------------------------------------------------------------
 
-function profilePage({ answer, version = '4' }) {
+function profilePage({ answer, version = '4', base = '' }) {
   const form = fakeForm({ names: ['name', 'short', 'language'], values: { name: 'Luca', short: 'lu', language: 'en' }, dataset: { version, msgStale: 'Changed elsewhere.' } });
-  const detach = fakeForm({ names: [] });
-  const real = dialog();
-  const open = control({ dataset: { open: 'detach' } });
-  const base = form.document.getElementById;
+  const base_ = form.document.getElementById;
   const document = {
     ...form.document,
-    getElementById: id => ({ profile: form.form, 'detach-form': detach.form, detach: real })[id] ?? base(id),
-    querySelectorAll: selector => (selector === '[data-open]' ? [open] : []),
+    getElementById: id => (id === 'profile' ? form.form : base_(id)),
+    body: { dataset: { base } },
   };
   const net = network(answer);
   const location = where();
   load(['profile.js'], { document, fetch: net.fetch, location });
-  return { form, detach, real, open, ...net, location };
+  return { form, ...net, location };
 }
 
 test('profile.js: saving sends the three fields and the version as a number, and shows the saved page on 200', async () => {
@@ -302,20 +179,11 @@ test('profile.js: a stale version shows the page\'s own text with a reload link,
   assert.equal(gone.form.banner.hidden, false);
 });
 
-test('profile.js: "this is not me" opens the dialog, and confirming detaches and leads to the welcome page', async () => {
-  const page = profilePage({ answer: reply(200, {}) });
-  page.open.click();
-  assert.equal(page.real.open, true);
-  assert.equal(await submit(page.detach.form), true);
-  assert.deepEqual(plain(page.sent), [{ url: '/api/members/detach', method: 'POST', body: {} }]);
-  assert.deepEqual(page.location.assigned, ['/welcome']);
-});
-
-test('profile.js: a detach that fails shows why and stays on the page', async () => {
-  const page = profilePage({ answer: reply(500, {}) });
-  await submit(page.detach.form);
-  assert.equal(page.detach.banner.textContent, 'Server error.');
-  assert.deepEqual(page.location.assigned, []);
+test('profile.js: the way back after a save goes to this household\'s profile, and not twice under the prefix', async () => {
+  const page = profilePage({ answer: reply(200, { version: 5 }), base: '/h/2' });
+  await submit(page.form.form);
+  assert.deepEqual(page.sent.map(c => c.url), ['/h/2/api/members/me']);
+  assert.deepEqual(page.location.assigned, ['/h/2/more/profile?saved=1']);
 });
 
 // ---- start.js --------------------------------------------------------------------

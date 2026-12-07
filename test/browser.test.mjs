@@ -14,9 +14,9 @@ function within(promise, what) {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
 
-/** The welcome page's world: the form, fetch, location. */
+/** The page that starts a household: the form, fetch, location. */
 function welcome({ answer }) {
-  const page = fakeForm({ names: ['name', 'short', 'language'], values: { name: 'Luca', short: 'lu', language: 'de' } });
+  const page = fakeForm({ names: ['household', 'name', 'short', 'language'], values: { household: 'Example_Home', name: 'Luca', short: 'lu', language: 'de' } });
   const sent = [];
   const location = { assigned: [], assign(url) { this.assigned.push(url); } };
   const calls = run(['lib/api.js', 'lib/form.js', 'people.js', 'welcome.js'], {
@@ -46,19 +46,27 @@ test('install.js registers /sw.js with the root scope, and does nothing without 
   await settle();
 });
 
-test('welcome.js sends the three fields as JSON with the headers Access needs, then goes to the home page on 201', async () => {
-  const page = welcome({ answer: () => ({ status: 201, json: async () => ({}) }) });
+test('welcome.js sends the four fields as JSON with the headers Access needs, then goes to the new household on 201', async () => {
+  const page = welcome({ answer: () => ({ status: 201, json: async () => ({ household: 7 }) }) });
   assert.equal(page.calls.registered, 1, 'the service worker is registered');
   assert.equal(await page.fire(), true, 'the browser\'s own submit is stopped');
   assert.equal(page.sent.length, 1);
   const [url, options] = page.sent[0];
-  assert.equal(url, '/api/members');
+  assert.equal(url, '/api/households', 'a call that belongs to no household has no prefix');
   assert.equal(options.method, 'POST');
   assert.equal(options.credentials, 'same-origin');
   assert.deepEqual(plain(options.headers), { 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/json' });
-  assert.deepEqual(JSON.parse(options.body), { name: 'Luca', short: 'lu', language: 'de' });
-  assert.deepEqual(page.location.assigned, ['/']);
+  assert.deepEqual(JSON.parse(options.body), { household: 'Example_Home', name: 'Luca', short: 'lu', language: 'de' });
+  assert.deepEqual(page.location.assigned, ['/h/7/']);
   assert.equal(page.submit.disabled, false, 'the button is free again');
+});
+
+test('welcome.js goes to the root, which chooses, when the answer names no household', async () => {
+  for (const data of [{}, { household: 'x' }, { household: 0 }, { household: 1.5 }, null]) {
+    const page = welcome({ answer: () => ({ status: 201, json: async () => data }) });
+    await page.fire();
+    assert.deepEqual(page.location.assigned, ['/'], JSON.stringify(data));
+  }
 });
 
 test('welcome.js on 401 says the session expired and offers a reload link, and stays on the page', async () => {
@@ -94,21 +102,19 @@ test('welcome.js puts the server\'s text under the field it names, and the netwo
   assert.deepEqual(offline.location.assigned, []);
 });
 
-test('welcome.js goes to the home page when the member exists already, as after an answer that got lost', async () => {
-  const exists = welcome({ answer: () => ({ status: 409, json: async () => ({ error: 'You are registered already.', field: 'email' }) }) });
-  await exists.fire();
-  assert.deepEqual(exists.location.assigned, ['/']);
-  assert.equal(exists.banner.hidden, true, 'no error is shown on the way');
-
-  const shortTaken = welcome({ answer: () => ({ status: 409, json: async () => ({ error: 'This short code is taken.', field: 'short' }) }) });
-  await shortTaken.fire();
-  assert.equal(shortTaken.slots['short-error'].textContent, 'This short code is taken.');
-  assert.deepEqual(shortTaken.location.assigned, [], 'a taken short code stays on the form');
-
-  const invalid = welcome({ answer: () => ({ status: 400, json: async () => ({ error: 'Not valid.', field: 'email' }) }) });
-  await invalid.fire();
-  assert.equal(invalid.banner.textContent, 'Not valid.', 'a field the form does not have goes to the banner');
-  assert.deepEqual(invalid.location.assigned, [], 'only a conflict says that the member exists');
+test('welcome.js stays on the form for every refusal, and shows a field it does not have in the banner', async () => {
+  const refusals = [
+    [403, { error: 'No.' }, 'banner'],
+    [400, { error: 'Give the household a name of 1 to 40 characters.', field: 'household' }, 'household-error'],
+    [409, { error: 'This short code is taken.', field: 'short' }, 'short-error'],
+    [400, { error: 'Not valid.', field: 'email' }, 'banner'],
+  ];
+  for (const [status, data, where] of refusals) {
+    const page = welcome({ answer: () => ({ status, json: async () => data }) });
+    await page.fire();
+    assert.equal((where === 'banner' ? page.banner : page.slots[where]).textContent, data.error, `${status} ${where}`);
+    assert.deepEqual(page.location.assigned, [], `${status}: no way on`);
+  }
 });
 
 test('frame.js registers the service worker, and nothing else', () => {

@@ -3,6 +3,7 @@
 // computeShares, the same function the server checks the booking with, and
 // sends the booking. It reads the fields, never keeps a copy of them: what is
 // on screen is what is sent.
+import { go } from './lib/api.js';
 import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, showBanner } from './lib/form.js';
 import { formatAmount, parseAmount } from './lib/money.js';
 import { computeShares } from './lib/split.js';
@@ -214,7 +215,7 @@ async function submitForm() {
     resetClientId(form);
     const month = typeof result.data?.day === 'string' ? result.data.day.slice(0, 7) : null;
     // The flag makes the target page say that the save arrived.
-    location.assign(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
+    go(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
     return;
   }
   // Somebody else saved first. The answer names the stored version: sending

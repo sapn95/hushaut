@@ -1,52 +1,45 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { openDatabase } from '../src/store/db.mjs';
 import { ConflictError, createMembers, validateMember } from '../src/store/members.mjs';
+import { NOW, withLedger } from './fixtures/ledger.mjs';
 
-/** Runs `body` with a members store on a fresh database. */
-async function withMembers(body) {
-  const dir = mkdtempSync(join(tmpdir(), 'hushaut-members-'));
-  const db = openDatabase(dir);
-  try {
-    await body(createMembers(db), db);
-  } finally {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+/**
+ * Runs `body` with the members store of household 1, which holds Luca as its
+ * administrator (id 1, no address, written by SQL). `invite` is the way a
+ * person with a sign-in gets in.
+ */
+const withMembers = body => withLedger(({ stores, db, ctx }) => body(stores.members, db, ctx(1)), { people: 1 });
+const invite = (members, ctx, email, name, short, language = 'de') => members.invite({ email, name, short, language }, ctx);
 
-test('a created member is found by its address in any letter case', () => withMembers(members => {
-  const created = members.create({ email: 'Luca@Example.COM', name: 'Luca', short: 'LU', language: 'de' }, new Date('2026-12-05T10:00:00Z'));
-  assert.deepEqual(created, { id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1 });
-  for (const form of ['luca@example.com', 'LUCA@EXAMPLE.COM', ' Luca@example.com ']) assert.equal(members.findByEmail(form).id, 1, form);
+test('an invited member is found by its address in any letter case', () => withMembers((members, _db, ctx) => {
+  const created = invite(members, ctx, 'Noah@Example.COM', 'Noah', 'NO');
+  assert.deepEqual(created, { id: 2, name: 'Noah', short: 'NO', language: 'de', active: 1, role: 'member', version: 1, addresses: 1 });
+  for (const form of ['noah@example.com', 'NOAH@EXAMPLE.COM', ' Noah@example.com ']) assert.equal(members.findByEmail(form).id, 2, form);
   assert.equal(members.findByEmail('mara@example.com'), undefined);
-  assert.equal(members.count(), 1);
+  assert.equal(members.count(), 2);
 }));
 
-test('creation time is stored as an ISO instant', () => withMembers((members, db) => {
-  members.create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' }, new Date('2026-12-05T10:00:00Z'));
-  assert.equal(db.get('SELECT created_at FROM member').created_at, '2026-12-05T10:00:00.000Z');
+test('creation time is stored as an ISO instant', () => withMembers((members, db, ctx) => {
+  invite(members, ctx, 'noah@example.com', 'Noah', 'NO');
+  assert.equal(db.get('SELECT created_at FROM member WHERE id = 2').created_at, NOW.toISOString());
 }));
 
-test('a taken short code or an address that has a member is a conflict, and nothing is half written', () => withMembers((members, db) => {
-  members.create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' });
-  assert.throws(() => members.create({ email: 'mara@example.com', name: 'Mara', short: 'LU', language: 'en' }), err => err instanceof ConflictError && err.field === 'short');
-  assert.throws(() => members.create({ email: 'LUCA@example.com', name: 'Luca again', short: 'LX', language: 'de' }), err => err instanceof ConflictError && err.field === 'email');
-  assert.equal(members.count(), 1);
+test('a taken short code or an address that has a member is a conflict, and nothing is half written', () => withMembers((members, db, ctx) => {
+  invite(members, ctx, 'noah@example.com', 'Noah', 'NO');
+  assert.throws(() => invite(members, ctx, 'mara@example.com', 'Mara', 'NO', 'en'), err => err instanceof ConflictError && err.field === 'short');
+  assert.throws(() => invite(members, ctx, 'NOAH@example.com', 'Noah again', 'NX'), err => err instanceof ConflictError && err.field === 'email');
+  assert.equal(members.count(), 2);
   assert.equal(db.get('SELECT COUNT(*) AS n FROM member_email').n, 1);
-  assert.equal(members.create({ email: 'mara@example.com', name: 'Mara', short: 'MA', language: 'en' }).id, 2, 'ids go on after a refused attempt');
+  assert.equal(invite(members, ctx, 'mara@example.com', 'Mara', 'MA', 'en').id, 3, 'ids go on after a refused attempt');
 }));
 
-test('a person can have a second address, and an address belongs to one person only', () => withMembers(members => {
-  members.create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' });
-  members.create({ email: 'mara@example.com', name: 'Mara', short: 'MA', language: 'en' });
-  members.addEmail(1, 'Luca.Private@Example.com');
-  assert.equal(members.findByEmail('luca.private@example.com').short, 'LU');
-  assert.equal(members.findByEmail('luca@example.com').short, 'LU');
-  assert.throws(() => members.addEmail(2, 'luca.private@example.com'), err => err instanceof ConflictError && err.field === 'email');
+test('a person can have a second address, and an address belongs to one person only', () => withMembers((members, _db, ctx) => {
+  invite(members, ctx, 'noah@example.com', 'Noah', 'NO');
+  const mara = invite(members, ctx, 'mara@example.com', 'Mara', 'MA', 'en');
+  members.attach(2, 'Noah.Private@Example.com', ctx);
+  assert.equal(members.findByEmail('noah.private@example.com').short, 'NO');
+  assert.equal(members.findByEmail('noah@example.com').short, 'NO');
+  assert.throws(() => members.attach(mara.id, 'noah.private@example.com', ctx), err => err instanceof ConflictError && err.field === 'email');
 }));
 
 test('validation trims, upper-cases the short code and counts characters, not bytes', () => {
@@ -111,13 +104,13 @@ test('a name with one code point of each bidi control range is refused', () => {
   assert.equal(validateMember({ name: 'a\u202fb', short: 'lu', language: 'de' }).ok, true, 'U+202F, a narrow space, follows the first range');
 });
 
-test('creating a member is all or nothing: a failure on the second insert leaves no first row', () => withMembers((members, db) => {
+test('inviting a member is all or nothing: a failure on the second insert leaves no first row', () => withMembers((members, db, ctx) => {
   const failing = createMembers({ ...db, run: (sql, ...params) => {
     if (sql.includes('INSERT INTO member_email')) throw new Error('disk full');
     return db.run(sql, ...params);
-  } });
-  assert.throws(() => failing.create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' }), /disk full/);
-  assert.equal(members.count(), 0, 'the member row was rolled back');
-  assert.equal(members.findByEmail('luca@example.com'), undefined);
-  assert.equal(members.create({ email: 'luca@example.com', name: 'Luca', short: 'LU', language: 'de' }).short, 'LU', 'the short code is free again');
+  } }, { householdId: 1 });
+  assert.throws(() => invite(failing, ctx, 'noah@example.com', 'Noah', 'NO'), /disk full/);
+  assert.equal(members.count(), 1, 'the member row was rolled back');
+  assert.equal(members.findByEmail('noah@example.com'), undefined);
+  assert.equal(invite(members, ctx, 'noah@example.com', 'Noah', 'NO').short, 'NO', 'the short code is free again');
 }));

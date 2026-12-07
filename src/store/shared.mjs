@@ -1,30 +1,31 @@
 // What the stores have in common: the acting context, the history row, the
 // calendar rules and the text checks. Only the stores import this file.
 import { localDate, addDays } from '../cal/zone.mjs';
-import { ConflictError, NotFoundError, StaleError, ValidationError } from './errors.mjs';
+import { ConflictError, ForbiddenError, NotFoundError, StaleError, ValidationError } from './errors.mjs';
 
 /**
  * Checks the `{ by, now }` a write is given. A wrong context is a bug in the
  * caller, not something a person typed, so it throws a TypeError and not one
  * of the errors the web layer turns into an answer. `by` is null for the
- * system, which books fixed costs from 0.5.0 on. With `db` given, a `by` that
- * is no member is refused too: only some tables have a foreign key on it, and
- * an op row for a person who does not exist would be taken over by a later
- * member with the same id. The calls are synchronous, so nothing can remove
- * the member between this check and the write.
+ * system, which books fixed costs from 0.5.0 on. With `db` and `householdId`
+ * given, a `by` that is no member of that household is refused too: only some
+ * tables have a foreign key on it, an op row for a person who does not exist
+ * would be taken over by a later member with the same id, and a member of
+ * another household must not write into this one. The calls are synchronous,
+ * so nothing can remove the member between this check and the write.
  */
-export function checkContext(ctx, db) {
+export function checkContext(ctx, db, householdId) {
   if (!ctx || !(ctx.now instanceof Date) || Number.isNaN(ctx.now.getTime())) throw new TypeError('a write needs a context with a valid `now`');
   if (ctx.by !== null && !(Number.isSafeInteger(ctx.by) && ctx.by >= 1)) throw new TypeError('a write needs a context with `by`: a member id, or null for the system');
-  if (db && ctx.by !== null && !db.get('SELECT 1 AS found FROM member WHERE id = ?', ctx.by)) throw new TypeError('a write needs a context with `by`: a member that exists');
+  if (db && ctx.by !== null && !db.get('SELECT 1 AS found FROM member WHERE id = ? AND household_id = ?', ctx.by, householdId)) throw new TypeError('a write needs a context with `by`: a member of this household');
   return ctx;
 }
 
-/** Appends one row to the history. The caller is inside a transaction. */
-export function writeOp(db, ctx, { entity, entityId = null, action, before = null, after = null }) {
+/** Appends one row to the history of `householdId`. The caller is inside a transaction. */
+export function writeOp(db, householdId, ctx, { entity, entityId = null, action, before = null, after = null }) {
   db.run(
-    'INSERT INTO op (at, member_id, entity, entity_id, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ctx.now.toISOString(), ctx.by, entity, entityId, action,
+    'INSERT INTO op (household_id, at, member_id, entity, entity_id, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    householdId, ctx.now.toISOString(), ctx.by, entity, entityId, action,
     before === null ? null : JSON.stringify(before),
     after === null ? null : JSON.stringify(after),
   );
@@ -120,18 +121,42 @@ export function requireId(id) {
   return id;
 }
 
-/** True when `id` is an active member. */
-export const isActiveMember = (db, id) => Number.isSafeInteger(id) && db.get('SELECT 1 AS found FROM member WHERE id = ? AND active = 1', id) !== undefined;
+/**
+ * The id for a new member: one above every id a member has or ever had, in
+ * any household. SQLite hands the highest id out again once its row is
+ * deleted, and a removed person stays in the history by their id. A new
+ * person with that id would inherit what the removed one did. Called inside
+ * the transaction that inserts.
+ */
+export const nextMemberId = db => db.get(
+  `SELECT 1 + MAX(
+     COALESCE((SELECT MAX(id) FROM member), 0),
+     COALESCE((SELECT MAX(entity_id) FROM op WHERE entity = 'member'), 0),
+     COALESCE((SELECT MAX(member_id) FROM op), 0)
+   ) AS id`,
+).id;
+
+/** True when `id` is an active member of the household. */
+export const isActiveMember = (db, householdId, id) => Number.isSafeInteger(id)
+  && db.get('SELECT 1 AS found FROM member WHERE id = ? AND household_id = ? AND active = 1', id, householdId) !== undefined;
 
 /**
- * The household row, or an Error: a store that books needs it, and a missing
- * row is a set-up bug (`household.init(now)` was not called), not something
- * a person did.
+ * The household row, or NotFoundError: a store is bound to an id that
+ * `forHousehold` has checked, so a missing row here means it was deleted
+ * under a running program, which only a hand edit can do.
  */
-export function requireHousehold(db) {
-  const row = db.get('SELECT start_month, open_month FROM household WHERE id = 1');
-  if (!row) throw new Error('the household is not set up: call household.init(now) at start-up');
+export function requireHousehold(db, id) {
+  const row = db.get('SELECT id, name, start_month, open_month FROM household WHERE id = ?', id);
+  if (!row) throw new NotFoundError();
   return row;
+}
+
+/**
+ * Refuses (ForbiddenError) unless `memberId` is an active administrator of the
+ * household. The second line behind the route flag `admin: true`.
+ */
+export function requireAdmin(db, householdId, memberId) {
+  if (!db.get("SELECT 1 AS found FROM member WHERE id = ? AND household_id = ? AND active = 1 AND role = 'admin'", memberId, householdId)) throw new ForbiddenError();
 }
 
 /** True when a booking dated `day` lies before the first day of the open month. */

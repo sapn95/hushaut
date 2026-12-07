@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
+import { DEV_EMAIL } from '../../src/config.mjs';
 import { openDatabase } from '../../src/store/db.mjs';
 import { createStores } from '../../src/store/index.mjs';
 import { createAccessVerifier } from '../../src/web/auth.mjs';
@@ -13,31 +14,37 @@ import { AUD, TEAM, startCerts, token } from './access.mjs';
 export const ORIGIN = 'https://hushaut.example.com';
 export const LUCA = 'luca@example.com';
 export const MARA = 'mara@example.com';
+/** A valid token for an address that is nowhere: no membership, and not a founder. */
+export const NORA = 'nora@example.com';
 
 /**
  * Runs `body` against a running app. `body` gets `call(path, options)`, the
- * log lines, the members store and the database. `options.jwt` is the token
- * a call sends (default: one for Luca), or null for none; `auth: 'none'`
- * starts without Access, as AUTH_MODE=none does. `routes` replaces the route
- * table, for a test that needs a handler of its own.
+ * log lines, the database, the port and `stores`, what createStores made:
+ * `access` and `forHousehold(id)`. No household exists yet; the test makes
+ * its own (see `withHome` for the usual one). `options.jwt` is the token a
+ * call sends (default: one for Luca), or null for none; `auth: 'none'` starts
+ * without Access, as AUTH_MODE=none does. `routes` replaces the route table,
+ * for a test that needs a handler of its own. `founders` are the addresses
+ * that may start a household: Luca and Mara, as ALLOWED_EMAILS would say, or
+ * the made-up address of AUTH_MODE=none.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders } = {}) {
+  // Without Access every request is the one made-up address, and that is the founder.
+  founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
   const stores = createStores(db, { timeZone: 'Europe/Zurich' });
-  stores.household.init(new Date(now));
-  const { members } = stores;
   const certs = await startCerts();
   const lines = [];
   const verify = auth === 'none' ? null : createAccessVerifier({
     teamDomain: TEAM,
     audience: AUD,
-    allowedEmails: [LUCA, MARA],
     fetchImpl: certs.fetchImpl,
   });
   const server = await startServer({
     verify,
     stores,
+    founders,
     ...(routes ? { routes } : {}),
     allowedOrigin: origin,
     version,
@@ -79,7 +86,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     req.end(payload);
   });
   try {
-    await body({ call, lines, members, db, port, stores });
+    await body({ call, lines, db, port, stores });
   } finally {
     await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     await certs.close();
@@ -89,5 +96,51 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   }
 }
 
-/** A valid sign-up body for the welcome form. */
-export const signUp = (overrides = {}) => ({ name: 'Luca', short: 'lu', language: 'de', ...overrides });
+/** Paths that are not a household's: the app answers them without a prefix. */
+const UNPREFIXED = /^\/(h\/|static\/|switch|welcome|manifest\.webmanifest|favicon\.ico|sw\.js|healthz|cal\/|api\/households)/;
+
+/**
+ * `withApp` for the tests of the household features: the first household is
+ * made on demand, and a path written the way 0.2.1 wrote it (`/expenses`,
+ * `/api/expenses`, `/`) is sent under `/h/1`, so that a test says what it
+ * tests and not where the household is. A path that names a household, or
+ * that belongs to none (`/static/`, `/switch`, `/welcome`, `/api/households`),
+ * is sent as it is. `bare(path, options)` sends any path exactly as written.
+ *
+ * `members.create({ email, name, short, language })` makes household 1 with
+ * its first person as administrator, then invites everybody else into it, and
+ * answers the member. `members.add` adds a person without a sign-in. Everything
+ * else on `members` and on `stores` is the bound store of household 1.
+ */
+export function withHome(body, options = {}) {
+  const now = new Date(options.now ?? '2026-12-05T14:05:09Z');
+  return withApp(async env => {
+    const bound = () => env.stores.forHousehold(1);
+    let admin = null;
+    const members = new Proxy({}, {
+      get(_, name) {
+        if (name === 'create') {
+          return ({ email, name: person, short, language }) => {
+            // A household made through the API before this call counts: its administrator invites.
+            admin ??= env.db.get("SELECT id FROM member WHERE household_id = 1 AND role = 'admin' ORDER BY id LIMIT 1")?.id ?? null;
+            if (admin === null) {
+              const made = env.stores.access.createHousehold({ email, household: 'Home', name: person, short, language }, now);
+              admin = made.member;
+              return bound().members.get(made.member);
+            }
+            return bound().members.invite({ email, name: person, short, language, role: 'member' }, { by: admin, now });
+          };
+        }
+        if (name === 'add') return input => bound().members.add(input, { by: admin, now });
+        return (...args) => bound().members[name](...args);
+      },
+    });
+    const stores = new Proxy(env.stores, { get: (target, name) => (name in target ? target[name] : bound()[name]) });
+    const call = (path, init) => env.call(path === '/' ? '/h/1/' : UNPREFIXED.test(path) ? path : `/h/1${path}`, init);
+    // `bare` sends a path exactly as written, `/` included, which `call` would send to household 1.
+    await body({ ...env, call, bare: env.call, members, stores });
+  }, options);
+}
+
+/** A valid body for the form that starts a household. */
+export const startBody = (overrides = {}) => ({ household: 'Example_Home', name: 'Luca', short: 'LU', language: 'de', ...overrides });

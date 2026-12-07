@@ -18,21 +18,37 @@ export const clientId = () => `Example_client_${String((counter += 1)).padStart(
 export const ctxOf = (by, now = NOW) => ({ by, now });
 
 /**
- * Runs `body` with stores on a fresh database whose household was set up at
- * `now`, with Luca (id 1) and Mara (id 2) as active members. `body` gets
- * `{ db, stores, luca, mara, ctx, expense, settlement }`: `ctx(by)` is the
- * context of a write, and `expense(overrides, by)` and `settlement(overrides,
- * by)` book one with sensible defaults (a CHF 45.80 shop paid by Luca, split
- * equally; CHF 10.00 from Mara to Luca).
+ * Runs `body` with stores on a fresh database that holds household 1 (`Home`,
+ * set up at `now`) with Luca (id 1, administrator) and Mara (id 2) as active
+ * members. `body` gets `{ db, stores, root, luca, mara, ctx, expense,
+ * settlement }`: `stores` is the set bound to household 1, `root` the unbound
+ * `createStores` result, `ctx(by)` is the context of a write, and
+ * `expense(overrides, by)` and `settlement(overrides, by)` book one with
+ * sensible defaults (a CHF 45.80 shop paid by Luca, split equally; CHF 10.00
+ * from Mara to Luca). Members are written with SQL: the app has no way to make
+ * an administrator without a sign-in, but the store tests need one.
  */
 export async function withLedger(body, { now = NOW, timeZone = 'Europe/Zurich', people = 2 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-ledger-'));
   const db = openDatabase(dir);
   try {
-    const stores = createStores(db, { timeZone });
-    stores.household.init(now);
+    const root = createStores(db, { timeZone });
+    const month = now.toISOString().slice(0, 7);
+    db.run('INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, ?, ?, ?, ?)', 'Home', month, month, now.toISOString());
     const names = [['Luca', 'LU'], ['Mara', 'MA'], ['Noah', 'NO'], ['Lea', 'LE'], ['Jan', 'JA']];
-    for (const [name, short] of names.slice(0, people)) stores.members.add({ name, short, language: 'de' }, ctxOf(null, now));
+    names.slice(0, people).forEach(([name, short], index) => {
+      const role = index === 0 ? 'admin' : 'member';
+      db.run(
+        'INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (?, 1, ?, ?, ?, ?, ?)',
+        index + 1, name, short, 'de', role, now.toISOString(),
+      );
+      // The history of a household that was built by hand starts the way one built by `add` does: one row per person, by the system.
+      db.run(
+        "INSERT INTO op (household_id, at, member_id, entity, entity_id, action, after) VALUES (1, ?, NULL, 'member', ?, 'add', ?)",
+        now.toISOString(), index + 1, JSON.stringify({ name, short, language: 'de', active: 1, role }),
+      );
+    });
+    const stores = root.forHousehold(1);
     const ctx = (by = 1) => ctxOf(by, now);
     const expense = (overrides = {}, by = 1) => stores.expenses.create({
       client_id: clientId(),
@@ -53,7 +69,7 @@ export async function withLedger(body, { now = NOW, timeZone = 'Europe/Zurich', 
       way: 'twint',
       ...overrides,
     }, ctx(by)).settlement;
-    await body({ db, stores, luca: 1, mara: 2, ctx, expense, settlement });
+    await body({ db, stores, root, luca: 1, mara: 2, ctx, expense, settlement });
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

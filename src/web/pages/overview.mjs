@@ -7,7 +7,7 @@ import { t } from '../../i18n/index.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
 import { appPage, esc, icon } from './layout.mjs';
 import { CATEGORIES } from '../../store/expenses.mjs';
-import { attrs, button, card, leader, receipt, rule } from './parts.mjs';
+import { attrs, button, card, leader, peoplePath, receipt, rule } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 import { categoryText } from './expenses.mjs';
 import { balanceHead, balanceSentence, chf, dayDate, nameOf } from './money.mjs';
@@ -52,10 +52,10 @@ function dayLabel(day, { today, language, timeZone }) {
 }
 
 /** The onboarding card: three steps, each a link to the page that does it. Done steps say so. */
-function onboarding({ member, language, steps }) {
+function onboarding({ member, language, steps, base }) {
   const text = key => t(language, key);
   const items = steps.map((step, i) => `<li class="step"${attrs({ 'data-done': String(step.done) })}>
-<a class="step-link" href="${esc(step.href)}">
+<a class="step-link" href="${esc(base + step.href)}">
 <span class="step-mark" aria-hidden="true">${step.done ? icon('<path d="m5 12 5 5 9-10"></path>', 16) : i + 1}</span>
 <span class="step-text"><span class="step-title">${esc(text(step.title))}</span><span class="step-hint">${esc(text(step.hint))}</span></span>${step.done ? `<span class="sr-only">${esc(text('home.step_done'))}</span>` : ''}
 </a>
@@ -71,7 +71,7 @@ function onboarding({ member, language, steps }) {
  * It has no total: the bookings run across months and would not add up to
  * one, and "This month" has the month's total.
  */
-function balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today }) {
+function balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base }) {
   const text = key => t(language, key);
   const name = nameOf(members, member, language);
   const rows = bookings.length
@@ -89,8 +89,8 @@ ${rule()}
 ${rows}
 ${rule()}
 <div class="btn-row">
-${button({ label: text('home.settle'), href: '/settle' })}
-${button({ label: text('home.all_expenses'), kind: 'secondary', href: '/expenses' })}
+${button({ label: text('home.settle'), href: `${base}/settle` })}
+${button({ label: text('home.all_expenses'), kind: 'secondary', href: `${base}/expenses` })}
 </div>`,
   });
 }
@@ -126,11 +126,11 @@ function changeSentence(op, { member, language, members }) {
 }
 
 /** "Recent changes", newest first, each a link to the booking it is about. */
-function changesCard({ member, language, timeZone, members, ops }) {
+function changesCard({ member, language, timeZone, members, ops, base }) {
   const text = key => t(language, key);
   const items = ops.map(op => {
     const sentence = changeSentence(op, { member, language, members });
-    const href = op.entity === 'expense' ? `/expenses/${op.entity_id}` : '/settle';
+    const href = op.entity === 'expense' ? `${base}/expenses/${op.entity_id}` : `${base}/settle`;
     const link = op.entity === 'start' ? esc(sentence) : `<a href="${esc(href)}">${esc(sentence)}</a>`;
     return `<li class="change">${link}<span class="change-when">${esc(formatDate(new Date(op.at), language, timeZone, 'rowTime'))}</span></li>`;
   });
@@ -141,7 +141,7 @@ function changesCard({ member, language, timeZone, members, ops }) {
 }
 
 /** The overview page. `stores` and `nav` come from the dispatcher, like everything else a handler gets. */
-export function overviewPage({ member, language, version, timeZone, now, nav, stores }) {
+export function overviewPage({ member, language, version, timeZone, now, nav, stores, base = '' }) {
   const members = stores.members.list();
   const balances = stores.ledger.balances();
   const today = localDate(now, timeZone);
@@ -152,20 +152,20 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
   const hasBooking = stores.expenses.months().length > 0;
   const setUp = active >= 2 && hasBooking;
   const steps = [
-    { href: '/more/members', title: 'home.step_members', hint: 'home.step_members_hint', done: active >= 2 },
+    { href: peoplePath(member), title: 'home.step_members', hint: 'home.step_members_hint', done: active >= 2 },
     { href: '/more/start', title: 'home.step_start', hint: 'home.step_start_hint', done: stores.household.start().balances.length > 0 },
     { href: '/expenses/new', title: 'home.step_expense', hint: 'home.step_expense_hint', done: hasBooking },
   ];
   // Nobody to split with: the card says how to start, and a balance of one person ("you are even") would be a lie.
   const alone = active < 2;
-  const body = alone ? onboarding({ member, language, steps }) : `${setUp ? '' : onboarding({ member, language, steps })}
+  const body = alone ? onboarding({ member, language, steps, base }) : `${setUp ? '' : onboarding({ member, language, steps, base })}
 <div class="page-grid">
 <div class="col">
-${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today })}
+${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
 ${monthCard({ member, language, timeZone, now, members, totals })}
-${changesCard({ member, language, timeZone, members, ops })}
+${changesCard({ member, language, timeZone, members, ops, base })}
 </div>
 </div>`;
   return appPage({

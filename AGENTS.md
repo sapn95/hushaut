@@ -43,6 +43,24 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the work: `node:http`, `node:crypto` for the Access token, `node:zlib` for
   the icons, `node:sqlite` for storage.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
+- A household owns every row. Stores are bound: `stores.forHousehold(id)`
+  returns `members`, `household`, `expenses`, `settlements`, `ledger` and
+  `exporter` for that one household, and a handler reaches them through
+  `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
+  household). A new table gets `household_id`, a trigger that refuses a
+  cross-household row, and its store inside `forHousehold`. A query on a
+  household table names `household_id`; `test/store-sql-net.test.mjs` fails
+  on one that does not.
+- Pages, API calls and links live under `/h/<id>/`. Build a link from
+  `ctx.base` (server) or `go()` and `call()` in `public/lib/api.js`
+  (browser), never from a bare path. A route's `scope` is `'household'` (the
+  default; the handler gets the bound stores) or `'person'` (`stores` is the
+  unbound set, as for `/switch`), and `admin: true` means administrators only. A person who is
+  no member of `<id>` gets the same 404 as for an id that does not exist.
+- A sign-in address is read only by `members.adminList` for the administration
+  page, and by the access check in `src/store/access.mjs`. No page, answer,
+  export, log line or history row holds one. Admin handlers pick fields one by
+  one; they never spread a row.
 - Everything that goes into a page goes through `esc()` in
   `src/web/pages/layout.mjs`. Browser scripts set text with `textContent`.
   The CSP allows no inline script or style and no `style` attribute, so a
@@ -59,13 +77,17 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   dispatcher. A new error key goes into `ERROR_KEYS` and gets a text in both
   languages: the refusals of one feature with that feature's texts, the
   shared ones in `store-errors.mjs`.
+- Period arithmetic lives in `public/lib/period.js` (days, stays, the
+  per-day weights), next to `split.js`; both stay free of Node and DOM names
+  (the shared-modules block in `eslint.config.mjs` lists them, and
+  `test/lib-modules.test.mjs` checks it). A period is split per day: each day
+  carries amount/days, shared by those who were in the household that day. The
+  rounding leftover goes by the `split.js` rule, to the payer.
 - Money is whole Rappen in an integer, everywhere. It is read and printed
   only by `public/lib/money.js`, and shares come only from
   `public/lib/split.js`. Both run in the browser and on the server.
 - The balance is never stored. `src/store/ledger.mjs` works it out from the
   rows.
-- No page, API answer, export, log line or history row holds a sign-in
-  address.
 - The navigation (`src/web/nav.mjs`) and the links on the More page show an
   item only when the route table has its path. `test/links.test.mjs` follows
   every link.
@@ -116,13 +138,13 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
-| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, ledger, export |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households. `choice.mjs` picks the household for a path without one |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, the API and form helpers |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, the API and form helpers |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 
@@ -162,3 +184,21 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   keys have one home, and the join removes the copies.
 - Zone arithmetic goes through `Intl`. A wall-clock time is converted with the
   offset looked up twice, so the hours around a clock change come out right.
+- A migration that rebuilds a table needs `rebuild: true`, which turns foreign
+  keys off around it and checks `foreign_key_check` before it commits. Drop
+  the triggers and indexes that name the old table first.
+- A store call with a context from somebody who is not a member of the bound
+  household is a caller bug (`TypeError`), not a 403. The dispatcher decides
+  membership before a handler runs.
+- `members.setActive` needs a boolean `active`. A route checks the body, or a
+  bad value becomes a 500.
+- A test that books through `withLedger` gets household 1 with Luca as
+  administrator, written by SQL, and no sign-in. Anything that makes a
+  person with an address goes through `invite` or `attach`, and only an
+  administrator may do that.
+- The texts of one refusal have one home: a feature's refusals in its own
+  file (`admin.mjs`, `period.mjs`), the shared ones in `store-errors.mjs`. A
+  key in two files stops the start. `test/i18n.test.mjs` lists the key
+  prefixes it looks for: a new prefix goes into that list.
+- A German text must not say `Sie` for a page or a thing either: the i18n
+  test refuses the word. Write "die Seite" instead.

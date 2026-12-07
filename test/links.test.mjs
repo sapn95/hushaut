@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ROUTES } from '../src/web/routes/index.mjs';
-import { LUCA, signUp, withApp } from './fixtures/app.mjs';
+import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 
 // A link to a page that does not exist is the failure this file is for. A
@@ -16,8 +16,8 @@ const HOST = 'http://hushaut.test';
 const jwt = token({ email: LUCA });
 
 /** The paths of the route table as expressions, `:id` being what the dispatcher takes for an id. */
-const patternOf = path => new RegExp(`^${path.replace(/:[a-z]+/g, '[1-9][0-9]{0,14}')}$`);
-const known = ROUTES.map(r => ({ method: r.method, path: r.path, re: patternOf(r.path) }));
+const patternOf = (path, scope) => new RegExp(`^${scope === 'person' ? '' : '/h/[1-9][0-9]{0,14}'}${path === '/' && scope !== 'person' ? '/?' : path.replace(/:[a-z]+/g, '[1-9][0-9]{0,14}')}$`);
+const known = ROUTES.map(r => ({ method: r.method, path: r.path, scope: r.scope, re: patternOf(r.path, r.scope) }));
 const hasRoute = (method, path) => known.some(r => r.method === method && r.re.test(path));
 
 const decode = s => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
@@ -58,6 +58,8 @@ const inStyle = css => [...css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)|@impor
  */
 function inScript(js) {
   const found = [];
+  // Comments name example paths on purpose; only code counts.
+  js = js.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
   for (const m of js.matchAll(/\bimport\s[^'"]*?from\s*['"]([^'"]+)['"]|\bimport\s*['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) found.push({ via: 'import', value: m[1] ?? m[2] ?? m[3] });
   for (const m of js.matchAll(/(['"`])(\/[A-Za-z][^'"`\s]*|\/)\1/g)) {
     const path = m[2].replace(/\$\{[^}]*\}/g, '1').split('?')[0];
@@ -67,14 +69,14 @@ function inScript(js) {
 }
 
 test('every link, form target, script and stylesheet of the app leads somewhere, for a member with data, in both languages', async () => {
-  await withApp(async ({ call }) => {
+  await withHome(async ({ call, members }) => {
     // ----- a household with data: two people, three months, a deleted expense and a deleted settlement -----
     const send = async (method, path, body) => {
       const res = await call(path, { method, jwt, body });
       return { ...res, json: res.body.startsWith('{') ? JSON.parse(res.body) : null };
     };
-    assert.equal((await send('POST', '/api/members', signUp({ language: 'de' }))).status, 201);
-    assert.equal((await send('POST', '/api/members/add', { name: 'Mara', short: 'ma', language: 'en' })).status, 201);
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
+    members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     assert.equal((await send('PUT', '/api/start', { start_month: '2026-10', balances: { 1: 712, 2: -712 } })).status, 200);
     let n = 0;
     const book = async (day, category, over = {}) => {
@@ -123,7 +125,7 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       const problems = [];
       const reached = new Map(); // path and query -> { status, from, via, type }
       const outside = [];
-      const queue = [{ path: '/', from: '(start)', via: 'start' }];
+      const queue = [{ path: '/h/1/', from: '(start)', via: 'start' }];
       for (const path of named) queue.push({ path, from: '(named in the task)', via: 'named' });
 
       /** One GET, following redirects: `{ res, path }` of the end, or a problem. */
@@ -152,7 +154,8 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
           continue;
         }
         if (via === 'string in script' && path.startsWith('/api/')) {
-          if (!known.some(r => r.path.startsWith('/api/') && r.re.test(path))) problems.push(`${at}: the script names ${path}, and no route answers it`);
+          // A script writes the API path without the household; `call` in api.js puts /h/<id> in front.
+          if (!known.some(r => r.path.startsWith('/api/') && (r.re.test(path) || r.re.test(`/h/1${path}`)))) problems.push(`${at}: the script names ${path}, and no route answers it`);
           continue;
         }
         if (via === 'string in script' && path.endsWith('/') && path !== '/') {
@@ -212,13 +215,13 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
       // ----- the walk was a real one -----
       const paths = [...reached.keys()];
       // The walk finds the pages of the frame, the settings, a booking and the downloads.
-      for (const must of ['/expenses/new', '/expenses', '/settle', '/more', '/more/profile', '/more/members', '/more/start', '/more/export', '/more/privacy', `/expenses/${december.id}`, '/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json']) {
+      for (const must of ['/expenses/new', '/expenses', '/settle', '/more', '/more/profile', '/more/members', '/more/start', '/more/export', '/more/privacy', `/expenses/${december.id}`, '/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'].map(p => `/h/1${p}`)) {
         assert.ok(reached.has(must), `${language}: ${must} was reached`);
       }
       assert.ok(paths.some(p => /^\/static\/[^/]+\/app\.css$/.test(p)), `${language}: the stylesheet was fetched`);
       assert.ok(paths.some(p => /\/static\/[^/]+\/lib\/[a-z]+\.js$/.test(p)), `${language}: a script helper was fetched through an import`);
       assert.ok(paths.some(p => /\.woff2$/.test(p)), `${language}: a font was fetched through the stylesheet`);
-      assert.ok(paths.some(p => p.startsWith('/expenses?month=')), `${language}: the month switch was followed`);
+      assert.ok(paths.some(p => p.startsWith('/h/1/expenses?month=')), `${language}: the month switch was followed`);
       assert.ok(paths.length > 40, `${language}: only ${paths.length} addresses were followed`);
       // A link that leaves the app goes to https.
       assert.deepEqual(outside.filter(o => !o.value.startsWith('https://')), [], `${language}: a link out of the app that is not https`);
@@ -227,15 +230,15 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
 });
 
 test('a page of the app is reached from `/` by links alone', async () => {
-  await withApp(async ({ call }) => {
+  await withHome(async ({ call, members }) => {
     const send = (method, path, body) => call(path, { method, jwt, body });
-    await send('POST', '/api/members', signUp({ language: 'de' }));
-    await send('POST', '/api/members/add', { name: 'Mara', short: 'ma', language: 'en' });
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
+    members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
 
     // Breadth first over `<a href>` only: which GET routes of the table can a person get to by clicking?
-    const seen = new Set(['/']);
-    const queue = ['/'];
+    const seen = new Set(['/h/1/']);
+    const queue = ['/h/1/'];
     const patterns = new Set();
     while (queue.length) {
       const path = queue.shift();
@@ -251,7 +254,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     }
     for (const path of seen) for (const r of known) if (r.method === 'GET' && r.re.test(path.split('?')[0])) patterns.add(r.path);
     // Every page route is linked from somewhere. `/welcome` is the way in for an address without a member, and nothing links to it.
-    const unlinked = known.filter(r => r.method === 'GET' && r.path !== '/welcome' && !patterns.has(r.path)).map(r => r.path);
+    const unlinked = known.filter(r => r.method === 'GET' && r.path !== '/welcome' && r.scope !== 'person' && !patterns.has(r.path)).map(r => r.path);
     assert.deepEqual(unlinked, [], 'a page that no link leads to');
   });
 });

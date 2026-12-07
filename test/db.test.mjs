@@ -9,6 +9,9 @@ import { MIGRATIONS } from '../src/store/migrations.mjs';
 /** The version a migration added by a test gets: one above the program's own. */
 const NEXT = MIGRATIONS.at(-1).version + 1;
 
+/** A household row, so that a member can be inserted. */
+const home = db => db.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Home', '2026-11', '2026-11', 'now')");
+
 /** Runs `body` with a fresh data directory, removed afterwards. */
 async function withDir(body) {
   const dir = mkdtempSync(join(tmpdir(), 'hushaut-db-'));
@@ -42,28 +45,72 @@ test('the member table is as specified, constraints included', () => withDir(dir
   try {
     assert.deepEqual(db.all('PRAGMA table_info(member)').map(c => [c.name, c.type, c.notnull, c.dflt_value, c.pk]), [
       ['id', 'INTEGER', 0, null, 1],
+      ['household_id', 'INTEGER', 1, null, 0],
       ['name', 'TEXT', 1, null, 0],
       ['short', 'TEXT', 1, null, 0],
       ['language', 'TEXT', 1, null, 0],
       ['active', 'INTEGER', 1, '1', 0],
-      ['created_at', 'TEXT', 1, null, 0],
+      ['role', 'TEXT', 1, "'member'", 0],
       ['version', 'INTEGER', 1, '1', 0],
+      ['created_at', 'TEXT', 1, null, 0],
     ]);
-    assert.deepEqual(db.all('PRAGMA table_info(member_email)').map(c => [c.name, c.type, c.notnull, c.pk]), [['email', 'TEXT', 1, 1], ['member_id', 'INTEGER', 1, 0]]);
-    const insert = (short, language = 'de', active = 1) => db.run('INSERT INTO member (name, short, language, active, created_at) VALUES (?, ?, ?, ?, ?)', 'N', short, language, active, 'now');
+    assert.deepEqual(db.all('PRAGMA table_info(member_email)').map(c => [c.name, c.type, c.notnull, c.pk]), [
+      ['id', 'INTEGER', 0, 1], ['household_id', 'INTEGER', 1, 0], ['email', 'TEXT', 1, 0], ['member_id', 'INTEGER', 1, 0],
+    ]);
+    home(db);
+    const insert = (short, language = 'de', active = 1) => db.run('INSERT INTO member (household_id, name, short, language, active, created_at) VALUES (1, ?, ?, ?, ?, ?)', 'N', short, language, active, 'now');
     insert('AA');
-    assert.throws(() => insert('AA'), /UNIQUE/, 'short is unique');
+    assert.throws(() => insert('AA'), /UNIQUE/, 'short is unique in a household');
     assert.throws(() => insert('BB', 'fr'), /CHECK/, 'language is de or en');
     assert.throws(() => insert('CC', 'de', 2), /CHECK/, 'active is 0 or 1');
-    assert.throws(() => db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', 'x@example.com', 999), /FOREIGN KEY/, 'foreign keys are enforced');
+    assert.throws(() => db.run("INSERT INTO member_email (household_id, email, member_id) VALUES (1, 'x@example.com', 999)"), /sign-in is for a member|FOREIGN KEY/, 'a sign-in needs a member');
   } finally {
     db.close();
   }
 }));
 
+test('an id of member_email is never handed out again', () => withDir(dir => {
+  const db = openDatabase(dir);
+  try {
+    home(db);
+    db.run("INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, 'N', 'AA', 'de', 'now')");
+    const first = db.run("INSERT INTO member_email (household_id, email, member_id) VALUES (1, 'a@example.com', 1)").lastInsertRowid;
+    db.run('DELETE FROM member_email');
+    const second = db.run("INSERT INTO member_email (household_id, email, member_id) VALUES (1, 'a@example.com', 1)").lastInsertRowid;
+    assert.ok(second > first, 'a stale button cannot remove a newer address');
+  } finally {
+    db.close();
+  }
+}));
+
+test('a migration with `rebuild` runs with the foreign keys off and leaves them on, also when it fails', () => withDir(dir => {
+  const probe = { version: NEXT, rebuild: true, sql: 'CREATE TABLE probe (id INTEGER PRIMARY KEY);' };
+  const db = openDatabase(dir, [...MIGRATIONS, probe]);
+  try {
+    assert.equal(db.version(), NEXT);
+    assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1);
+  } finally {
+    db.close();
+  }
+  // With keys off, a row that points nowhere gets in; the check afterwards must catch it and roll back.
+  const dirty = { version: NEXT + 1, rebuild: true, sql: 'CREATE TABLE child (id INTEGER PRIMARY KEY, up INTEGER REFERENCES probe(id)); INSERT INTO child (up) VALUES (99);' };
+  assert.throws(() => openDatabase(dir, [...MIGRATIONS, probe, dirty]), /migration left a foreign key broken/);
+  const again = openDatabase(dir, [...MIGRATIONS, probe]);
+  try {
+    assert.equal(again.version(), NEXT, 'the counter stayed');
+    assert.equal(again.get("SELECT 1 AS found FROM sqlite_master WHERE name = 'child'"), undefined, 'the schema stayed');
+  } finally {
+    again.close();
+  }
+  // Without `rebuild` the keys stay on for the whole migration, so the same rows are refused at once.
+  const plain = { ...dirty, rebuild: false };
+  assert.throws(() => openDatabase(dir, [...MIGRATIONS, probe, plain]), /FOREIGN KEY/);
+}));
+
 test('opening again changes nothing, and the rows stay', () => withDir(dir => {
   const first = openDatabase(dir);
-  first.run('INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)', 'Luca', 'LU', 'de', 'now');
+  home(first);
+  first.run("INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, ?, ?, ?, ?)", 'Luca', 'LU', 'de', 'now');
   first.close();
   const again = openDatabase(dir);
   try {
@@ -116,12 +163,13 @@ test('a database newer than the program is refused, not downgraded', () => withD
 test('a transaction commits when it returns and rolls back when it throws', () => withDir(dir => {
   const db = openDatabase(dir);
   try {
-    const add = short => db.run('INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)', 'N', short, 'en', 'now');
+    home(db);
+    const add = short => db.run('INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, ?, ?, ?, ?)', 'N', short, 'en', 'now');
     assert.equal(db.transaction(() => { add('AA'); return 'done'; }), 'done');
     assert.throws(() => db.transaction(() => { add('BB'); throw new Error('stop'); }), /stop/);
     assert.deepEqual(db.all('SELECT short FROM member').map(r => r.short), ['AA']);
     assert.equal(db.run('UPDATE member SET active = 0').changes, 1);
-    assert.equal(typeof db.run('INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)', 'N', 'CC', 'en', 'now').lastInsertRowid, 'number');
+    assert.equal(typeof db.run('INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, ?, ?, ?, ?)', 'N', 'CC', 'en', 'now').lastInsertRowid, 'number');
   } finally {
     db.close();
   }
@@ -130,7 +178,8 @@ test('a transaction commits when it returns and rolls back when it throws', () =
 test('rows are plain objects', () => withDir(dir => {
   const db = openDatabase(dir);
   try {
-    db.exec("INSERT INTO member (name, short, language, created_at) VALUES ('N', 'AA', 'de', 'now')");
+    home(db);
+    db.exec("INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, 'N', 'AA', 'de', 'now')");
     assert.equal(Object.getPrototypeOf(db.get('SELECT * FROM member')), Object.prototype);
     assert.equal(Object.getPrototypeOf(db.all('SELECT * FROM member')[0]), Object.prototype);
     assert.equal(db.get('SELECT * FROM member WHERE id = 99'), undefined);
@@ -142,8 +191,9 @@ test('rows are plain objects', () => withDir(dir => {
 test('vacuumInto writes a database that opens and holds the same rows', () => withDir(dir => {
   const db = openDatabase(join(dir, 'live'));
   try {
-    for (const [short, name] of [['AA', 'Luca'], ['BB', 'Mara']]) db.run('INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)', name, short, 'de', 'now');
-    db.run('INSERT INTO member_email (email, member_id) VALUES (?, ?)', 'luca@example.com', 1);
+    home(db);
+    for (const [short, name] of [['AA', 'Luca'], ['BB', 'Mara']]) db.run('INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, ?, ?, ?, ?)', name, short, 'de', 'now');
+    db.run('INSERT INTO member_email (household_id, email, member_id) VALUES (1, ?, ?)', 'luca@example.com', 1);
     const copy = join(dir, 'copy.db');
     db.vacuumInto(copy);
     assert.equal(readFileSync(copy).subarray(0, 15).toString('latin1'), 'SQLite format 3');
@@ -167,7 +217,8 @@ test('vacuumInto writes a database that opens and holds the same rows', () => wi
 
 test('closing folds the write-ahead log back into the file', () => withDir(dir => {
   const db = openDatabase(dir);
-  db.run('INSERT INTO member (name, short, language, created_at) VALUES (?, ?, ?, ?)', 'N', 'AA', 'de', 'now');
+  home(db);
+  db.run('INSERT INTO member (household_id, name, short, language, created_at) VALUES (1, ?, ?, ?, ?)', 'N', 'AA', 'de', 'now');
   assert.ok(existsSync(join(dir, `${DB_FILE}-wal`)), 'the log exists while open');
   db.close();
   assert.ok(!existsSync(join(dir, `${DB_FILE}-wal`)), 'and is gone after close');

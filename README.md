@@ -7,11 +7,18 @@ it has no runtime dependency.
 
 ## State
 
-0.2.0 is the first release a household can use. It works in a phone browser,
-as an installed app, and in a desktop browser.
+0.3.0 adds households and user administration. The app works in a phone
+browser, as an installed app, and in a desktop browser.
 
-- People: say who you are, add your flatmate, who then claims their place
-  with their own sign-in.
+- Households: one installation holds several, each with its own people,
+  bookings and history. A household's pages live under `/h/<id>/`. A person
+  who is in more than one picks on the page "Your households".
+- Administration (More, Administration): an administrator invites a person
+  by sign-in address, adds a second address, changes a role, deactivates or
+  removes a person and renames the household. The last administrator who can
+  sign in cannot be removed or demoted.
+- People: say who you are and, as a founder, start a household. The others
+  are invited and get in with their own sign-in.
 - Expenses: amount, purpose, day, category and who paid. Split equally, by
   percent, or with fixed amounts and one person who takes the rest. Edit,
   delete and restore, with a history of who changed what.
@@ -32,6 +39,11 @@ Planned, each release usable on its own:
 5. Calendar with a subscription link.
 6. An MCP server.
 
+The expense period comes after 0.3.0: an expense that covers a span of days,
+split by who lived in the household on each day, never spread over months. Its
+arithmetic is already in `public/lib/period.js` and `public/lib/split.js`, but
+no form, store or page uses it yet.
+
 The calendar path `/cal/test.ics` already exists. It serves a fixed test file
 so you can check that Google Calendar or Outlook can reach and read a feed
 before there is real data in it.
@@ -51,7 +63,8 @@ database in `.data/`. It listens on `127.0.0.1` only. The welcome form asks
 for a name, a short code of two or three letters and a language. After you
 save, the overview shows three steps: add your flatmate, set the start
 balance, record the first expense. In this mode you cannot sign in as a second
-person, so the flatmate stays a person without a sign-in.
+person, so the flatmate stays a person without a sign-in. The administration
+page adds such a person without an address.
 
 ## Configuration
 
@@ -63,7 +76,7 @@ Everything is an environment variable. A missing or invalid value prints
 | `AUTH_MODE` | `access` (default) or `none`. `none` is for a laptop only: nobody is asked who they are. |
 | `PUBLIC_ORIGIN` | Required with `access`, for the same-origin check: an `http` or `https` URL, for example `https://hushaut.example.com`. |
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | Required with `access`. The team domain and the application audience tag. |
-| `ALLOWED_EMAILS` | Required with `access`. Comma separated, at least one. The app's own allow list. |
+| `ALLOWED_EMAILS` | Required with `access`. Comma separated, at least one. The addresses that may start a household (founders). Everybody else gets in only by being invited from the administration page of a household. |
 | `DATA_DIR` | Default `/data`. The database is `DATA_DIR/hushaut.db`. |
 | `PORT`, `HOST` | Default 8080, and `0.0.0.0` (`127.0.0.1` with `AUTH_MODE=none`). The public server. `PORT=0` picks a free port. With `AUTH_MODE=none` any `HOST` other than `127.0.0.1`, `::1` or `localhost` is refused unless `INSECURE_NO_SIGN_IN=1` is set. |
 | `INSECURE_NO_SIGN_IN` | Only `1` counts. With `AUTH_MODE=none` it allows a `HOST` that other machines can reach. Then anybody who can reach the port is signed in as the same made-up member and can read and change everything. Leave it unset. |
@@ -75,7 +88,7 @@ Everything is an environment variable. A missing or invalid value prints
 ## Two servers
 
 The public server (`PORT`) sits behind a Cloudflare Tunnel. Every route needs
-a valid Cloudflare Access token for an address on the allow list, except two:
+a valid Cloudflare Access token, except two:
 
 - `GET /healthz` answers `ok` without a token, because the kubelet probes it.
 - `/cal/test.ics` and everything else under `/cal/` need no sign-in.
@@ -136,6 +149,29 @@ neither checks nor logs requests that match the Bypass policy, so under
 the first application for the configuration. For everything else the app checks
 the token again and keeps its own allow list, so a wrong Access policy alone
 does not let anyone in.
+
+## Upgrading from 0.2
+
+The first start of 0.3 migrates the database: the existing people become
+household 1, and every sign-in address that belonged to a person moves with
+them. Back up first (see below). Then check these points.
+
+- A person who was added in 0.2 but never signed in has no address. Open More,
+  Administration, and use "Add address" on that person before they open the
+  app. Without it, an address that is in `ALLOWED_EMAILS` lands on the form
+  "Start a household", and what they book there would not be in the shared
+  household.
+- `ALLOWED_EMAILS` now only decides who may start a household. A person with
+  an active membership gets in whether or not their address is listed.
+  Removing an address from the list no longer locks the person out: deactivate
+  the person, or remove the address, on the administration page.
+- Pages, API calls and exports moved under `/h/<id>/`. A GET of an old page
+  path is redirected to the household. A script that fetches
+  `/export/hushaut.json` or `/export/*.csv` must call
+  `/h/<id>/export/...` or follow redirects (`curl -L`). An open browser tab
+  from 0.2 answers a save with "hushaut was updated. Reload the page", and
+  what was typed in it is lost.
+- The backup route on the internal port (`/dump`) is unchanged.
 
 ## Backup and restore
 
@@ -236,13 +272,20 @@ outside the public registry and personal commit identities.
   the team's certificate endpoint. An answer from that endpoint without a
   usable key, or larger than 64 KiB, is refused and the keys already held stay
   in use.
-- The allow list in `ALLOWED_EMAILS` is the app's own. A valid token for an
-  address that is not on it gets `403`.
+- A valid token is not yet a way in. The address needs an active membership in
+  a household, or it must be in `ALLOWED_EMAILS` to start one. Any other
+  address gets `403`. The same address may be a member of several households.
+- A household's pages and API sit under `/h/<id>/` and answer only its
+  members. For anybody else the household does not exist: the answer is the
+  same 404 as for an id that was never made, and a test checks that no list,
+  history, export or balance crosses from one household to another.
 - Every state-changing request must be same-origin and carry
   `X-Requested-With`. The server checks this before it looks up a route.
 - Every member of the household sees and can change every booking. That is
-  the point of the app, and the history says who did what. No page, API
-  answer or export shows a sign-in address, not even to the other member.
+  the point of the app, and the history says who did what. Sign-in addresses
+  appear on the administration page to an administrator of that household
+  and nowhere else: no other page, API answer, export, log line or history
+  row shows one, not even to the other members.
 - `/dump` on the internal port needs the token in `DUMP_TOKEN`. The app
   compares SHA-256 digests in constant time and logs a refusal without what
   was sent. It does not count failed tries. A token made with
@@ -260,7 +303,8 @@ outside the public registry and personal commit identities.
 
 There is no telemetry and no third-party request from the browser: fonts are
 served from the app. The server fetches Cloudflare's public keys and nothing
-else. Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. The example backup job copies it
+else. Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
+that household's sign-in addresses and nobody else's. The example backup job copies it
 every night to the bucket you name, and nothing else leaves the pod.
 
 ## Licence

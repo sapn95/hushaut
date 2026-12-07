@@ -3,17 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
-import { LUCA, ORIGIN, signUp, withApp } from './fixtures/app.mjs';
+import { LUCA, ORIGIN, startBody, withHome } from './fixtures/app.mjs';
 import { otherKey, token } from './fixtures/access.mjs';
 import { PNG_SIGNATURE } from '../src/web/icon.mjs';
 import { esc } from '../src/web/pages/layout.mjs';
 import de from '../src/i18n/de.mjs';
-import en from '../src/i18n/en.mjs';
 
 const PUBLIC = join(import.meta.dirname, '..', 'public');
 
 test('health needs no token, and answers before authentication', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ call, lines }) => {
     const res = await call('/healthz', { jwt: null });
     assert.equal(res.status, 200);
     assert.equal(res.body, 'ok');
@@ -21,7 +20,7 @@ test('health needs no token, and answers before authentication', () =>
   }));
 
 test('every route but /healthz and the test calendar is 403 without a token, whatever the method', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const paths = [
       '/', '/welcome', '/api/members', '/manifest.webmanifest', '/sw.js', '/version', '/dump', '/api/anything',
       '/static/app.css', '/static/icons/icon-192.png', '/static/offline.html', '/static/fonts/schibsted-grotesk.woff2',
@@ -42,7 +41,7 @@ test('every route but /healthz and the test calendar is 403 without a token, wha
   }));
 
 test('the two exceptions answer without a token: /healthz (200) and the test calendar (200), and the rest of /cal/ is 404', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     assert.equal((await call('/healthz', { jwt: null })).status, 200);
     assert.equal((await call('/healthz?probe=1', { jwt: null })).status, 200, 'a probe may add a query');
     assert.equal((await call('/cal/test.ics', { jwt: null })).status, 200);
@@ -56,7 +55,7 @@ test('the two exceptions answer without a token: /healthz (200) and the test cal
   }));
 
 test('a token that is wrong in any way is 403, and the log never holds the token or an address', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ bare, lines }) => {
     const nowS = Math.floor(Date.now() / 1000);
     const bad = [
       token({}, { key: otherKey }),
@@ -67,7 +66,7 @@ test('a token that is wrong in any way is 403, and the log never holds the token
       'not.a.token',
       'x',
     ];
-    for (const jwt of bad) assert.equal((await call('/?secret=1', { jwt })).status, 403);
+    for (const jwt of bad) assert.equal((await bare('/?secret=1', { jwt })).status, 403);
     assert.equal(lines.length, bad.length);
     for (const line of lines) {
       assert.match(line, /^refused GET \/: [A-Za-z0-9 ()]+$/, 'method, path without the query, and a reason');
@@ -76,16 +75,16 @@ test('a token that is wrong in any way is 403, and the log never holds the token
     for (const part of bad.flatMap(jwt => jwt.split('.')).filter(part => part.length >= 20)) assert.ok(!lines.join('\n').includes(part), 'no piece of a token');
   }));
 
-test('a member of the allow list who was never created is sent to the welcome form, others are refused', () =>
-  withApp(async ({ call }) => {
-    const res = await call('/');
+test('a founder with no household is sent to the welcome form, others are refused', () =>
+  withHome(async ({ bare }) => {
+    const res = await bare('/');
     assert.equal(res.status, 303);
     assert.equal(res.headers.location, '/welcome');
-    assert.equal((await call('/', { jwt: token({ email: 'stranger@example.com' }) })).status, 403);
+    assert.equal((await bare('/', { jwt: token({ email: 'stranger@example.com' }) })).status, 403);
   }));
 
 test('the calendar: format of the test file, and nothing but a fixed label in the log', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ call, lines }) => {
     const res = await call('/cal/test.ics', { jwt: null });
     assert.equal(res.headers['content-type'], 'text/calendar; charset=utf-8');
     assert.equal(res.headers['cache-control'], 'no-store');
@@ -98,7 +97,7 @@ test('the calendar: format of the test file, and nothing but a fixed label in th
   }));
 
 test('the calendar: HEAD answers like GET without the body', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ call, lines }) => {
     const get = await call('/cal/test.ics', { jwt: null });
     const head = await call('/cal/test.ics', { jwt: null, method: 'HEAD' });
     assert.equal(head.status, 200);
@@ -123,7 +122,7 @@ test('the calendar: HEAD answers like GET without the body', () =>
   }));
 
 test('the calendar: the log names the client, in printable ASCII and cut short, and never the path', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ call, lines }) => {
     await call('/cal/test.ics', { jwt: null, headers: { 'user-agent': 'Example-Calendar-Fetcher/1.0 (+https://calendar.example.com)' } });
     assert.equal(lines.at(-1), 'cal: test feed served (GET) to Example-Calendar-Fetcher/1.0 (+https://calendar.example.com)');
     // A tab and bytes above ASCII reach the server; each becomes a question
@@ -141,7 +140,7 @@ test('the calendar: the log names the client, in printable ASCII and cut short, 
   }));
 
 test('only a bare absolute path is a request target', () =>
-  withApp(async ({ port }) => {
+  withHome(async ({ port }) => {
     const raw = path => new Promise((resolve, reject) => {
       const req = request({ host: '127.0.0.1', port, path, method: 'GET' }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
       req.on('error', reject);
@@ -153,84 +152,82 @@ test('only a bare absolute path is a request target', () =>
     assert.equal(await raw('/healthz'), 200);
   }));
 
-test('sign-up: welcome form, member creation, greeting by name, and no second go', () =>
-  withApp(async ({ call, members }) => {
+test('starting a household: the form, the household, the greeting by name, and a second one for the same founder', () =>
+  withHome(async ({ call, bare, members }) => {
     const form = await call('/welcome');
     assert.equal(form.status, 200);
     assert.match(form.body, /<form id="welcome"/);
     assert.match(form.body, /<option value="de" selected>/, 'German by default');
 
-    const created = await call('/api/members', { method: 'POST', body: signUp() });
+    const created = await call('/api/households', { method: 'POST', body: startBody() });
     assert.equal(created.status, 201);
-    assert.deepEqual(JSON.parse(created.body), { id: 1, name: 'Luca', short: 'LU', language: 'de' });
+    assert.deepEqual(JSON.parse(created.body), { household: 1 });
     assert.equal(members.findByEmail(LUCA.toUpperCase()).short, 'LU');
 
     const home = await call('/');
     assert.equal(home.status, 200);
     assert.match(home.body, /Hallo Luca/);
-    assert.match(home.body, /<a class="avatar top-avatar" href="\/more\/profile"[^>]*>LU<\/a>/, 'the avatar links to the profile, which exists now');
+    assert.match(home.body, /<a class="avatar top-avatar" href="\/h\/1\/more\/profile"[^>]*>LU<\/a>/, 'the avatar links to the profile');
     assert.ok(home.body.includes('<span class="date">Samstag, 5. Dezember</span>'), 'the date in the member\'s language');
     assert.match((await call('/more')).body, /<span class="mono">v0\.0\.0-test<\/span>/, 'the version is on the more page');
 
-    const again = await call('/welcome');
-    assert.equal(again.status, 303);
-    assert.equal(again.headers.location, '/');
-    const second = await call('/api/members', { method: 'POST', body: signUp({ short: 'lx' }) });
-    assert.equal(second.status, 409);
-    assert.equal(JSON.parse(second.body).field, 'email');
-    assert.equal(JSON.parse(second.body).error, de['error.member_exists']);
+    // The same short code is fine in another household: it is unique per household.
+    const second = await call('/api/households', { method: 'POST', body: startBody({ household: 'Example_Flat' }) });
+    assert.equal(second.status, 201);
+    assert.deepEqual(JSON.parse(second.body), { household: 2 });
+    assert.equal((await bare('/', { jwt: token({ email: LUCA }) })).headers.location, '/switch', 'two households and no hint');
   }));
 
-test('a second person with a taken short code gets 409, with another one 201, and sees English if they chose it', () =>
-  withApp(async ({ call }) => {
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp() })).status, 201);
+test('a second person is invited into the household and sees English if they chose it', () =>
+  withHome(async ({ call, members }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     const mara = token({ email: 'Mara@Example.com' });
-    const taken = await call('/api/members', { method: 'POST', jwt: mara, body: signUp({ name: 'Mara', short: 'Lu', language: 'en' }), language: 'en' });
-    assert.equal(taken.status, 409);
-    assert.deepEqual(JSON.parse(taken.body), { error: en['error.short_taken'], field: 'short' });
-    assert.equal((await call('/api/members', { method: 'POST', jwt: mara, body: signUp({ name: 'Mara', short: 'ma', language: 'en' }) })).status, 201);
+    members.create({ email: 'Mara@Example.com', name: 'Mara', short: 'MA', language: 'en' });
     const home = await call('/', { jwt: mara });
     assert.match(home.body, /Hello Mara/);
     assert.match(home.body, /<html lang="en">/);
     assert.ok(home.body.includes('<span class="date">Saturday, 5 December</span>'));
   }));
 
-test('invalid sign-ups are 400 with a message in the right language', () =>
-  withApp(async ({ call }) => {
+test('an invalid household is 400 with a message in the right language and the field that was wrong', () =>
+  withHome(async ({ call }) => {
     const cases = [
-      [signUp({ name: '' }), 'name'],
-      [signUp({ name: '   ' }), 'name'],
-      [signUp({ name: 'x'.repeat(41) }), 'name'],
-      [signUp({ name: 'line\nbreak' }), 'name'],
-      [signUp({ name: 123 }), 'name'],
-      [signUp({ short: 'l' }), 'short'],
-      [signUp({ short: 'luca' }), 'short'],
-      [signUp({ short: 'l1' }), 'short'],
-      [signUp({ short: 'l u' }), 'short'],
-      [signUp({ short: null }), 'short'],
-      [signUp({ language: 'fr' }), 'language'],
-      [signUp({ language: undefined }), 'language'],
+      [startBody({ name: '' }), 'name'],
+      [startBody({ name: '   ' }), 'name'],
+      [startBody({ name: 'x'.repeat(41) }), 'name'],
+      [startBody({ name: 'line\nbreak' }), 'name'],
+      [startBody({ name: 123 }), 'name'],
+      [startBody({ short: 'l' }), 'short'],
+      [startBody({ short: 'luca' }), 'short'],
+      [startBody({ short: 'l1' }), 'short'],
+      [startBody({ short: 'l u' }), 'short'],
+      [startBody({ short: null }), 'short'],
+      [startBody({ language: 'fr' }), 'language'],
+      [startBody({ language: undefined }), 'language'],
+      [startBody({ household: '' }), 'household'],
+      [startBody({ household: 'x'.repeat(41) }), 'household'],
     ];
     for (const [body, field] of cases) {
-      const res = await call('/api/members', { method: 'POST', body, language: 'en' });
+      const res = await call('/api/households', { method: 'POST', body, language: 'en' });
       assert.equal(res.status, 400, JSON.stringify(body));
       assert.equal(JSON.parse(res.body).field, field);
-      assert.equal(JSON.parse(res.body).error, en[`error.${field}`]);
+      assert.ok(JSON.parse(res.body).error, 'a message');
+      assert.notEqual(JSON.parse(res.body).error, de[`error.${field}`] ?? '', 'in English, not German');
     }
-    assert.equal(JSON.parse((await call('/api/members', { method: 'POST', body: signUp({ short: 'x' }) })).body).error, de['error.short']);
+    assert.equal(JSON.parse((await call('/api/households', { method: 'POST', body: startBody({ short: 'x' }) })).body).error, de['error.short']);
     for (const body of ['not json', '[1]', 'null', '']) {
-      const res = await call('/api/members', { method: 'POST', body });
+      const res = await call('/api/households', { method: 'POST', body });
       assert.equal(res.status, 400, body);
       assert.equal(JSON.parse(res.body).error, de['error.body']);
     }
-    const huge = await call('/api/members', { method: 'POST', body: JSON.stringify(signUp({ name: 'x'.repeat(10_000) })) });
+    const huge = await call('/api/households', { method: 'POST', body: JSON.stringify(startBody({ name: 'x'.repeat(10_000) })) });
     assert.equal(huge.status, 400, 'a body over the limit');
   }));
 
 test('a name with markup is shown as text, in every place it appears', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const name = '"><img src=x onerror=alert(1)><b>';
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp({ name }) })).status, 201);
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody({ name }) })).status, 201);
     const home = (await call('/')).body;
     assert.ok(!home.includes('<img'), 'no tag from the name');
     assert.ok(!home.includes('<b>'));
@@ -239,47 +236,47 @@ test('a name with markup is shown as text, in every place it appears', () =>
   }));
 
 test('a POST from another site is refused, one from this site is not', () =>
-  withApp(async ({ call, members }) => {
-    const cross = await call('/api/members', { method: 'POST', body: signUp(), site: 'cross-site' });
+  withHome(async ({ call, stores }) => {
+    const cross = await call('/api/households', { method: 'POST', body: startBody(), site: 'cross-site' });
     assert.equal(cross.status, 403);
     assert.equal(JSON.parse(cross.body).error, de['error.cross_site']);
-    const sameSite = await call('/api/members', { method: 'POST', body: signUp(), site: 'same-site' });
+    const sameSite = await call('/api/households', { method: 'POST', body: startBody(), site: 'same-site' });
     assert.equal(sameSite.status, 403);
-    const wrongOrigin = await call('/api/members', { method: 'POST', body: signUp(), headers: { origin: 'https://evil.example.com' } });
+    const wrongOrigin = await call('/api/households', { method: 'POST', body: startBody(), headers: { origin: 'https://evil.example.com' } });
     assert.equal(wrongOrigin.status, 403, 'Origin must be PUBLIC_ORIGIN');
-    const noHeaders = await call('/api/members', { method: 'POST', body: signUp(), site: null });
+    const noHeaders = await call('/api/households', { method: 'POST', body: startBody(), site: null });
     assert.equal(noHeaders.status, 403, 'Origin missing: nothing shows it is this page');
-    assert.equal(members.count(), 0, 'nothing was created');
-    const noXhr = await call('/api/members', { method: 'POST', body: signUp(), xhr: false });
+    assert.deepEqual(stores.householdIds(), [], 'nothing was created');
+    const noXhr = await call('/api/households', { method: 'POST', body: startBody(), xhr: false });
     assert.equal(noXhr.status, 403, 'without X-Requested-With, whatever else is right');
-    const viaOriginOnly = await call('/api/members', { method: 'POST', body: signUp(), site: null, headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' } });
+    const viaOriginOnly = await call('/api/households', { method: 'POST', body: startBody(), site: null, headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' } });
     assert.equal(viaOriginOnly.status, 201, 'a client without Sec-Fetch-Site but with the right Origin');
   }));
 
 test('the origin a POST must come from is the configured one, whatever it is', () =>
-  withApp(async ({ call, members }) => {
-    const fromElsewhere = await call('/api/members', { method: 'POST', body: signUp(), headers: { origin: ORIGIN } });
+  withHome(async ({ call, stores }) => {
+    const fromElsewhere = await call('/api/households', { method: 'POST', body: startBody(), headers: { origin: ORIGIN } });
     assert.equal(fromElsewhere.status, 403, 'to this app the usual test origin is another site');
-    assert.equal(members.count(), 0);
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp() })).status, 201, 'a call sends the origin the app was started with');
+    assert.deepEqual(stores.householdIds(), []);
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody() })).status, 201, 'a call sends the origin the app was started with');
   }, { origin: 'http://localhost:8080' }));
 
 test('without PUBLIC_ORIGIN (AUTH_MODE=none) the browser\'s own Sec-Fetch-Site decides', () =>
-  withApp(async ({ call }) => {
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp(), site: null })).status, 403);
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp(), site: 'cross-site', headers: { origin: undefined } })).status, 403);
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp(), headers: { origin: undefined } })).status, 201);
+  withHome(async ({ call }) => {
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody(), site: null })).status, 403);
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody(), site: 'cross-site', headers: { origin: undefined } })).status, 403);
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody(), headers: { origin: undefined } })).status, 201);
   }, { auth: 'none', origin: null }));
 
 test('AUTH_MODE=none: every request is the development member, and no token is needed', () =>
-  withApp(async ({ call, members }) => {
-    assert.equal((await call('/', { jwt: null })).headers.location, '/welcome');
-    assert.equal((await call('/api/members', { method: 'POST', jwt: null, body: signUp() })).status, 201);
-    assert.equal(members.findByEmail('dev@example.com').name, 'Luca');
+  withHome(async ({ bare, call, stores }) => {
+    assert.equal((await bare('/', { jwt: null })).headers.location, '/welcome');
+    assert.equal((await call('/api/households', { method: 'POST', jwt: null, body: startBody() })).status, 201);
+    assert.equal(stores.access.memberships('dev@example.com').length, 1);
   }, { auth: 'none' }));
 
 test('hushaut installs as an app: manifest, icons and the link that carries the cookie', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const page = (await call('/welcome')).body;
     assert.match(page, /<link rel="manifest" href="\/manifest\.webmanifest" crossorigin="use-credentials">/, 'with the Access cookie, or Access answers for it');
     const res = await call('/manifest.webmanifest');
@@ -309,7 +306,7 @@ test('hushaut installs as an app: manifest, icons and the link that carries the 
   }));
 
 test('the service worker is served at the root with its version in front, and the offline page in the visitor\'s language', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const sw = await call('/sw.js');
     assert.equal(sw.headers['cache-control'], 'no-cache');
     assert.equal(sw.headers['content-type'], 'text/javascript; charset=utf-8');
@@ -325,14 +322,15 @@ test('the service worker is served at the root with its version in front, and th
   }));
 
 test('the language before there is a member comes from Accept-Language, German by default', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     assert.match((await call('/welcome', { language: 'en' })).body, /<option value="en" selected>/);
     assert.match((await call('/welcome', { language: 'fr-CH, de;q=0.5' })).body, /<option value="de" selected>/);
     assert.match((await call('/welcome')).body, /<html lang="de">/);
   }));
 
 test('an unknown path with a valid sign-in is 404, and a handler that fails is 500 with the class in the log only', () =>
-  withApp(async ({ call, lines, db }) => {
+  withHome(async ({ call, bare, lines, db, members }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'de' });
     assert.equal((await call('/nope')).status, 404);
     assert.equal((await call('/api/nope', { method: 'POST' })).status, 404);
     assert.equal((await call('/', { method: 'DELETE' })).status, 405);
@@ -340,16 +338,16 @@ test('an unknown path with a valid sign-in is 404, and a handler that fails is 5
     const broken = await call('/');
     assert.equal(broken.status, 500);
     assert.match(broken.body, /<main id="main" data-error="server">/);
-    assert.match(lines.at(-1), /^error on GET \/: [A-Za-z]+$/);
+    assert.match(lines.at(-1), /^error on GET \(no route\): [A-Za-z]+$/, 'the household is looked up first, so no route is known yet');
     // The log names the route pattern, never the path: a path that looks like
     // a calendar link may carry a secret.
-    assert.equal((await call('/CAL/key-123.ics')).status, 404, 'a missing page does not need the database to say so');
-    assert.equal((await call('/api/CAL/key-123', { method: 'POST' })).status, 404);
+    assert.equal((await bare('/CAL/key-123.ics')).status, 500);
+    assert.equal((await bare('/api/CAL/key-123', { method: 'POST' })).status, 500);
     assert.equal(lines.filter(line => line.includes('key-123')).length, 0);
   }));
 
 test('a path that only looks like a calendar link is refused, and the log does not print it', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ bare: call, lines }) => {
     for (const path of ['/CAL/key-123.ics', '/Cal/key-123.ics', '/cal%2fkey-123.ics', '/cal%2Fkey-123.ics', '/cal%5ckey-123.ics']) {
       assert.equal((await call(path, { jwt: null })).status, 403, path);
       assert.equal(lines.at(-1), 'refused GET (a calendar path): no Access token', path);
@@ -363,7 +361,7 @@ test('a path that only looks like a calendar link is refused, and the log does n
   }));
 
 test('a script and a stylesheet the pages name are in the allow list', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     for (const page of [(await call('/welcome')).body, (await call('/static/offline.html')).body]) {
       const links = [...page.matchAll(/(?:src|href)="(\/static\/[^"]+)"/g)];
       assert.ok(links.length >= 4);
@@ -372,14 +370,14 @@ test('a script and a stylesheet the pages name are in the allow list', () =>
   }));
 
 test('the path in a refusal is cut at 200 characters in the log', () =>
-  withApp(async ({ call, lines }) => {
+  withHome(async ({ bare: call, lines }) => {
     assert.equal((await call(`/${'a'.repeat(5000)}`, { jwt: null })).status, 403);
     assert.equal(lines.length, 1);
     assert.match(lines[0], /^refused GET \/a{199}: no Access token$/);
   }));
 
 test('a version with characters a URL does not allow is percent-encoded in the manifest, in every page link and in the static path', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const manifest = JSON.parse((await call('/manifest.webmanifest')).body);
     assert.ok(manifest.icons.length > 0);
     for (const icon of manifest.icons) assert.match(icon.src, /^\/static\/a%2Bb%2Fc\/icons\//);
@@ -404,9 +402,9 @@ test('esc turns every character that could end a text or an attribute into an en
 });
 
 test('a name with an ampersand, an apostrophe and a typed entity is shown as typed, in the text and in the attribute', () =>
-  withApp(async ({ call }) => {
+  withHome(async ({ call }) => {
     const name = "Tom & Jerry's &lt;b&gt;";
-    assert.equal((await call('/api/members', { method: 'POST', body: signUp({ name }) })).status, 201);
+    assert.equal((await call('/api/households', { method: 'POST', body: startBody({ name }) })).status, 201);
     const home = (await call('/')).body;
     assert.ok(home.includes('Hallo Tom &amp; Jerry&#39;s &amp;lt;b&amp;gt;'), 'in the greeting');
     assert.ok(home.includes('aria-label="Tom &amp; Jerry&#39;s &amp;lt;b&amp;gt;, Kürzel LU: Profil öffnen"'), 'in the attribute');

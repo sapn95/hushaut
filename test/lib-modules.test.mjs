@@ -9,7 +9,7 @@ const ROOT = join(import.meta.dirname, '..');
 // The two modules that run in the browser and on the server. The other files
 // in public/lib (the API client, the form helper) use the DOM and are not
 // bound by these rules.
-const SHARED = ['public/lib/money.js', 'public/lib/split.js'];
+const SHARED = ['public/lib/money.js', 'public/lib/period.js', 'public/lib/split.js'];
 const read = file => readFileSync(join(ROOT, file), 'utf8');
 
 test('the shared modules import nothing from node: and name no DOM object or Node global', () => {
@@ -57,9 +57,9 @@ test('the shared modules run in a context with no host object at all, and agree 
   // else: no process, no console, no require, no document. A reference to any
   // of those would throw here, and the results must match the real import.
   const strip = source => source.replace(/^import .*$/gm, '').replace(/^export /gm, '');
-  const script = `${strip(read('public/lib/money.js'))}\n${strip(read('public/lib/split.js'))}\n({ parseAmount, formatAmount, formatSigned, computeShares, normalizeSplit, effectFor });`;
+  const script = `${strip(read('public/lib/money.js'))}\n${strip(read('public/lib/period.js'))}\n${strip(read('public/lib/split.js'))}\n({ parseAmount, formatAmount, formatSigned, computeShares, normalizeSplit, effectFor, normalizePeriod, periodDays, daysInStay });`;
   const bare = vm.runInNewContext(script, Object.create(null));
-  assert.deepEqual(Object.keys(bare).sort(), ['computeShares', 'effectFor', 'formatAmount', 'formatSigned', 'normalizeSplit', 'parseAmount']);
+  assert.deepEqual(Object.keys(bare).sort(), ['computeShares', 'daysInStay', 'effectFor', 'formatAmount', 'formatSigned', 'normalizePeriod', 'normalizeSplit', 'parseAmount', 'periodDays']);
   const money = await import('../public/lib/money.js');
   const split = await import('../public/lib/split.js');
   const same = (a, b) => assert.equal(JSON.stringify(a), JSON.stringify(b));
@@ -71,6 +71,14 @@ test('the shared modules run in a context with no host object at all, and agree 
   const input = { amount: 2315, paidBy: 2, split: { mode: 'percent', members: [2, 1], percent: { 1: 40, 2: 60 } } };
   same(bare.computeShares(input), split.computeShares(input));
   same(bare.computeShares(input).shares, [{ member: 1, amount: 926 }, { member: 2, amount: 1389 }]);
+  const stays = { 1: { moved_in: null, moved_out: null }, 2: { moved_in: '2026-10-01', moved_out: null } };
+  const forYear = { amount: 77700, paidBy: 1, split: { mode: 'equal', members: [1, 2] }, period: { from: '2026-04-05', to: '2027-04-04' }, stays };
+  same(bare.computeShares(forYear), split.computeShares(forYear));
+  same(bare.computeShares(forYear).shares.map(share => share.days), [365, 186]);
+  const period = await import('../public/lib/period.js');
+  same(bare.normalizePeriod({ from: '2026-04-05', to: '2027-04-04' }), period.normalizePeriod({ from: '2026-04-05', to: '2027-04-04' }));
+  same(bare.periodDays(forYear.period), 365);
+  same(bare.daysInStay(forYear.period, stays[2]), 186);
   same(bare.normalizeSplit({ mode: 'equal', members: [2, 1] }), split.normalizeSplit({ mode: 'equal', members: [2, 1] }));
   same(bare.effectFor(2, { amount: 2315, paidBy: 2, shares: bare.computeShares(input).shares }), 926);
 });

@@ -53,13 +53,16 @@ export function loadConfig(env) {
 
   let teamDomain = null;
   let audience = null;
+  // With AUTH_MODE=none the one made-up address is the one founder.
   let allowedEmails = [DEV_EMAIL];
   if (authMode === 'access') {
     // A scheme on the team domain would never equal a token's issuer.
     teamDomain = required(env, 'CF_ACCESS_TEAM_DOMAIN').replace(/^https?:\/\//, '').replace(/\/+$/, '');
     audience = required(env, 'CF_ACCESS_AUD');
+    // The addresses that may start a household (founders). Everybody else
+    // gets in only by being invited, as a member with their address.
     allowedEmails = required(env, 'ALLOWED_EMAILS').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-    if (!allowedEmails.length) throw new ConfigError('ALLOWED_EMAILS must list at least one address');
+    if (!allowedEmails.length) throw new ConfigError('ALLOWED_EMAILS must list at least one address that may start a household');
   }
 
   const timeZone = env.DISPLAY_TIME_ZONE || 'Europe/Zurich';

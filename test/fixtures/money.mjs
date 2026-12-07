@@ -1,6 +1,6 @@
 // A household of two for the tests of the money pages: Luca (id 1) and Mara
 // (id 2) signed in through the real routes, and the concept's sample ledger.
-import { LUCA, MARA, signUp } from './app.mjs';
+import { LUCA, MARA } from './app.mjs';
 import { token } from './access.mjs';
 
 export const NOW = new Date('2026-12-05T14:05:09Z');
@@ -12,16 +12,16 @@ export const maraJwt = () => token({ email: MARA });
 export { LUCA, MARA };
 
 /**
- * Signs Luca and Mara up through the API and returns `asLuca(path, options)`
- * and `asMara(path, options)`. Luca is member 1, Mara member 2.
+ * Makes household 1 with Luca (member 1, administrator) and Mara (member 2,
+ * invited) and returns `asLuca(path, options)` and `asMara(path, options)`.
+ * `members` is the one `withHome` hands to a test.
  */
-export async function twoMembers({ call }, { luca = 'de', mara = 'de' } = {}) {
-  const first = await call('/api/members', { method: 'POST', body: signUp({ language: luca }) });
-  const second = await call('/api/members', { method: 'POST', jwt: maraJwt(), body: signUp({ name: 'Mara', short: 'ma', language: mara }) });
-  if (first.status !== 201 || second.status !== 201) throw new Error('the two members could not be made');
+export async function twoMembers(app, { luca = 'de', mara = 'de' } = {}) {
+  app.members.create({ email: LUCA, name: 'Luca', short: 'LU', language: luca });
+  app.members.create({ email: MARA, name: 'Mara', short: 'MA', language: mara });
   return {
-    asLuca: (path, options = {}) => call(path, options),
-    asMara: (path, options = {}) => call(path, { ...options, jwt: maraJwt() }),
+    asLuca: (path, options = {}) => app.call(path, options),
+    asMara: (path, options = {}) => app.call(path, { ...options, jwt: maraJwt() }),
   };
 }
 

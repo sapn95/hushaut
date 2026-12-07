@@ -25,7 +25,7 @@ const TEXTS = {
  * preview, the mode buttons, fetch and location. `answer` is what the server
  * says to a call. Returns the pieces to look at, and `fire(...)`.
  */
-function formWorld({ globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer = 1, mode = 'equal', answer = () => ({ status: 201, json: async () => ({ day: '2026-12-04' }) }), dataset = {}, values = {} } = {}) {
+function formWorld({ base = '', globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer = 1, mode = 'equal', answer = () => ({ status: 201, json: async () => ({ day: '2026-12-04' }) }), dataset = {}, values = {} } = {}) {
   const page = fakeForm({
     names: ['amount', 'purpose', 'day', 'category', 'paid_by'],
     values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), ...values },
@@ -71,7 +71,7 @@ function formWorld({ globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer 
   // What has the focus, for the code that gives it back to the button it took it from.
   const active = { current: null };
   const calls = run(['lib/api.js', 'lib/form.js', 'lib/money.js', 'lib/split.js', 'expense-form.js'], {
-    document: { getElementById: byId, createElement: page.document.createElement, get activeElement() { return active.current; } },
+    document: { body: { dataset: { base } }, getElementById: byId, createElement: page.document.createElement, get activeElement() { return active.current; } },
     fetch: async (url, options) => { sent.push([url, options]); return answer(url, options); },
     location,
     crypto,
@@ -213,6 +213,13 @@ test('fixed with more people: the rest is the payer if they take part, else the 
   edit.rows[2].part.checked = false;
   edit.rows[2].part.listeners.input();
   assert.deepEqual(edit.preview().rests.map(r => r[0]), [1], 'a stored rest who is out cannot take it');
+});
+
+test('in a household the booking goes to its API and on to its list', async () => {
+  const w = formWorld({ base: '/h/2' });
+  await w.submit();
+  assert.equal(w.sent[0][0], '/h/2/api/expenses');
+  assert.deepEqual(w.location.assigned, ['/h/2/expenses?month=2026-12&saved=1']);
 });
 
 test('submit sends the booking as the preview works it out, with a client id, and goes to the month of the day on 201', async () => {

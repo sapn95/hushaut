@@ -46,7 +46,7 @@ test('each setting access mode needs is named when it is missing', () => {
     assert.equal(refusal({ ...ACCESS, [name]: '' }), `${name} must be set`, 'empty counts as missing');
   }
   assert.equal(refusal({}), 'PUBLIC_ORIGIN must be set');
-  assert.equal(refusal({ ...ACCESS, ALLOWED_EMAILS: ' , ,' }), 'ALLOWED_EMAILS must list at least one address');
+  assert.equal(refusal({ ...ACCESS, ALLOWED_EMAILS: ' , ,' }), 'ALLOWED_EMAILS must list at least one address that may start a household');
 });
 
 test('the app refuses to start with access and no audience tag', () => {

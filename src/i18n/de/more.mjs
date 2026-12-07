@@ -15,5 +15,8 @@ export default {
   'more.link_start': 'Startsaldo',
   'more.link_export': 'Daten exportieren',
   'more.link_privacy': 'Datenschutz',
+  'more.link_admin': 'Verwaltung',
+  'more.household': 'Haushalt',
+  'more.switch': 'Haushalt wechseln',
   'more.note_export': 'CSV, JSON',
 };

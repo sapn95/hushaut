@@ -3,8 +3,8 @@
 // Cf-Access-Jwt-Assertion header. Checking that signature here means the app
 // does not rely on the tunnel being the only way in: a request that reaches
 // the pod some other way (a port-forward, a NodePort somebody adds later)
-// still has to carry a token Access signed, for this application, for an
-// address on the list.
+// still has to carry a token Access signed, for this application. Which
+// address belongs where is the dispatcher's question, not this file's.
 import { createPublicKey, verify } from 'node:crypto';
 
 const SKEW_MS = 60_000;
@@ -54,15 +54,14 @@ async function readLimited(res, limit) {
  * Creates a verifier for one Access application.
  *
  * `teamDomain` is `<team>.cloudflareaccess.com`, `audience` the application's
- * AUD tag, `allowedEmails` the addresses that may in (compared without case).
+ * AUD tag. The verifier answers `{ email }` (lower case) for any valid token.
  * `fetchImpl` and `now` are injectable for tests.
  */
-export function createAccessVerifier({ teamDomain, audience, allowedEmails, fetchImpl = fetch, now = Date.now }) {
-  if (!teamDomain || !audience || !allowedEmails?.length) {
-    throw new Error('Access verification needs a team domain, an audience and at least one allowed email');
+export function createAccessVerifier({ teamDomain, audience, fetchImpl = fetch, now = Date.now }) {
+  if (!teamDomain || !audience) {
+    throw new Error('Access verification needs a team domain and an audience');
   }
   const issuer = `https://${teamDomain}`;
-  const allowed = new Set(allowedEmails.map(e => e.trim().toLowerCase()));
   let keys = new Map();
   let fetchedAt = 0;
   let attemptedAt = -Infinity;
@@ -152,7 +151,9 @@ export function createAccessVerifier({ teamDomain, audience, allowedEmails, fetc
     if (!aud.includes(audience)) throw new AccessError('token is for another application');
     if (typeof claims.email !== 'string') throw new AccessError('token carries no address');
     const email = claims.email.toLowerCase();
-    if (!allowed.has(email)) throw new AccessError(email ? 'address is not on the allow list' : 'token carries no address');
+    // Who may come in is not decided here: any address Access signed for this
+    // application is returned, and the dispatcher looks for a membership.
+    if (!email) throw new AccessError('token carries no address');
     return { email };
   };
 }

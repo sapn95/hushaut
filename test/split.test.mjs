@@ -244,5 +244,171 @@ test('the keys the module answers with are listed', () => {
   seen.add(key(computeShares({ amount: 1, paidBy: 1, split: { mode: 'fixed', members: [1, 2], fixed: { 1: 5 }, rest: 2 } })));
   seen.add(key(computeShares({ amount: -1, paidBy: 1, split: equal([1]) })));
   seen.add(key(computeShares({ amount: 1, paidBy: 0, split: equal([1]) })));
+  seen.add(key(computeShares({ amount: 1, paidBy: 1, split: { mode: 'fixed', members: [1, 2], fixed: { 1: 5 }, rest: 2 }, period: YEAR, stays: {} })));
   assert.deepEqual([...seen].sort(), [...SPLIT_ERROR_KEYS].sort());
+});
+
+// ---- an expense for a period: every day is shared by the people who were there
+
+const YEAR = { from: '2026-04-05', to: '2027-04-04' };
+const THERE = { moved_in: null, moved_out: null };
+const stayed = (moved_in, moved_out = null) => ({ moved_in, moved_out });
+const amounts = result => result.shares.map(share => share.amount);
+
+test('period: CHF 777.00 over a year, Mara moved in on 2026-10-01, equal', () => {
+  // 186 of the 365 days have both people, 179 have Luca alone. Mara carries
+  // 77700 * 186 / 730 = 19797.53 and Luca 77700 * 544 / 730 = 57902.47. Both
+  // round down, 77699 is handed out and the Rappen left goes to the payer by
+  // the rule of the plain split. The owner's figure of 19798 for Mara is the
+  // figure rounded to the nearest Rappen: it appears when Mara is the payer.
+  const stays = { 1: THERE, 2: stayed('2026-10-01') };
+  const result = computeShares({ amount: 77700, paidBy: 1, split: equal([1, 2]), period: YEAR, stays });
+  assert.deepEqual(result, { ok: true, shares: [{ member: 1, amount: 57903, days: 365 }, { member: 2, amount: 19797, days: 186 }] });
+  assert.deepEqual(amounts(computeShares({ amount: 77700, paidBy: 2, split: equal([1, 2]), period: YEAR, stays })), [57902, 19798]);
+});
+
+test('period: with both people there the whole time the split is plain', () => {
+  const stays = { 1: THERE, 2: THERE };
+  const result = computeShares({ amount: 77700, paidBy: 1, split: equal([1, 2]), period: YEAR, stays });
+  assert.deepEqual(result, { ok: true, shares: [{ member: 1, amount: 38850, days: 365 }, { member: 2, amount: 38850, days: 365 }] });
+  // Odd amounts round as without a period.
+  assert.deepEqual(amounts(computeShares({ amount: 2315, paidBy: 2, split: equal([1, 2]), period: YEAR, stays })), [1157, 1158]);
+});
+
+test('period: percent weighs the percent on each day', () => {
+  // 179 days Luca alone, 186 days 60:40. Luca 61861.9, Mara 15838.1.
+  const stays = { 1: THERE, 2: stayed('2026-10-01') };
+  const split = { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } };
+  assert.deepEqual(amounts(computeShares({ amount: 77700, paidBy: 1, split, period: YEAR, stays })), [61862, 15838]);
+  assert.deepEqual(amounts(computeShares({ amount: 77700, paidBy: 2, split, period: YEAR, stays })), [61861, 15839]);
+});
+
+test('period: a day on which nobody was there goes to the payer, or to all by their weight', () => {
+  const period = { from: '2026-01-01', to: '2026-01-10' };
+  // Member 2 is there on 3 and 4 January, member 3 from 4 January on.
+  const stays = { 2: stayed('2026-01-03', '2026-01-04'), 3: stayed('2026-01-04') };
+  // Days 1 and 2 are empty: the payer is outside the split, so 2 and 3 share
+  // them. Day 3 is 2 alone, day 4 is both, days 5 to 10 are 3 alone.
+  // Each day is 100.
+  const outside = computeShares({ amount: 1000, paidBy: 1, split: equal([2, 3]), period, stays });
+  assert.deepEqual(outside.shares, [{ member: 2, amount: 250, days: 2 }, { member: 3, amount: 750, days: 7 }]);
+  // The same with the payer inside the split: the empty days are the payer's.
+  const inside = computeShares({ amount: 1000, paidBy: 2, split: equal([2, 3]), period, stays });
+  assert.deepEqual(amounts(inside), [350, 650]);
+  // Percent: a day on which only a 0 % person was there is empty too. Days 1
+  // to 3 are the payer's, days 4 to 10 are member 3's.
+  const split = { mode: 'percent', members: [2, 3], percent: { 2: 0, 3: 100 } };
+  assert.deepEqual(amounts(computeShares({ amount: 1000, paidBy: 2, split, period, stays })), [300, 700]);
+});
+
+test('period: the payer with no days and no weight gets none of the leftover', () => {
+  const stays = { 1: stayed('2027-05-01'), 2: THERE, 3: THERE };
+  const result = computeShares({ amount: 101, paidBy: 1, split: equal([1, 2, 3]), period: YEAR, stays });
+  // 2 and 3 carry 50.5 each. The Rappen goes to the lowest id of the two, not to the payer.
+  assert.deepEqual(result.shares, [{ member: 1, amount: 0, days: 0 }, { member: 2, amount: 51, days: 365 }, { member: 3, amount: 50, days: 365 }]);
+});
+
+test('period: a fixed split has no period, and the stays must be complete', () => {
+  const fixed = { mode: 'fixed', members: [1, 2], fixed: { 1: 100 }, rest: 2 };
+  assert.equal(key(computeShares({ amount: 500, paidBy: 1, split: fixed, period: YEAR, stays: { 1: THERE, 2: THERE } })), 'error.period.fixed');
+  const bad = [undefined, null, {}, { 1: THERE }, { 1: THERE, 2: null }, { 1: THERE, 2: { moved_in: '2026-02-30', moved_out: null } }, { 1: THERE, 2: { moved_in: null } }, Object.create({ 2: THERE }, { 1: { value: THERE, enumerable: true } })];
+  for (const stays of bad) assert.equal(key(computeShares({ amount: 500, paidBy: 1, split: equal([1, 2]), period: YEAR, stays })), 'error.split.members', JSON.stringify(stays));
+  // Checks that come first still come first.
+  assert.equal(key(computeShares({ amount: -1, paidBy: 1, split: equal([1]), period: YEAR })), 'error.expense.amount');
+  assert.equal(key(computeShares({ amount: 5, paidBy: 1, split: { mode: 'x' }, period: YEAR })), 'error.split.mode');
+});
+
+test('period: absent or null period gives the answer of today, with no days field', () => {
+  for (const period of [undefined, null]) {
+    assert.deepEqual(computeShares({ amount: 2315, paidBy: 2, split: equal([1, 2]), period, stays: { 1: THERE } }), { ok: true, shares: [{ member: 1, amount: 1157 }, { member: 2, amount: 1158 }] });
+  }
+});
+
+/** The old formula, as it was before periods existed, for equal and percent. */
+function plain(amount, paidBy, split) {
+  const weight = id => (split.mode === 'equal' ? 1 : split.percent[String(id)]);
+  const total = split.mode === 'equal' ? split.members.length : 100;
+  const shares = split.members.map(member => ({ member, amount: Math.floor(amount * weight(member) / total) }));
+  const left = amount - shares.reduce((a, b) => a + b.amount, 0);
+  let target = paidBy;
+  if (!split.members.includes(paidBy) || weight(paidBy) === 0) {
+    target = split.members[0];
+    for (const id of split.members) if (weight(id) > weight(target)) target = id;
+  }
+  if (left > 0) shares.find(share => share.member === target).amount += left;
+  return { ok: true, shares };
+}
+
+test('period: without a period the result equals the old formula on random splits', () => {
+  const random = lcg(7);
+  for (let i = 0; i < 400; i++) {
+    const n = 1 + Math.floor(random() * 6);
+    const split = random() < 0.5 ? equal(Array.from({ length: n }, (_, k) => k + 1)) : randomPercent(random, Math.max(n, 2));
+    const amount = Math.floor(random() * 100000);
+    const paidBy = 1 + Math.floor(random() * 8);
+    assert.deepEqual(computeShares({ amount, paidBy, split }), plain(amount, paidBy, split));
+  }
+});
+
+/**
+ * An independent way to the exact shares, with the common denominator
+ * lcm(1..100) for every day and no grouping of days.
+ */
+function reference(amount, paidBy, split, period, stays) {
+  const L = Array.from({ length: 100 }, (_, k) => BigInt(k + 1)).reduce((a, b) => { let x = a, y = b; while (y) [x, y] = [y, x % y]; return a / x * b; });
+  const base = id => BigInt(split.mode === 'equal' ? 1 : split.percent[String(id)]);
+  const first = Date.parse(period.from) / 86400000;
+  const last = Date.parse(period.to) / 86400000;
+  const carried = new Map(split.members.map(id => [id, 0n]));
+  for (let d = first; d <= last; d++) {
+    const iso = new Date(d * 86400000).toISOString().slice(0, 10);
+    const there = split.members.filter(id => base(id) > 0n && (!stays[id].moved_in || stays[id].moved_in <= iso) && (!stays[id].moved_out || iso <= stays[id].moved_out));
+    const takers = there.length ? there : split.members.includes(paidBy) ? [paidBy] : split.members;
+    const weigh = id => (there.length ? base(id) : takers.length === 1 && split.members.includes(paidBy) ? 1n : base(id));
+    const total = takers.reduce((sum, id) => sum + weigh(id), 0n);
+    for (const id of takers) carried.set(id, carried.get(id) + weigh(id) * (L / total));
+  }
+  const whole = BigInt(last - first + 1) * L;
+  const shares = split.members.map(member => ({ member, amount: Number(BigInt(amount) * carried.get(member) / whole) }));
+  const left = amount - shares.reduce((a, b) => a + b.amount, 0);
+  let target = paidBy;
+  if (!split.members.includes(paidBy) || carried.get(paidBy) === 0n) {
+    target = split.members[0];
+    for (const id of split.members) if (carried.get(id) > carried.get(target)) target = id;
+  }
+  shares.find(share => share.member === target).amount += left;
+  return shares.map(share => share.amount);
+}
+
+test('period: random splits agree with an independent exact calculation and always add up', () => {
+  const random = lcg(11);
+  const day = n => new Date(Date.parse('2026-01-01') + n * 86400000).toISOString().slice(0, 10);
+  for (let i = 0; i < 300; i++) {
+    const n = 2 + Math.floor(random() * 4);
+    const split = random() < 0.5 ? equal(Array.from({ length: n }, (_, k) => k + 1)) : randomPercent(random, n);
+    const length = 1 + Math.floor(random() * 700);
+    const period = { from: day(0), to: day(length - 1) };
+    const stays = {};
+    for (const id of split.members) {
+      const a = Math.floor(random() * (length + 60)) - 30;
+      const b = a + Math.floor(random() * length);
+      stays[id] = { moved_in: random() < 0.3 ? null : day(a), moved_out: random() < 0.3 ? null : day(b) };
+    }
+    const amount = Math.floor(random() * 2000000);
+    const paidBy = 1 + Math.floor(random() * (n + 1));
+    const result = computeShares({ amount, paidBy, split, period, stays });
+    assert.equal(result.ok, true);
+    assert.equal(sum(result.shares), amount, 'the shares add up to the amount');
+    assert.ok(result.shares.every(share => share.amount >= 0 && Number.isInteger(share.amount)));
+    assert.deepEqual(amounts(result), reference(amount, paidBy, split, period, stays), JSON.stringify({ amount, paidBy, split, period, stays }));
+  }
+});
+
+test('period: the largest period and amount stay exact', () => {
+  const period = { from: '2020-01-01', to: '2030-01-07' };
+  const split = { mode: 'percent', members: [1, 2, 3], percent: { 1: 33, 2: 33, 3: 34 } };
+  const stays = { 1: stayed('2022-02-02', '2028-08-08'), 2: stayed('2021-03-03'), 3: stayed(null, '2025-05-05') };
+  const result = computeShares({ amount: MAX_AMOUNT, paidBy: 3, split, period, stays });
+  assert.equal(sum(result.shares), MAX_AMOUNT);
+  assert.deepEqual(amounts(result), reference(MAX_AMOUNT, 3, split, period, stays));
 });

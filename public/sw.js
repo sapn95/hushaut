@@ -17,6 +17,9 @@ const CACHE = `hushaut-${VERSION}`;
 // would never match.
 const BASE = `/static/${encodeURIComponent(VERSION)}/`;
 const OFFLINE = `${BASE}offline.html`;
+// /api/ and /h/<id>/api/. The household's pages need nothing else: a page is
+// always fetched from the network, and /static/ is the same for every household.
+const API = /^\/(h\/[0-9]+\/)?api\//;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([OFFLINE, `${BASE}app.css`])).then(() => self.skipWaiting()));
@@ -52,7 +55,8 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  // The API of a household sits under /h/<id>/api/: personal data, never kept.
+  if (url.origin !== self.location.origin || API.test(url.pathname)) return;
   if (request.mode === 'navigate') {
     // The network always; the offline page only when there is none. A
     // redirect to the Access login passes through as it came.

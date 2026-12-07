@@ -1,7 +1,14 @@
 // The route table and the lookup in it. A route is
-//   { method, path, handler, member, body }
+//   { method, path, handler, scope, admin, founder, body }
 // and nothing else: a key this file does not know stops the start, so no
 // route can carry a flag that switches a rule of the dispatcher off.
+//
+// `scope` is 'household' (the default) or 'person'. A household route is
+// written without its /h/<id> prefix and is reached only under it, by a
+// member of that household; `admin: true` lets in the administrators of the
+// household only. A person route has no household in its path: it is for an
+// address that is signed in, whatever its memberships, and `founder: true`
+// narrows it to the addresses that may start a household.
 //
 // A path is made of literal segments and `:name` segments. A `:name` takes
 // the digits of an id and nothing more. The match is made on the raw path as
@@ -12,7 +19,8 @@
 /** The methods a route may have. HEAD is not one: a GET route answers it. */
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-const KEYS = new Set(['method', 'path', 'handler', 'member', 'body']);
+const KEYS = new Set(['method', 'path', 'handler', 'scope', 'admin', 'founder', 'body']);
+export const SCOPES = ['household', 'person'];
 const LITERAL = /^[A-Za-z0-9._~-]+$/;
 const PARAM = /^:[a-z][A-Za-z0-9]*$/;
 /** What a `:name` segment matches: a whole number from 1, without a leading zero. */
@@ -45,10 +53,15 @@ export function buildTable(routes) {
   const seen = new Set();
   for (const route of routes) {
     for (const key of Object.keys(route)) if (!KEYS.has(key)) throw new Error(`route ${route.method} ${route.path} has an unknown key "${key}"`);
-    const { method, path, handler, member = true, body } = route;
+    const { method, path, handler, scope = 'household', admin = false, founder = false, body } = route;
     if (!METHODS.includes(method)) throw new Error(`route ${path} has an unsupported method ${String(method)}`);
     if (typeof handler !== 'function') throw new Error(`route ${method} ${path} has no handler`);
-    if (typeof member !== 'boolean') throw new Error(`route ${method} ${path}: member must be true or false`);
+    if (!SCOPES.includes(scope)) throw new Error(`route ${method} ${path}: scope must be "household" or "person"`);
+    if (typeof admin !== 'boolean' || typeof founder !== 'boolean') throw new Error(`route ${method} ${path}: admin and founder must be true or false`);
+    // An administrator is somebody of a household, and a founder somebody
+    // without one: a flag of the other scope would never be asked.
+    if (admin && scope !== 'household') throw new Error(`route ${method} ${path}: admin belongs to a household route`);
+    if (founder && scope !== 'person') throw new Error(`route ${method} ${path}: founder belongs to a person route`);
     // A write always carries a JSON object, and a read never carries a body.
     // The default follows the method; saying the other thing is an error.
     const wanted = method === 'GET' ? 'none' : 'json';
@@ -57,11 +70,16 @@ export function buildTable(routes) {
     // server.mjs), so a route there would never run. Worse, a route under /cal/
     // would look as if it were behind the sign-in. It is refused at start.
     if (path === '/healthz' || path.startsWith('/cal/')) throw new Error(`route ${method} ${path} is decided before the dispatcher and must not be in the table`);
+    // The household prefix is the dispatcher's. A route that wrote it out
+    // would be matched twice over, or never.
+    if (path === '/h' || path.startsWith('/h/')) throw new Error(`route ${method} ${path} must be written without the /h/<id> prefix`);
     const segments = compile(path);
-    const shape = `${method} /${segments.map(s => (s.param ? ':' : s.literal)).join('/')}`;
+    // A person route and a household route may share a path (`GET /` is the
+    // choice of household, `GET /h/2/` the overview): they are matched apart.
+    const shape = `${scope} ${method} /${segments.map(s => (s.param ? ':' : s.literal)).join('/')}`;
     if (seen.has(shape)) throw new Error(`route ${method} ${path} is defined twice`);
     seen.add(shape);
-    table.push(Object.freeze({ method, pattern: path, segments, handler, member, body: wanted }));
+    table.push(Object.freeze({ method, pattern: path, segments, handler, scope, admin, founder, body: wanted }));
   }
   return table;
 }
@@ -83,15 +101,16 @@ function read(segments, parts) {
 }
 
 /**
- * Looks `method` and the raw `path` up. Returns `{ route, params }`, or
- * `{ allowed }` with the methods the path does have (a 405), or null (a 404).
- * HEAD takes the GET route.
+ * Looks `method` and the raw `path` up among the routes of `scope`. Returns
+ * `{ route, params }`, or `{ allowed }` with the methods the path does have (a
+ * 405), or null (a 404). HEAD takes the GET route.
  */
-export function lookup(table, method, path) {
+export function lookup(table, method, path, scope = 'household') {
   const parts = path === '/' ? [] : path.slice(1).split('/');
   const wanted = method === 'HEAD' ? 'GET' : method;
   const allowed = new Set();
   for (const route of table) {
+    if (route.scope !== scope) continue;
     const params = read(route.segments, parts);
     if (!params) continue;
     if (route.method === wanted) return { route, params };

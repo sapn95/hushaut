@@ -5,10 +5,13 @@ export default {
   // members
   'error.name_chars': 'The name must contain a letter or a digit, and no direction marks or invisible characters.',
   'error.name_taken': 'A person with this name exists already. Choose another name.',
-  'error.member.claimed': 'This person has a sign-in already. Choose another person or add yourself as new.',
-  'error.member.has_sign_in': 'This person is signed in. They must detach their sign-in first (Profile, This is not me), then they can be removed.',
+  'error.member.has_sign_in': 'An administrator must remove the sign-in first, then this person can be removed.',
   'error.member.email': 'This address is not valid. Sign in with another address.',
   'error.member.has_bookings': 'This person appears in bookings or in the start balance and cannot be removed.',
+  'error.household.name': 'Give the household a name of 1 to 40 characters.',
+  'error.member.role': 'Choose a role: administrator or member.',
+  'error.member.self': 'You cannot do this to yourself. Ask another administrator.',
+  'error.admin.last': 'The household needs at least one active administrator with a sign-in. Make somebody else administrator first.',
   // every write that takes a version
   'error.version.missing': 'The version is missing. Reload the page and try again.',
   'error.version.stale': 'This was changed in the meantime. Reload the page and check the change.',

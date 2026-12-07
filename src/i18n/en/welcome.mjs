@@ -1,18 +1,13 @@
-// The form a person fills in once, on first sign-in.
+// The form a founder fills in to start a household: its name, and who they
+// are in it. Everybody else is invited by an administrator and never sees it.
 export default {
-  'welcome.title': 'Welcome to hushaut',
-  'welcome.intro': 'Tell us who you are. Everyone in the household sees your name and short code.',
+  'welcome.title': 'Start a household',
+  'welcome.intro': 'Name your household and tell us who you are. You will be its administrator.',
+  'welcome.joining': 'Want to join a household that already exists? Do not start a new one. An administrator of that household has to add your sign-in address first.',
+  'welcome.household': 'Name of the household',
   'welcome.name': 'Name',
   'welcome.short': 'Short code',
   'welcome.short_hint': '2 or 3 Latin letters the household knows you by.',
   'welcome.language': 'Language',
-  'welcome.submit': 'Continue',
-  'welcome.pick_title': 'Who are you?',
-  'welcome.pick_intro': 'If your name is in the list, choose it. This sign-in then belongs to you.',
-  'welcome.pick_button': 'I am {name}',
-  'welcome.confirm': 'Are you {name}, short code {short}? This sign-in then belongs to {name}.',
-  'welcome.confirm_yes': 'Yes, I am {name}',
-  'welcome.confirm_back': 'No, go back',
-  'welcome.new_title': 'I am new',
-  'welcome.new_intro': 'You are not in the list? Then add yourself. Everyone in the household sees your name and short code.',
+  'welcome.submit': 'Start household',
 };

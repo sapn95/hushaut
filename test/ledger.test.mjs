@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ValidationError } from '../src/store/errors.mjs';
-import { ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
+import { thrown, withLedger } from './fixtures/ledger.mjs';
 
 const balanceOf = (stores, id) => stores.ledger.balances().find(row => row.member === id).balance;
 const total = rows => rows.reduce((sum, row) => sum + row.balance, 0);
@@ -82,9 +82,9 @@ test('only the carry of the open month and bookings from its first day on count'
   assert.deepEqual(stores.ledger.check(), []);
 }));
 
-test('every member has a balance, active or not, in the order of their ids', () => withLedger(({ stores, db, expense }) => {
+test('every member has a balance, active or not, in the order of their ids', () => withLedger(({ stores, db, ctx, expense }) => {
   expense({ amount: 300, split: { mode: 'equal', members: [1, 2] } });
-  stores.members.add({ name: 'Noah', short: 'NO', language: 'en' }, ctxOf(null));
+  stores.members.add({ name: 'Noah', short: 'NO', language: 'en' }, ctx(1));
   db.run('UPDATE member SET active = 0 WHERE id = 2');
   assert.deepEqual(stores.ledger.balances(), [{ member: 1, balance: 150 }, { member: 2, balance: -150 }, { member: 3, balance: 0 }]);
 }));
@@ -175,12 +175,12 @@ test('monthTotals: total, who paid, and by category, live expenses of that month
   }
 }));
 
-test('monthTotals: categories of the same amount are ordered by name, and a member who left is listed only if they paid', () => withLedger(({ stores, db, expense }) => {
+test('monthTotals: categories of the same amount are ordered by name, and a member who left is listed only if they paid', () => withLedger(({ stores, db, ctx, expense }) => {
   expense({ amount: 100, category: 'other' });
   expense({ amount: 100, category: 'household' });
   expense({ amount: 100, category: 'fixed' }, 1);
   expense({ amount: 400, paid_by: 2 }, 2);
-  stores.members.add({ name: 'Noah', short: 'NO', language: 'en' }, ctxOf(null));
+  stores.members.add({ name: 'Noah', short: 'NO', language: 'en' }, ctx(1));
   db.run('UPDATE member SET active = 0 WHERE id IN (2, 3)');
   const totals = stores.ledger.monthTotals('2026-12');
   assert.deepEqual(totals.byCategory.map(c => c.category), ['groceries', 'fixed', 'household', 'other']);
@@ -255,7 +255,8 @@ test('check finds balances that do not add up, even when the start rows are fine
 }));
 
 test('check says so when the household was never set up', () => withLedger(({ stores, db }) => {
-  db.exec('DROP TRIGGER expense_day_insert');
+  // Only a hand edit can do this, and it needs the keys off.
+  db.exec('PRAGMA foreign_keys = OFF');
   db.run('DELETE FROM household');
   assert.deepEqual(stores.ledger.check(), [{ problem: 'household_missing', id: null }]);
 }));

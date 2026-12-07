@@ -158,6 +158,9 @@ button { cursor: pointer; }
 .heading { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .heading h1 { font-size: 1.625rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1; overflow-wrap: anywhere; }
 .date { font-size: 0.8125rem; color: var(--muted); }
+/* The household's name under the title, for a person with more than one household. The rail carries it from 64rem on. */
+.top-household { font-size: 0.8125rem; color: var(--muted); text-decoration: none; overflow-wrap: anywhere; }
+.top-household:hover { color: var(--ink); }
 
 /* A page below another one: a back link and the title, no avatar. */
 .top-below { justify-content: flex-start; gap: 4px; padding: 10px 9px 4px; }
@@ -340,6 +343,7 @@ main:focus { outline: none; }
   .nav-new .nav-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
 
   .top-avatar { display: none; }
+  .top-household { display: none; }
   .rail-user {
     display: flex;
     align-items: center;
@@ -820,6 +824,20 @@ a.row-link:hover { background: var(--card); color: inherit; }
 /* The short code and the sign-in state side by side, and below each other when the line is too narrow. No dot between them: a wrapped line would start with it. */
 .person-meta { display: flex; flex-wrap: wrap; column-gap: 0.9em; }
 .person .btn { flex: none; }
+
+/* The administration page: a person is a block, not a row. The mark and the name share the first line; the addresses, the form that adds one and the buttons each get a line of their own below, so that nothing has to fit beside a long address. */
+.admin-person { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; column-gap: 12px; row-gap: 10px; padding: 14px 0; }
+.admin-person > .avatar { grid-row: 1; grid-column: 1; }
+.admin-person > .person-main { grid-row: 1; grid-column: 2; align-self: center; }
+.admin-person > :not(.avatar, .person-main) { grid-column: 1 / -1; min-width: 0; }
+.signins { display: flex; flex-direction: column; gap: 2px; }
+.signin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; min-width: 0; font-size: 0.9375rem; }
+.signin-address { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.875rem; }
+.signin .btn { flex: none; }
+.signin-add { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.signin-add .btn { align-self: flex-start; }
+.person-actions { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.person-actions .banner { flex: 1 1 100%; }
 
 /* The links of the "more" page: the note beside a label may be long (the names of every member), so it is cut and the label keeps its room. */
 .menu-row .menu-value { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

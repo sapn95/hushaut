@@ -134,4 +134,156 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'day lies before the open month'); END;
     `,
   },
+  {
+    version: 3,
+    // Households. SQLite cannot drop a UNIQUE or a CHECK (id = 1), so the
+    // three tables that carry them are rebuilt, and dropping a parent table
+    // needs the foreign keys off: `rebuild` tells migrate() to do that around
+    // the transaction. Ids of members, expenses and settlements do not change.
+    rebuild: true,
+    sql: `
+      -- The triggers and indexes of migration 2 name household id 1. Drop them first:
+      -- RENAME refuses a schema that holds a trigger on a table that is gone.
+      DROP TRIGGER expense_day_insert;
+      DROP TRIGGER expense_day_update;
+      DROP TRIGGER settlement_day_insert;
+      DROP TRIGGER settlement_day_update;
+      DROP INDEX expense_day;
+      DROP INDEX settlement_day;
+
+      -- household: no CHECK (id = 1), and a name. 'Home' is what the existing
+      -- household is called until an admin renames it.
+      CREATE TABLE household_new (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+        start_month TEXT NOT NULL CHECK (start_month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+        open_month TEXT NOT NULL CHECK (open_month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]' AND open_month >= start_month),
+        created_at TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO household_new (id, name, start_month, open_month, created_at)
+        SELECT id, 'Home', start_month, open_month, created_at FROM household;
+      -- A database whose members exist but whose household row was never made.
+      INSERT INTO household_new (id, name, start_month, open_month, created_at)
+        SELECT 1, 'Home', strftime('%Y-%m', 'now'), strftime('%Y-%m', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE NOT EXISTS (SELECT 1 FROM household) AND EXISTS (SELECT 1 FROM member);
+      DROP TABLE household;
+      ALTER TABLE household_new RENAME TO household;
+
+      -- member: short code unique per household, a household and a role.
+      -- The role is checked in code (lists grow), like category and way.
+      CREATE TABLE member_new (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        name TEXT NOT NULL,
+        short TEXT NOT NULL,
+        language TEXT NOT NULL CHECK (language IN ('de','en')),
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+        role TEXT NOT NULL DEFAULT 'member',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        UNIQUE (household_id, short)
+      ) STRICT;
+      INSERT INTO member_new (id, household_id, name, short, language, active, role, version, created_at)
+        SELECT id, 1, name, short, language, active, 'member', version, created_at FROM member;
+      DROP TABLE member;
+      ALTER TABLE member_new RENAME TO member;
+      -- An empty household (the row init made on a fresh start) is not kept.
+      DELETE FROM household WHERE NOT EXISTS (SELECT 1 FROM member);
+
+      -- member_email: one address once per household; an id that is never handed
+      -- out again, so a button on a stale page cannot remove a newer address.
+      -- A member may have several addresses (a Google and a GitHub one).
+      CREATE TABLE member_email_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        email TEXT NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        UNIQUE (household_id, email)
+      ) STRICT;
+      INSERT INTO member_email_new (household_id, email, member_id)
+        SELECT 1, email, member_id FROM member_email ORDER BY member_id, email;
+      DROP TABLE member_email;
+      ALTER TABLE member_email_new RENAME TO member_email;
+      CREATE INDEX member_email_address ON member_email(email);
+      CREATE INDEX member_email_member ON member_email(member_id);
+
+      -- The bookings. DEFAULT 1 is the migration's; no REFERENCES because SQLite
+      -- refuses a NOT NULL default on a new foreign key column. The triggers below
+      -- hold the line: a write that forgets the household lands in household 1 with
+      -- a member of another one, and is refused.
+      ALTER TABLE expense ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE settlement ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE carry ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE op ADD COLUMN household_id INTEGER NOT NULL DEFAULT 1;
+      CREATE INDEX expense_household_day ON expense(household_id, day);
+      CREATE INDEX settlement_household_day ON settlement(household_id, day);
+      CREATE INDEX op_household ON op(household_id, id);
+
+      -- The first household's admin: the member with the lowest id who has a
+      -- sign-in and is active. A database where nobody has one gets no admin; the
+      -- app cannot make that state, only a hand edit can.
+      UPDATE member SET role = 'admin'
+       WHERE id = (SELECT MIN(m.id) FROM member m
+                    WHERE m.active = 1 AND EXISTS (SELECT 1 FROM member_email e WHERE e.member_id = m.id));
+
+      -- The day lock, now per household.
+      CREATE TRIGGER expense_day_insert BEFORE INSERT ON expense
+      WHEN NEW.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'day lies before the open month'); END;
+      CREATE TRIGGER expense_day_update BEFORE UPDATE ON expense
+      WHEN NEW.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+        OR OLD.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'day lies before the open month'); END;
+      CREATE TRIGGER settlement_day_insert BEFORE INSERT ON settlement
+      WHEN NEW.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'day lies before the open month'); END;
+      CREATE TRIGGER settlement_day_update BEFORE UPDATE ON settlement
+      WHEN NEW.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+        OR OLD.day < (SELECT open_month || '-01' FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'day lies before the open month'); END;
+
+      -- No row points across households. IS NOT so that a missing member (NULL)
+      -- counts as different. A row never changes its household.
+      CREATE TRIGGER member_has_household BEFORE INSERT ON member
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'member needs a household'); END;
+      CREATE TRIGGER member_household_fixed BEFORE UPDATE OF household_id ON member
+      WHEN NEW.household_id <> OLD.household_id
+      BEGIN SELECT RAISE(ABORT, 'a member stays in its household'); END;
+
+      CREATE TRIGGER member_email_household_insert BEFORE INSERT ON member_email
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'sign-in is for a member of another household'); END;
+      CREATE TRIGGER member_email_household_update BEFORE UPDATE OF household_id, member_id ON member_email
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'sign-in is for a member of another household'); END;
+
+      CREATE TRIGGER expense_household_insert BEFORE INSERT ON expense
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.paid_by)
+      BEGIN SELECT RAISE(ABORT, 'payer is in another household'); END;
+      CREATE TRIGGER expense_household_update BEFORE UPDATE ON expense
+      WHEN NEW.household_id <> OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.paid_by)
+      BEGIN SELECT RAISE(ABORT, 'payer is in another household'); END;
+
+      CREATE TRIGGER share_household BEFORE INSERT ON share
+      WHEN (SELECT household_id FROM member WHERE id = NEW.member_id)
+           IS NOT (SELECT household_id FROM expense WHERE id = NEW.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'share is for a member of another household'); END;
+
+      CREATE TRIGGER settlement_household_insert BEFORE INSERT ON settlement
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.from_member)
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.to_member)
+      BEGIN SELECT RAISE(ABORT, 'settlement crosses households'); END;
+      CREATE TRIGGER settlement_household_update BEFORE UPDATE ON settlement
+      WHEN NEW.household_id <> OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.from_member)
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.to_member)
+      BEGIN SELECT RAISE(ABORT, 'settlement crosses households'); END;
+
+      CREATE TRIGGER carry_household_insert BEFORE INSERT ON carry
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'carry is for a member of another household'); END;
+    `,
+  },
 ];

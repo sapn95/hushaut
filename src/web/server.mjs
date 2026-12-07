@@ -1,8 +1,13 @@
 // The public server, the one behind the tunnel. Every route needs a valid
-// Cloudflare Access token for an address on the allow list, except two:
-// /healthz, for the probes, and /cal/, because Google Calendar and Outlook
-// cannot sign in. Under /cal/ the app is its own gatekeeper (see calendar()).
+// Cloudflare Access token, except two: /healthz, for the probes, and /cal/,
+// because Google Calendar and Outlook cannot sign in. Under /cal/ the app is
+// its own gatekeeper (see calendar()).
 //
+// A valid token is not yet a way in. The address needs an active membership
+// in a household, or it must be a founder (ALLOWED_EMAILS), who may start
+// one. A household's pages and API live under /h/<id>/ and are answered only
+// to a member of that household: for anybody else it does not exist (404).
+
 // Everything else goes through one dispatcher (handle()), in a fixed order,
 // and the rules for a request that changes something are part of that order,
 // not of a route: no route can opt out of them. ADR 7 has the reasons.
@@ -12,7 +17,8 @@ import { join } from 'node:path';
 import { DEV_EMAIL } from '../config.mjs';
 import { pickLanguage, t } from '../i18n/index.mjs';
 import { testFeed } from '../cal/testfeed.mjs';
-import { isAnswer } from './answers.mjs';
+import { isAnswer, redirect } from './answers.mjs';
+import { HINT_COOKIE, chosen, hintFrom, landing } from './choice.mjs';
 import { iconPng } from './icon.mjs';
 import { manifest } from './manifest.mjs';
 import { navFor } from './nav.mjs';
@@ -38,6 +44,16 @@ const shownPath = path => (/^\/cal(?:\/|%2f|%5c)/i.test(path) ? '(a calendar pat
 /** A request target is an absolute path: no host, no backslash (some parsers read it as a slash), no controls. */
 const SAFE_PATH = /^\/[\u0021-\u005b\u005d-\u007e\u0080-\uffff]*$/;
 
+/**
+ * The household in a path, on the raw path: `/h/<id>` and what follows. A
+ * leading zero or an escape (`/h/03/`, `/h/%33/`) does not match and falls to
+ * the routes without a household, which have no such path (404).
+ */
+const HOUSEHOLD_PATH = /^\/h\/([1-9][0-9]{0,14})(\/.*)?$/;
+
+/** Whether the path asks for the API: /api/..., or /h/<id>/api/... inside a household. The answer to a failure is JSON then. */
+const isApi = path => (HOUSEHOLD_PATH.exec(path)?.[2] ?? path).startsWith('/api/');
+
 /** What a failed request says, by status: the JSON text and the kind of error page. */
 const FAILURES = {
   // A refused body is always an answer to an API call, so it has no page.
@@ -45,6 +61,8 @@ const FAILURES = {
   403: { key: 'error.forbidden', kind: 'forbidden' },
   404: { key: 'error.not_found', kind: 'not_found' },
   405: { key: 'error.method', kind: 'method' },
+  // An old tab of 0.2 writing to a path that moved under /h/<id>/.
+  410: { key: 'error.updated', kind: null },
   413: { key: 'error.too_large', kind: null },
   415: { key: 'error.media_type', kind: null },
   500: { key: 'error.server', kind: 'server' },
@@ -72,10 +90,10 @@ function send(res, status, type, body, extra = {}) {
 }
 
 /** Writes what a handler returned (see answers.mjs). Anything else is a bug in the handler. */
-function deliver(res, answer) {
+function deliver(res, answer, extra = {}) {
   if (!isAnswer(answer)) throw new TypeError('a handler must return page(), json(), redirect() or download()');
   switch (answer.kind) {
-    case 'page': return send(res, answer.status, 'text/html', answer.html);
+    case 'page': return send(res, answer.status, 'text/html', answer.html, extra);
     case 'json': return send(res, answer.status, 'application/json', JSON.stringify(answer.value));
     case 'redirect': return send(res, answer.status, 'text/plain', '', { location: answer.location });
     default: return send(res, 200, answer.type, answer.body, { 'content-disposition': `attachment; filename="${answer.name}"` });
@@ -124,17 +142,23 @@ function readJson(req) {
 
 /**
  * Builds the request handler. `deps`: verify (the Access verifier, or null
- * for AUTH_MODE=none), stores (the stores, `{ members }` and what else the
- * routes need), allowedOrigin (PUBLIC_ORIGIN for the same-origin check),
- * version, timeZone (for showing dates and for the test calendar), log, now,
- * and routes (the route list, the one of routes/ by default; a test may pass
- * its own).
+ * for AUTH_MODE=none), stores (what createStores made: `access`, which looks
+ * across households, and `forHousehold(id)`, which binds the stores a handler
+ * gets), founders (the addresses that may start a household), allowedOrigin
+ * (PUBLIC_ORIGIN for the same-origin check, and for the Secure flag of the
+ * hint cookie), version, timeZone (for showing dates and for the test
+ * calendar), log, now, and routes (the route list, the one of routes/ by
+ * default; a test may pass its own).
  */
 export function createApp(deps) {
   const { verify, stores, allowedOrigin, version, timeZone, log = console.log, now = () => new Date(), routes = ROUTES } = deps;
+  const founders = new Set([...(deps.founders ?? [])].map(address => String(address).trim().toLowerCase()));
   const table = buildTable(routes);
-  // The navigation shows an item only for a page that exists.
-  const nav = navFor(table.filter(route => route.method === 'GET').map(route => route.pattern));
+  // The navigation shows an item only for a page that exists in a household.
+  const nav = navFor(table.filter(route => route.method === 'GET' && route.scope === 'household').map(route => route.pattern));
+  // The hint cookie says which household the person looked at last. It is a
+  // hint and holds no address and no name; HttpOnly because no script reads it.
+  const hintCookie = id => `${HINT_COOKIE}=${id}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${allowedOrigin?.startsWith('https:') ? '; Secure' : ''}`;
   const files = listPublic(PUBLIC);
   /** Names under /static/ that are made in code, not read from public/. */
   const generated = name => (name.startsWith('icons/') && iconPng(name.slice('icons/'.length)) !== null) || name === 'offline.html';
@@ -206,8 +230,10 @@ export function createApp(deps) {
   }
 
   /** The 403, 404, 405 and 500 answers: JSON under /api/, a page elsewhere. */
-  function fail(res, { status, api, language, key, extra, frame }) {
-    const { key: defaultKey, kind } = FAILURES[status];
+  function fail(res, { status, api, language, key, extra, frame, as }) {
+    const { key: defaultKey, kind: defaultKind } = FAILURES[status];
+    // `as` names a more exact page for the same status (a member on an administrators' page).
+    const kind = as ?? defaultKind;
     if (api || !kind) return send(res, status, 'application/json', JSON.stringify({ error: t(language, key ?? defaultKey) }), extra);
     return send(res, status, 'text/html', errorPage({ language, version, kind, ...frame }), extra);
   }
@@ -225,33 +251,31 @@ export function createApp(deps) {
     return send(res, mapped.status, 'application/json', JSON.stringify(body));
   }
 
-  /** Runs one request that has passed the sign-in check. `at` carries what the log needs if it fails. */
-  async function dispatch(req, res, who, path, query, at) {
+  /**
+   * Runs one request that has passed the sign-in check. `target` is the raw
+   * request target (path and query), `at` carries what the log needs if it
+   * fails.
+   */
+  async function dispatch(req, res, who, path, query, target, at) {
     const accept = pickLanguage(req.headers['accept-language']);
-    const api = path.startsWith('/api/');
+    const prefix = HOUSEHOLD_PATH.exec(path);
+    // What the route table is asked: the path without the household.
+    const rest = prefix ? prefix[2] ?? '/' : path;
+    const api = isApi(path);
+    const founder = founders.has(who.email);
+    /** Who is asking and for which household, once the path has named one and the address has a place in it. */
+    let inside = null;
     let found;
-    /** The member behind the address, looked up once and only when something needs it. */
-    const member = () => {
-      if (found === undefined) found = { value: stores.members.findByEmail(who.email) ?? null };
-      return found.value;
+    /** The households this address belongs to, looked up once. */
+    const memberships = () => {
+      if (found === undefined) found = stores.access.memberships(who.email);
+      return found;
     };
-    /** The language of the person, or the browser's when there is no person or the lookup fails: an error page must not depend on the database. */
-    const languageForFailure = () => {
-      try { return member()?.language ?? accept; } catch { return accept; }
-    };
-    /**
-     * A member who mistypes a path keeps the navigation: the error page sits
-     * in the app frame for them. Anybody else, and a member who was set
-     * inactive, gets the bare page. Like the language, it must not depend on
-     * the database answering.
-     */
-    const frameForFailure = () => {
-      try {
-        const person = member();
-        return person && person.active !== 0 ? { member: person, nav } : undefined;
-      } catch { return undefined; }
-    };
-    const refuse = (status, key, extra) => fail(res, { status, api, language: languageForFailure(), key, extra, frame: frameForFailure() });
+    /** The language of the person in this household, or the browser's: an error page must not depend on the database. */
+    const languageForFailure = () => inside?.member.language ?? accept;
+    /** A member who mistypes a path keeps the navigation: the error page sits in the frame for them. Anybody else gets the bare page. */
+    const frameForFailure = () => (inside ? { member: inside.member, nav: inside.nav } : undefined);
+    const refuse = (status, key, extra, as) => fail(res, { status, api, language: languageForFailure(), key, extra, frame: frameForFailure(), as });
     // The 500 answer is made outside this function and needs the same language.
     at.language = languageForFailure;
 
@@ -280,20 +304,59 @@ export function createApp(deps) {
     const reads = req.method === 'GET' || req.method === 'HEAD';
     if (!reads && !sameOrigin(req)) return refuse(403, 'error.cross_site');
 
-    // 4. The route.
-    const hit = lookup(table, req.method, path);
+    // 3b. A valid token is not a way in. An address with no household and no
+    // right to start one gets the 403 page, and the log line says why without
+    // the address. A path that names a household is left to step 4: there that
+    // address is a stranger like any other, and gets the 404 of a household
+    // that does not exist.
+    const mine = memberships();
+    if (!prefix && !mine.length && !founder) {
+      log(`refused ${req.method} ${shownPath(path)}: no household`);
+      return refuse(403);
+    }
+
+    // 4. The route. A path with a household is answered to a member of that
+    // household, and for anybody else that household does not exist.
+    let hit;
+    let base = '';
+    if (prefix) {
+      const id = Number(prefix[1]);
+      const membership = stores.access.membership(who.email, id);
+      if (!membership) return refuse(404);
+      base = `/h/${id}`;
+      inside = { member: membership.member, household: membership.household, nav: { ...nav, base, household: membership.household, memberships: mine } };
+      hit = lookup(table, req.method, rest, 'household');
+    } else {
+      hit = lookup(table, req.method, path, 'person');
+      if (!hit) {
+        // A household page asked for without its prefix: an old bookmark, or
+        // the installed app's own address. A GET is sent to the household the
+        // person belongs in; anything else has no such route.
+        const old = reads && !api ? lookup(table, req.method, path, 'household') : null;
+        if (!old?.route) {
+          // A write to a path that only exists under /h/<id>/ comes from a tab
+          // of 0.2 that was open during the upgrade. It is refused with a text
+          // that says so, and never redirected: a redirect would let a stale
+          // tab write into a household chosen by cookie.
+          if (!reads && lookup(table, req.method, path, 'household')?.route) return refuse(410);
+          return refuse(404);
+        }
+        const hint = hintFrom(req.headers.cookie);
+        const id = chosen(mine, hint);
+        // The query goes along as it came. Node's parser has refused a target with a control or non-ASCII byte before this point, so the Location header holds plain text.
+        const carried = target.indexOf('?') < 0 ? '' : target.slice(target.indexOf('?'));
+        return deliver(res, redirect(id === null ? landing({ memberships: mine, hint, founder }) : `/h/${id}${path}${carried}`));
+      }
+    }
     if (!hit) return refuse(404);
     if (hit.allowed) return refuse(405, undefined, { allow: hit.allowed.join(', ') });
     const { route, params } = hit;
     at.pattern = route.pattern;
 
-    // 5. The member. A person who was set inactive may do nothing at all.
-    const me = member();
-    if (me && me.active === 0) return refuse(403);
-    if (!me && route.member) {
-      // A page sends a stranger to the form; the API says no.
-      return reads && !api ? send(res, 303, 'text/plain', '', { location: '/welcome' }) : refuse(403);
-    }
+    // 5. Who may use the route. An administrator's route is for the
+    // administrators of this household; a founder's route is for a founder.
+    if (route.admin && inside.member.role !== 'admin') return refuse(403, undefined, undefined, 'admin_only');
+    if (route.founder && !founder) return refuse(403);
 
     // 6. The body.
     let body = null;
@@ -303,15 +366,25 @@ export function createApp(deps) {
       body = read.value;
     }
 
-    // 7. The handler. A store error is an answer; anything else is a bug.
-    const language = me?.language ?? accept;
-    const context = { req, member: me, email: who.email, language, params, query, body, stores, now: now(), version, timeZone, t: (key, values) => t(language, key, values), nav };
+    // 7. The handler. A store error is an answer; anything else is a bug. A
+    // household handler gets the bound stores and never the address: only a
+    // handler of a route without a household can read it.
+    const language = languageForFailure();
+    const common = { req, language, params, query, body, now: now(), version, timeZone, t: (key, values) => t(language, key, values) };
+    const context = inside
+      ? { ...common, member: inside.member, household: inside.household, base, memberships: mine, stores: stores.forHousehold(inside.household.id), nav: inside.nav }
+      : { ...common, email: who.email, founder, memberships: mine, hint: hintFrom(req.headers.cookie), stores, nav };
     try {
-      return deliver(res, await route.handler(context));
+      const answer = await route.handler(context);
+      // A page of a household that was shown is the one to come back to.
+      // Only a page read with GET sets it: an API answer or a redirect says
+      // nothing about where the person was.
+      const cookie = inside && req.method === 'GET' && isAnswer(answer) && answer.kind === 'page' && answer.status === 200;
+      return deliver(res, answer, cookie ? { 'set-cookie': hintCookie(inside.household.id) } : {});
     } catch (err) {
       const mapped = mapStoreError(err);
       if (!mapped) throw err;
-      return answerStoreError(res, mapped, { api, language, asPage: reads && !api, frame: me ? { member: me, nav } : undefined });
+      return answerStoreError(res, mapped, { api, language, asPage: reads && !api, frame: frameForFailure() });
     }
   }
 
@@ -331,16 +404,16 @@ export function createApp(deps) {
           // Method, path without the query, and the reason: enough to find the
           // cause, and no address and no token.
           log(`refused ${req.method} ${shownPath(path)}: ${who.reason}`);
-          return fail(res, { status: 403, api: path.startsWith('/api/'), language: pickLanguage(req.headers['accept-language']) });
+          return fail(res, { status: 403, api: isApi(path), language: pickLanguage(req.headers['accept-language']) });
         }
-        await dispatch(req, res, who, path, new URLSearchParams(at < 0 ? '' : target.slice(at + 1)), where);
+        await dispatch(req, res, who, path, new URLSearchParams(at < 0 ? '' : target.slice(at + 1)), target, where);
       } catch (err) {
         // The route pattern and the class of the error, and never its
         // message: a message can quote what a person typed.
         log(`error on ${req.method} ${where.pattern ?? '(no route)'}: ${className(err)}`);
         if (!res.headersSent) {
           // The person's own language when a member was found, like every other failure answer.
-          fail(res, { status: 500, api: path.startsWith('/api/'), language: where.language?.() ?? pickLanguage(req.headers['accept-language']) });
+          fail(res, { status: 500, api: isApi(path), language: where.language?.() ?? pickLanguage(req.headers['accept-language']) });
         }
       }
     },
