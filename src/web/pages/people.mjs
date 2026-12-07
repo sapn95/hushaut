@@ -2,7 +2,7 @@
 // All four are pages below "more": a back link, no date, the same frame.
 import { formatAmount } from '../../../public/lib/money.js';
 import { t } from '../../i18n/index.mjs';
-import { appPage, esc } from './layout.mjs';
+import { appPage, avatarFace, esc } from './layout.mjs';
 import { bannerSlot, banner, button, card, field, formAttrs, leader, peoplePath } from './parts.mjs';
 
 /** The frame of a page below "more". */
@@ -32,7 +32,7 @@ export function membersPage({ member, language, version, nav, members, base = ''
     const mine = m.id === member.id;
     const status = m.addresses > 0 ? text('members.signed_in') : text('members.not_signed_in');
     return `<li class="person">
-<span class="avatar" aria-hidden="true">${esc(m.short)}</span>
+<span class="avatar" aria-hidden="true">${avatarFace({ member: m, language, base })}</span>
 <span class="person-main"><span class="person-name">${esc(m.name)}${mine ? ` <span class="person-you">(${esc(text('members.you'))})</span>` : ''}</span><span class="person-meta"><span>${esc(text('members.short_label', { short: m.short }))}</span><span>${esc(status)}</span></span></span>
 </li>`;
   }).join('\n');
@@ -51,8 +51,33 @@ export function membersPage({ member, language, version, nav, members, base = ''
   });
 }
 
-/** The profile of the person looking: their details. `saved` shows the notice after a save. */
-export function profilePage({ member, language, version, nav, saved = false }) {
+/**
+ * The card for the person's own picture: what they have now, the file field,
+ * the preview the script draws on a canvas (a blob: address would need
+ * `img-src blob:`, which the policy does not allow) and the buttons. The
+ * browser scales the file to 256 pixels before it is sent (public/picture.js).
+ */
+function pictureCard({ member, language, base }) {
+  const text = key => t(language, key);
+  const has = Boolean(member.picture);
+  const remove = has ? `\n${button({ label: text('picture.remove'), kind: 'danger', id: 'picture-remove' })}` : '';
+  return card({
+    title: text('picture.title'),
+    body: `<div class="picture-now"><span class="avatar avatar-large">${avatarFace({ member, language, base })}</span><p class="hint">${esc(text(has ? 'picture.have' : 'picture.none'))}</p></div>
+<form id="picture-form"${attrsFor(language, { 'msg-unreadable': 'picture.unreadable', 'msg-choose': 'error.picture.empty', 'msg-big': 'error.picture.size' })}>
+${field({ id: 'picture-file', name: 'file', label: text('picture.file'), type: 'file', hint: text('picture.intro'), extra: { accept: 'image/jpeg,image/png,image/webp' } })}
+<div class="picture-preview" id="picture-preview" hidden>
+<p class="eyebrow">${esc(text('picture.preview'))}</p>
+<canvas id="picture-canvas" class="picture-canvas" width="256" height="256" role="img" aria-label="${esc(text('picture.preview'))}"></canvas>
+</div>
+${bannerSlot()}
+${button({ label: text('picture.save'), type: 'submit' })}${remove}
+</form>`,
+  });
+}
+
+/** The profile of the person looking: their details and their picture. `saved` shows the notice after a save. */
+export function profilePage({ member, language, version, nav, saved = false, base = '' }) {
   const text = (key, values) => t(language, key, values);
   const form = card({
     title: text('profile.form_title'),
@@ -68,8 +93,8 @@ ${button({ label: text('profile.save'), type: 'submit' })}
   return below({
     member, language, version, nav,
     title: text('profile.title'),
-    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n</div>`,
-    script: 'profile.js',
+    body: `${notice}<div class="page-cols">\n<div class="col">\n${form}\n</div>\n<div class="col">\n${pictureCard({ member, language, base })}\n</div>\n</div>`,
+    script: ['profile.js', 'picture.js'],
   });
 }
 

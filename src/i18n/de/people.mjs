@@ -46,7 +46,7 @@ export default {
 
   'privacy.title': 'Datenschutz',
   'privacy.stored_title': 'Was gespeichert wird',
-  'privacy.stored': 'Name, Kürzel und Sprache jeder Person, die Adresse ihrer Anmeldung sowie alle Buchungen und ihr Verlauf: wer was wann eingetragen oder geändert hat.',
+  'privacy.stored': 'Name, Kürzel und Sprache jeder Person, auf Wunsch ihr Bild, die Adresse ihrer Anmeldung sowie alle Buchungen und ihr Verlauf: wer was wann eingetragen oder geändert hat.',
   'privacy.who_title': 'Wer es sieht',
   'privacy.who': 'Alle Mitglieder sehen Name, Kürzel, Buchungen und Verlauf. Die Adressen der Anmeldungen sieht nur, wer in diesem Haushalt Administrator ist, und nur auf der Verwaltungsseite. Wer den Server betreibt, kann die Datenbank lesen.',
   'privacy.where_title': 'Wo es liegt',

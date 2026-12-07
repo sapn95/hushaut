@@ -28,7 +28,7 @@ test('createHousehold makes the household, its administrator, the address and tw
     { id: 1, name: 'Example_Home', start_month: '2026-12', open_month: '2026-12', created_at: NOW.toISOString() },
   ]);
   const bound = root.forHousehold(1);
-  assert.deepEqual(bound.members.list(), [{ id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, role: 'admin', version: 1, addresses: 1, moved_in: null, moved_out: null }]);
+  assert.deepEqual(bound.members.list(), [{ id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, role: 'admin', version: 1, addresses: 1, moved_in: null, moved_out: null, picture: null }]);
   assert.equal(bound.members.findByEmail('luca@example.com').role, 'admin');
   const ops = db.all('SELECT household_id, member_id, entity, entity_id, action, before, after FROM op ORDER BY id');
   assert.deepEqual(ops.map(op => [op.household_id, op.member_id, op.entity, op.entity_id, op.action, op.before]), [
@@ -94,7 +94,7 @@ test('membership is the member and the household of one id, or undefined for non
   root.access.createHousehold(founder(), NOW);
   const found = root.access.membership('Luca@example.com', 1);
   assert.deepEqual(found, {
-    member: { id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, version: 1, role: 'admin' },
+    member: { id: 1, name: 'Luca', short: 'LU', language: 'de', active: 1, version: 1, role: 'admin', picture: null },
     household: { id: 1, name: 'Example_Home' },
   });
   assert.doesNotMatch(JSON.stringify(found), /@/);
@@ -111,6 +111,6 @@ test('forHousehold: an id that is no household is NotFoundError, the same for ev
   for (const err of answers) assert.equal(err?.constructor.name, 'NotFoundError');
   assert.equal(root.forHousehold(1), root.forHousehold(1));
   assert.equal(root.forHousehold(1).id, 1);
-  assert.deepEqual(Object.keys(root.forHousehold(1)), ['id', 'members', 'household', 'expenses', 'settlements', 'repeating', 'ledger', 'events', 'feeds', 'exporter']);
+  assert.deepEqual(Object.keys(root.forHousehold(1)), ['id', 'members', 'pictures', 'household', 'expenses', 'settlements', 'repeating', 'ledger', 'events', 'feeds', 'exporter']);
   assert.deepEqual(Object.keys(root), ['access', 'feeds', 'householdIds', 'forHousehold', 'catchUp']);
 }));

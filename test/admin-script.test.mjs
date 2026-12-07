@@ -25,6 +25,7 @@ function page({ answer = () => ({ status: 200, data: {} }) } = {}) {
   const deactivate = named([], {}, { deactivate: '2', version: '4' });
   const remove = named([], {}, { remove: '3' });
   const signin = named([], {}, { signin: '12' });
+  const picture = named([], {}, { picture: '2' });
   const row = named([], {}, { person: '2', version: '4', msgStale: 'Stale.' });
   const toRole = control({ dataset: { role: 'admin' } });
   const toActive = control({ dataset: { active: 'true' } });
@@ -34,7 +35,7 @@ function page({ answer = () => ({ status: 200, data: {} }) } = {}) {
   const lists = {
     '[data-open]': [], '[data-close]': [],
     'form[data-attach]': [attach.form], 'form[data-edit]': [edit.form], 'form[data-deactivate]': [deactivate.form],
-    'form[data-remove]': [remove.form], 'form[data-signin]': [signin.form], 'form[data-person]': [row.form],
+    'form[data-remove]': [remove.form], 'form[data-signin]': [signin.form], 'form[data-picture]': [picture.form], 'form[data-person]': [row.form],
   };
   const document = {
     getElementById: id => ids[id] ?? household.document.getElementById(id) ?? invite.document.getElementById(id) ?? null,
@@ -48,7 +49,7 @@ function page({ answer = () => ({ status: 200, data: {} }) } = {}) {
     await settle();
     return prevented;
   };
-  return { sent, went, fire, calls, household, invite, attach, edit, deactivate, remove, signin, row, toRole, toActive, document };
+  return { sent, went, fire, calls, household, invite, attach, edit, deactivate, remove, signin, picture, row, toRole, toActive, document };
 }
 
 test('the household form sends the name and goes back to the page with the notice', async () => {
@@ -150,4 +151,15 @@ test('a role button that names another role is sent nowhere', async () => {
 test('the script never reads an address from the page: it has no way to find the text of a row', () => {
   const text = readFileSync(new URL('../public/admin.js', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /signin-address|textContent|innerText|innerHTML/);
+});
+
+test('removing a picture is a DELETE of that member\'s picture, and a made-up id sends nothing', async () => {
+  const p = page();
+  await p.fire(p.picture.form);
+  assert.deepEqual(plain(p.sent), [{ method: 'DELETE', path: '/api/members/2/picture', body: {} }]);
+  assert.deepEqual(p.went, ['/more/admin?saved=1']);
+  const bad = page();
+  bad.picture.form.dataset.picture = '2/../x';
+  await bad.fire(bad.picture.form);
+  assert.deepEqual(bad.sent, []);
 });

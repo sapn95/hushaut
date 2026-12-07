@@ -526,4 +526,57 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'booking and repeating entry do not fit'); END;
     `,
   },
+  {
+    version: 6,
+    // Rent paid in advance, a weekend rule and pictures (0.6.0). A repeating expense may say
+    // which time each booking is for: its own calendar month ('same') or the
+    // one after ('next'). NULL is what 0.5.0 did, a booking without a period,
+    // so no existing row changes and the balance stays. The column holds
+    // expenses only, which a CHECK of an added column cannot see, so a trigger
+    // says it.
+    //
+    // A weekend rule: what an entry does when its due day is a Saturday or a
+    // Sunday. 'on' is what every entry did, so the default moves nothing. The
+    // booking is still keyed by the nominal due day (due_day), whatever the
+    // rule says, so a rule changed later cannot book a due day twice.
+    //
+    // A member's picture is a table of its own, so that the member rows that
+    // every page reads stay small. The bytes are what the browser sent after
+    // it scaled them to 256 pixels, at most 100 KiB: the store refuses more.
+    // The type is one of the three the program sniffs from the magic bytes,
+    // never what the browser declared. `etag` is a digest of the bytes, which
+    // a page puts in the picture's address so that a new picture shows at once.
+    sql: `
+      ALTER TABLE repeating ADD COLUMN period_of TEXT CHECK (period_of IS NULL OR period_of IN ('same', 'next'));
+      ALTER TABLE repeating ADD COLUMN weekend TEXT NOT NULL DEFAULT 'on' CHECK (weekend IN ('on', 'before', 'after'));
+      CREATE TRIGGER repeating_period_of_insert BEFORE INSERT ON repeating
+      WHEN NEW.period_of IS NOT NULL AND NEW.kind <> 'expense'
+      BEGIN SELECT RAISE(ABORT, 'only an expense has a period'); END;
+      CREATE TRIGGER repeating_period_of_update BEFORE UPDATE OF period_of, kind ON repeating
+      WHEN NEW.period_of IS NOT NULL AND NEW.kind <> 'expense'
+      BEGIN SELECT RAISE(ABORT, 'only an expense has a period'); END;
+
+      CREATE TABLE member_picture (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        type TEXT NOT NULL CHECK (type IN ('image/jpeg', 'image/png', 'image/webp')),
+        bytes BLOB NOT NULL CHECK (length(bytes) BETWEEN 12 AND 102400),
+        etag TEXT NOT NULL CHECK (length(etag) = 16),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (household_id, member_id)
+      ) STRICT;
+      -- A member has one picture, whichever household the row claims.
+      CREATE UNIQUE INDEX member_picture_member ON member_picture(member_id);
+
+      -- No row points across households. IS NOT so that a missing member
+      -- (NULL) counts as different.
+      CREATE TRIGGER member_picture_household_insert BEFORE INSERT ON member_picture
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
+      CREATE TRIGGER member_picture_household_update BEFORE UPDATE OF household_id, member_id ON member_picture
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'picture is for a member of another household'); END;
+    `,
+  },
 ];

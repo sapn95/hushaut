@@ -30,7 +30,7 @@ export default [
       sourceType: 'module',
       globals: {
         document: 'readonly', location: 'readonly', window: 'readonly', fetch: 'readonly', navigator: 'readonly', caches: 'readonly',
-        AbortController: 'readonly', crypto: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
+        AbortController: 'readonly', crypto: 'readonly', btoa: 'readonly', createImageBitmap: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
       },
     },
   },
@@ -49,7 +49,7 @@ export default [
     // import from node:. The globals of the blocks above are switched off here
     // and not left to no-undef alone, because the block for public/ scripts
     // hands out the DOM names. Intl and the language's own objects stay.
-    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js', 'public/lib/repeat.js'],
+    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js', 'public/lib/repeat.js', 'public/lib/subscribe.js'],
     languageOptions: {
       globals: Object.fromEntries([
         'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'structuredClone',

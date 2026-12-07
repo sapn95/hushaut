@@ -30,6 +30,7 @@ const PERIOD_TEXTS = {
   msgRepeatLastDay: 'Last day.',
   msgRepeatDayOfMonth: 'Day of month.',
   msgRepeatInterval: 'Interval.',
+  msgRepeatWeekend: 'Weekend.',
 };
 
 /**
@@ -40,11 +41,11 @@ const PERIOD_TEXTS = {
 function formWorld({ base = '', globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer = 1, mode = 'equal', answer = () => ({ status: 201, json: async () => ({ day: '2026-12-04' }) }), dataset = {}, values = {}, period = false, repeating = false } = {}) {
   // A page with the period group has its fields and the fieldset that carries the refusal; a repeating one has a schedule where a booking has a day.
   const names = repeating
-    ? ['amount', 'purpose', 'category', 'paid_by', 'first_day', 'last_day', 'day_of_month', 'interval_months']
+    ? ['amount', 'purpose', 'category', 'paid_by', 'first_day', 'last_day', 'day_of_month', 'interval_months', 'weekend', 'period_of']
     : ['amount', 'purpose', 'day', 'category', 'paid_by', ...(period ? ['period', 'period_from', 'period_to'] : [])];
   const page = fakeForm({
     names,
-    values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), first_day: '2026-12-01', last_day: '', day_of_month: '', interval_months: '1', period_from: '', period_to: '', ...values },
+    values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), first_day: '2026-12-01', last_day: '', day_of_month: '', interval_months: '1', weekend: 'on', period_of: '', period_from: '', period_to: '', ...values },
     dataset: {
       members: members.map(m => m[0]).join(','), viewer: String(viewer), ...TEXTS, ...PERIOD_TEXTS, lang: 'de', ...(repeating ? { repeating: 'expense' } : {}), ...dataset,
     },
@@ -54,7 +55,7 @@ function formWorld({ base = '', globals = {}, members = [[1, 'Luca'], [2, 'Mara'
     Object.assign(extra, {
       'period-on': element({ checked: false, disabled: false }),
       'period-fields': element({ hidden: true }),
-      'period-fixed-off': element({ hidden: true }),
+      'period-fixed-hint': element({ hidden: true }),
       'period-months': element({ hidden: true }),
       'period-months-list': element(),
     });
@@ -633,20 +634,22 @@ test('a period that cannot be used says why and the preview waits; two empty day
   assert.equal(w.byId('period').attributes['aria-invalid'], 'true');
 });
 
-test('a fixed split has no period: the box is off, the note shows, and nothing is sent for it', async () => {
+test('a fixed split may have a period: the box stays on, the note says what it means, the amounts are sent with the period and no days are shown', async () => {
   const w = formWorld({ ...INTERNET, members: [[1, 'Luca'], [2, 'Mara']] });
   typePeriod(w, '2026-04-05', '2027-04-04');
   w.byId('mode-fixed').listeners.click();
-  assert.equal(w.byId('period-on').disabled, true);
-  assert.equal(w.byId('period-fixed-off').hidden, false);
-  assert.equal(w.byId('period-fields').hidden, true);
+  assert.equal(w.byId('period-on').disabled, false);
+  assert.equal(w.byId('period-fixed-hint').hidden, false, 'the note says that the amounts are for the whole period');
+  assert.equal(w.byId('period-fields').hidden, false);
   w.type('fixed-1', '100.00');
   await w.submit();
-  assert.equal(w.body().period, null);
-  assert.equal(w.byId('days-1').hidden, true);
+  assert.deepEqual(plain(w.body().period), { from: '2026-04-05', to: '2027-04-04' });
+  assert.deepEqual(plain(w.body().split.fixed), { 1: 10000 });
+  assert.equal(w.byId('days-1').hidden, true, 'a fixed amount has no days of a stay');
+  assert.deepEqual(w.preview().shares, [[1, '100.00'], [2, '677.00']], 'the amounts are the typed ones, the rest to the other person');
   w.byId('mode-equal').listeners.click();
-  assert.equal(w.byId('period-on').disabled, false);
-  assert.equal(w.byId('period-fields').hidden, false, 'the days come back as they were typed');
+  assert.equal(w.byId('period-fixed-hint').hidden, true);
+  assert.equal(w.byId('period-fields').hidden, false, 'the days stay as they were typed');
 });
 
 test('a period is sent with the booking', async () => {
@@ -666,7 +669,7 @@ test('a repeating expense sends its schedule instead of a day and a period, to t
   assert.equal(options.method, 'POST');
   assert.deepEqual(plain(w.body()), {
     amount: 2315, purpose: 'Example_Coop', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] },
-    first_day: '2026-12-01', last_day: '2027-12-31', day_of_month: 31, interval_months: 3, kind: 'expense', client_id: 'Example-uuid-00000001',
+    first_day: '2026-12-01', last_day: '2027-12-31', day_of_month: 31, interval_months: 3, weekend: 'on', period_of: '', kind: 'expense', client_id: 'Example-uuid-00000001',
   });
   assert.deepEqual(w.location.assigned, ['/repeating/7?saved=1']);
 });

@@ -66,7 +66,7 @@ test('every key the code uses exists', () => {
   const dir = join(import.meta.dirname, '..', 'src');
   for (const file of readdirSync(dir, { recursive: true }).filter(f => f.endsWith('.mjs'))) {
     const source = readFileSync(join(dir, file), 'utf8');
-    for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline|people|members|profile|start|privacy|settle|export|admin|switch|cal|repeating|year)(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
+    for (const m of source.matchAll(/['"`]((?:frame|nav|amount|home|install|session|more|welcome|form|error|page|offline|people|members|profile|start|privacy|settle|export|admin|switch|cal|repeating|year|picture)(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
     // The expense part names its keys with a part of its own, and its error keys with two dots.
     for (const m of source.matchAll(/['"`]((?:expenses|error\.(?:expense|split|day|booking|version|ledger))(?:\.[a-z_]+)+)['"`]/g)) if (!/\.(js|html)$/.test(m[1])) used.add(m[1]);
     // The error pages build their keys from their kind: page.<kind>_title and _text.

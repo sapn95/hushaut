@@ -52,6 +52,7 @@ function textAttrs(language) {
     'msg-repeat-last-day': text('error.repeat.last_day'),
     'msg-repeat-day-of-month': text('error.repeat.day_of_month'),
     'msg-repeat-interval': text('error.repeat.interval'),
+    'msg-repeat-weekend': text('error.repeat.weekend'),
   };
   return Object.entries(pairs).map(([name, value]) => ` data-${name}="${esc(value)}"`).join('');
 }
@@ -109,7 +110,8 @@ ${lines}
 /**
  * The period of an expense, as an optional group of the form: a checkbox, two
  * days, and the table of what the period means per month, which the script
- * fills. A fixed split has no period, so the group says so and switches off.
+ * fills. A fixed split may have a period too: the amounts are then for the
+ * whole period, and the group says so under the box.
  */
 function periodGroup({ language, expense, mode }) {
   const text = key => t(language, key);
@@ -117,10 +119,10 @@ function periodGroup({ language, expense, mode }) {
   const fixed = mode === 'fixed';
   return `<fieldset class="period" id="period" name="period" aria-describedby="period-error">
 <legend class="sr-only">${esc(text('expenses.f_period'))}</legend>
-<div class="check"><input type="checkbox" id="period-on" name="period_on" aria-describedby="period-on-hint"${on ? ' checked' : ''}${fixed ? ' disabled' : ''}><label for="period-on">${esc(text('expenses.f_period'))}</label></div>
+<div class="check"><input type="checkbox" id="period-on" name="period_on" aria-describedby="period-on-hint"${on ? ' checked' : ''}><label for="period-on">${esc(text('expenses.f_period'))}</label></div>
 <p class="hint" id="period-on-hint">${esc(text('expenses.f_period_hint'))}</p>
-<p class="hint" id="period-fixed-off"${fixed ? '' : ' hidden'}>${esc(text('expenses.period_fixed_off'))}</p>
-<div id="period-fields"${on && !fixed ? '' : ' hidden'}>
+<p class="hint" id="period-fixed-hint"${fixed ? '' : ' hidden'}>${esc(text('expenses.period_fixed_hint'))}</p>
+<div id="period-fields"${on ? '' : ' hidden'}>
 ${field({ id: 'period_from', label: text('expenses.f_period_from'), type: 'date', value: expense?.period?.from ?? '' })}
 ${field({ id: 'period_to', label: text('expenses.f_period_to'), type: 'date', value: expense?.period?.to ?? '' })}
 <div id="period-months" hidden>
@@ -130,6 +132,15 @@ ${field({ id: 'period_to', label: text('expenses.f_period_to'), type: 'date', va
 </div>
 <p class="field-error" id="period-error" aria-live="polite" hidden></p>
 </fieldset>`;
+}
+
+/** The choice of a repeating expense: which time each of its bookings is for. */
+function periodOfField({ language, expense }) {
+  const text = key => t(language, key);
+  const chosen = expense?.period_of ?? 'none';
+  const options = [['none', 'repeating.period_of_none'], ['same', 'repeating.period_of_same'], ['next', 'repeating.period_of_next']]
+    .map(([value, key]) => ({ value, label: text(key), selected: value === chosen }));
+  return field({ id: 'period_of', label: text('repeating.f_period_of'), options, hint: text('repeating.f_period_of_hint') });
 }
 
 /**
@@ -176,7 +187,7 @@ export function expenseFormHtml({ member, language, timeZone, now, members, open
 ${field({ id: 'purpose', label: text('expenses.f_purpose'), value: expense?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
 ${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}${dayFields}
 ${field({ id: 'category', label: text('expenses.f_category'), options: categories, extra: { 'aria-required': 'true' } })}
-${repeating ? '' : periodGroup({ language, expense, mode })}`,
+${repeating ? periodOfField({ language, expense }) : periodGroup({ language, expense, mode })}`,
   });
 
   const modes = ['equal', 'percent', 'fixed'].map(m => `<button type="button" id="mode-${m}" aria-pressed="${m === mode}">${esc(text(`expenses.mode_${m}`))}</button>`).join('');

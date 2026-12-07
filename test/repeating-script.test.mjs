@@ -10,7 +10,7 @@ import { control, dialog, element, fakeForm, withSelectors } from './fixtures/pe
 const FILES = ['lib/form.js', 'lib/money.js', 'lib/period.js', 'lib/split.js', 'lib/repeat.js', 'lib/schedule.js', 'repeating.js'];
 const TEXTS = {
   msgFrom: 'From.', msgTo: 'To.', msgAmount: 'Amount.', msgStale: 'Stale.', msgReload: 'Reload',
-  msgRepeatFirstDay: 'First day.', msgRepeatLastDay: 'Last day.', msgRepeatDayOfMonth: 'Day of month.', msgRepeatInterval: 'Interval.',
+  msgRepeatFirstDay: 'First day.', msgRepeatLastDay: 'Last day.', msgRepeatDayOfMonth: 'Day of month.', msgRepeatInterval: 'Interval.', msgRepeatWeekend: 'Weekend.',
 };
 
 /** The world of the page of a standing order, with pause, resume and end forms as the server writes them. */
@@ -19,14 +19,15 @@ function world({ answer = () => ({ status: 201, data: { id: 4 } }), values = {},
   const went = [];
   const call = async (method, path, body) => { sent.push({ method, path, body }); return answer(method, path); };
   const go = path => went.push(path);
-  const names = ['from_member', 'to_member', 'amount', 'way', 'purpose', 'first_day', 'last_day', 'day_of_month', 'interval_months'];
+  const names = ['from_member', 'to_member', 'amount', 'way', 'purpose', 'first_day', 'last_day', 'day_of_month', 'interval_months', 'weekend'];
   const page = fakeForm({
     names,
-    values: { from_member: '2', to_member: '1', amount: '650.00', way: 'bank', purpose: '', first_day: '2026-12-02', last_day: '', day_of_month: '', interval_months: '1', ...values },
+    values: { from_member: '2', to_member: '1', amount: '650.00', way: 'bank', purpose: '', first_day: '2026-12-02', last_day: '', day_of_month: '', interval_months: '1', weekend: 'on', ...values },
     dataset: { ...TEXTS, ...dataset },
   });
   const buttons = ['twint', 'bank', 'cash'].map(way => control({ dataset: { way } }));
   withSelectors(page.form, { '[data-way]': buttons });
+  const preview = element({ hidden: true, dataset: { today: '2026-12-05', lang: 'de', text: 'Nächste Buchungen: {days}' } });
   const ids = { 'repeating-form': page.form };
   const made = {};
   for (const id of forms) {
@@ -49,7 +50,8 @@ function world({ answer = () => ({ status: 201, data: { id: 4 } }), values = {},
     await form.listeners.submit({ preventDefault() {} });
     await settle();
   };
-  return { ...page, sent, went, buttons, made, modal, open, cancel, fire, document, element };
+  ids['schedule-preview'] = preview;
+  return { ...page, preview, sent, went, buttons, made, modal, open, cancel, fire, document, element };
 }
 
 test('a standing order is sent with its schedule and a client id, and goes to its page', async () => {
@@ -60,7 +62,7 @@ test('a standing order is sent with its schedule and a client id, and goes to it
     path: '/api/repeating',
     body: {
       kind: 'settlement', from_member: 2, to_member: 1, amount: 65000, way: 'bank', purpose: 'Example_Order',
-      first_day: '2026-12-02', last_day: '2027-12-31', day_of_month: 15, interval_months: 3, client_id: 'Example-uuid-00000001',
+      first_day: '2026-12-02', last_day: '2027-12-31', day_of_month: 15, interval_months: 3, weekend: 'on', client_id: 'Example-uuid-00000001',
     },
   }]);
   assert.deepEqual(w.went, ['/repeating/4?saved=1']);
@@ -138,4 +140,19 @@ test('ending asks for the last day in a dialog, and a stale version is not retri
 test('the script does nothing on a page without its controls', () => {
   const document = { getElementById: () => null, createElement: () => element() };
   run(FILES, { document, call: async () => ({}), go: () => {} });
+});
+
+test('the preview of the form shows the next booking days after the weekend rule, and hides when the schedule does not check', async () => {
+  const w = world({ values: { first_day: '2026-12-01', day_of_month: '5', weekend: 'before' } });
+  w.fields.day_of_month.listeners.input?.();
+  w.fields.weekend.listeners.input?.();
+  // 2026-12-05 is a Saturday, 2027-01-05 a Tuesday, 2027-02-05 a Friday; the 4th of December is before today.
+  assert.equal(w.preview.hidden, false);
+  assert.match(w.preview.textContent, /^Nächste Buchungen: Di\.?, 5\. Jan\.? 2027, Fr\.?, 5\. Feb\.? 2027, Fr\.?, 5\. März 2027$/);
+  w.fields.weekend.value = 'after';
+  w.fields.weekend.listeners.input();
+  assert.match(w.preview.textContent, /^Nächste Buchungen: Mo\.?, 7\. Dez/);
+  w.fields.first_day.value = '2026-02-30';
+  w.fields.first_day.listeners.input();
+  assert.equal(w.preview.hidden, true);
 });

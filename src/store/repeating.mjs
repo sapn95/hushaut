@@ -4,20 +4,20 @@
 // SQL allows one such booking per entry and due day. Booking is idempotent: it
 // looks at the rows first, and the unique index is the net under it.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
-import { addMonths, isDay } from '../../public/lib/period.js';
-import { checkSchedule, dueDays } from '../../public/lib/repeat.js';
+import { addMonths, dayFromNumber, dayNumber, isDay } from '../../public/lib/period.js';
+import { bookingPeriod, checkPeriodOf, checkSchedule, dueBookings } from '../../public/lib/repeat.js';
 import { computeShares, normalizeSplit } from '../../public/lib/split.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
 import { CATEGORIES, loadExpense } from './expenses.mjs';
 import { loadSettlement, WAYS } from './settlements.mjs';
 import {
-  checkContext, checkVersion, cleanText, insertShares, isActiveMember, parseOp, requireHousehold, requireId, requireVersion, todayIn, writeOp,
+  checkContext, checkVersion, cleanText, insertShares, isActiveMember, parseOp, readStays, requireHousehold, requireId, requireVersion, todayIn, writeOp,
 } from './shared.mjs';
 
 const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 const COLUMNS = `id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day,
-  day_of_month, interval_months, paused, skip_before, ended_at, version, created_by, created_at`;
+  day_of_month, interval_months, weekend, period_of, paused, skip_before, ended_at, version, created_by, created_at`;
 
 /** The schedule fields: they cannot change once a booking exists, or a new day of the month would book twice in one month. */
 const SCHEDULE = ['first_day', 'day_of_month', 'interval_months'];
@@ -41,23 +41,30 @@ export function createRepeating(db, { householdId, timeZone }) {
     `SELECT due_day FROM ${entry.kind} WHERE household_id = ? AND repeating_id = ? ORDER BY due_day`, householdId, entry.id,
   ).map(row => row.due_day);
 
-  /** The first day a booking of `entry` can be made on: its first day, its resume day, the open month. */
+  /**
+   * The first day a booking of `entry` can be made on: the open month, or the
+   * resume day. The first day of the entry is not in it: it bounds the nominal
+   * due day (in `dueBookings`), and a weekend rule may book a due day on the
+   * first day itself a day or two earlier.
+   */
   function earliest(entry) {
     let lo = `${requireHousehold(db, householdId).open_month}-01`;
-    if (entry.first_day > lo) lo = entry.first_day;
     if (entry.skip_before && entry.skip_before > lo) lo = entry.skip_before;
     return lo;
   }
 
-  /** The entry with what a page needs: how many days are booked, and the next due day without a booking. */
+  /** The entry with what a page needs: how many days are booked, and the day of the next booking (after the weekend rule) that has none. */
   function withCounts(entry) {
     const booked = bookedDays(entry);
     let next = null;
     if (!entry.paused) {
-      const lo = earliest(entry);
+      // A weekend rule books up to two days before the nominal first day, so the search starts three days early.
+      const reach = dayFromNumber(dayNumber(entry.first_day) - 3);
+      const open = earliest(entry);
+      const lo = reach > open ? reach : open;
       // The search window ends at the last supported day, not in year 10000, which does not read as a day.
       const far = addMonths(lo.slice(0, 7), 25);
-      next = dueDays(entry, lo, far.length > 7 ? '9999-12-31' : `${far}-28`).find(day => !booked.includes(day)) ?? null;
+      next = dueBookings(entry, lo, far.length > 7 ? '9999-12-31' : `${far}-28`).find(b => !booked.includes(b.due_day))?.day ?? null;
     }
     return { ...entry, booked: booked.length, next_due: next };
   }
@@ -82,7 +89,7 @@ export function createRepeating(db, { householdId, timeZone }) {
   function checkFields(kind, fields, stored) {
     const { amount } = fields;
     const named = (id, field) => stored && stored[field] === id;
-    const out = { kind, purpose: '', category: null, paid_by: null, split: null, from_member: null, to_member: null, way: null };
+    const out = { kind, purpose: '', category: null, paid_by: null, split: null, from_member: null, to_member: null, way: null, period_of: null };
     if (kind === 'expense') {
       if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_AMOUNT) throw new ValidationError('amount', 'error.expense.amount');
       const purpose = cleanText(fields.purpose, 80);
@@ -96,7 +103,10 @@ export function createRepeating(db, { householdId, timeZone }) {
       for (const member of split.split.members) {
         if (!isActiveMember(db, householdId, member) && !stored?.split.members.includes(member)) throw new ValidationError('split', 'error.split.member');
       }
-      Object.assign(out, { purpose, category: fields.category, paid_by: fields.paid_by, split: JSON.stringify(split.split) });
+      // Which time each booking is for. Only an expense has one.
+      const periodOf = checkPeriodOf(fields.period_of);
+      if (!periodOf.ok) throw new ValidationError('period_of', periodOf.key);
+      Object.assign(out, { purpose, category: fields.category, paid_by: fields.paid_by, split: JSON.stringify(split.split), period_of: periodOf.value });
     } else {
       const { from_member: from, to_member: to } = fields;
       if (!isActiveMember(db, householdId, from) && !named(from, 'from_member')) throw new ValidationError('from_member', 'error.settlement.from_member');
@@ -130,39 +140,44 @@ export function createRepeating(db, { householdId, timeZone }) {
     const blocked = [];
     const have = new Set(bookedDays(entry));
     const endedOn = entry.ended_at ? todayIn(new Date(entry.ended_at), timeZone) : null;
-    for (const day of dueDays(entry, earliest(entry), upTo)) {
-      if (have.has(day) || (endedOn && day <= endedOn)) continue;
+    // `dueDay` is the nominal day and the key of the booking; `day` is where the weekend rule puts it.
+    for (const { due_day: dueDay, day } of dueBookings(entry, earliest(entry), upTo)) {
+      if (have.has(dueDay) || (endedOn && day <= endedOn)) continue;
       if (entry.kind === 'expense') {
         const split = entry.split;
         const problem = !isActiveMember(db, householdId, entry.paid_by) ? 'error.expense.paid_by'
           : split.members.some(member => !isActiveMember(db, householdId, member)) ? 'error.split.member' : null;
-        const computed = problem ? null : computeShares({ amount: entry.amount, paidBy: entry.paid_by, split });
+        // The period this booking is for (rent paid ahead), and the stays that weigh it: read as they are on the day of booking, like a hand-made expense.
+        // From the nominal month, not from the day the weekend rule moved the booking to.
+        const period = bookingPeriod(dueDay, entry.period_of);
+        const stays = period ? readStays(db, householdId, split.members) : undefined;
+        const computed = problem ? null : computeShares({ amount: entry.amount, paidBy: entry.paid_by, split, period, stays });
         if (problem || !computed.ok) {
-          blocked.push({ entry: entry.id, due_day: day, key: problem ?? computed.key });
+          blocked.push({ entry: entry.id, due_day: dueDay, key: problem ?? computed.key });
           continue;
         }
         const { lastInsertRowid } = db.run(
-          `INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, repeating_id, due_day, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-          householdId, entry.amount, entry.purpose, day, entry.category, entry.paid_by, JSON.stringify(split), entry.id, day, ctx.now.toISOString(),
+          `INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          householdId, entry.amount, entry.purpose, day, entry.category, entry.paid_by, JSON.stringify(split), period?.from ?? null, period?.to ?? null, entry.id, dueDay, ctx.now.toISOString(),
         );
         const id = Number(lastInsertRowid);
-        insertShares(db, id, computed.shares);
+        insertShares(db, id, computed.shares, stays);
         writeOp(db, householdId, ctx, { entity: 'expense', entityId: id, action: 'create', after: loadExpense(db, householdId, id) });
-        booked.push({ entry: entry.id, kind: 'expense', id, due_day: day });
+        booked.push({ entry: entry.id, kind: 'expense', id, due_day: dueDay });
       } else {
         if (!isActiveMember(db, householdId, entry.from_member) || !isActiveMember(db, householdId, entry.to_member)) {
-          blocked.push({ entry: entry.id, due_day: day, key: 'error.settlement.from_member' });
+          blocked.push({ entry: entry.id, due_day: dueDay, key: 'error.settlement.from_member' });
           continue;
         }
         const { lastInsertRowid } = db.run(
           `INSERT INTO settlement (household_id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-          householdId, entry.from_member, entry.to_member, entry.amount, day, entry.way, entry.id, day, ctx.now.toISOString(),
+          householdId, entry.from_member, entry.to_member, entry.amount, day, entry.way, entry.id, dueDay, ctx.now.toISOString(),
         );
         const id = Number(lastInsertRowid);
         writeOp(db, householdId, ctx, { entity: 'settlement', entityId: id, action: 'create', after: loadSettlement(db, householdId, id) });
-        booked.push({ entry: entry.id, kind: 'settlement', id, due_day: day });
+        booked.push({ entry: entry.id, kind: 'settlement', id, due_day: dueDay });
       }
     }
     return { booked, blocked };
@@ -194,8 +209,12 @@ export function createRepeating(db, { householdId, timeZone }) {
    * Makes an entry. `input` is `{ client_id, kind, amount, first_day, ... }`:
    * for `expense` also `purpose, category, paid_by, split`, for `settlement`
    * `from_member, to_member, way` and an optional `purpose` label; optional
-   * `last_day`, `day_of_month` (default: the day of `first_day`) and
-   * `interval_months` (1, 2, 3, 4, 6 or 12; default 1). Nothing is booked
+   * `last_day`, `day_of_month` (default: the day of `first_day`),
+   * `interval_months` (1, 2, 3, 4, 6 or 12; default 1), `weekend` (`on`,
+   * `before` or `after`: where a due day on a Saturday or Sunday is booked;
+   * default `on`) and, for an expense,
+   * `period_of` (`same` or `next`: the booking is for the calendar month of its
+   * due day or the one after; absent or `none`: no period). Nothing is booked
    * here: the next `bookDue` does it. A repeat of the same `client_id` returns
    * the stored entry with `created: false`. Returns `{ entry, created }`.
    */
@@ -210,10 +229,10 @@ export function createRepeating(db, { householdId, timeZone }) {
       const f = checkFields(input.kind, input, null);
       const { lastInsertRowid } = db.run(
         `INSERT INTO repeating (household_id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way,
-                                first_day, last_day, day_of_month, interval_months, client_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                first_day, last_day, day_of_month, interval_months, weekend, period_of, client_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         householdId, f.kind, f.purpose, f.amount, f.category, f.paid_by, f.split, f.from_member, f.to_member, f.way,
-        f.first_day, f.last_day, f.day_of_month, f.interval_months, clientId, ctx.by, ctx.now.toISOString(),
+        f.first_day, f.last_day, f.day_of_month, f.interval_months, f.weekend, f.period_of, clientId, ctx.by, ctx.now.toISOString(),
       );
       const entry = get(Number(lastInsertRowid));
       writeOp(db, householdId, ctx, { entity: 'repeating', entityId: entry.id, action: 'create', after: load(entry.id) });
@@ -249,10 +268,10 @@ export function createRepeating(db, { householdId, timeZone }) {
       if (SCHEDULE.some(field => f[field] !== stored[field]) && bookedDays(stored).length > 0) throw new ConflictError('first_day', 'error.repeat.booked');
       db.run(
         `UPDATE repeating SET purpose = ?, amount = ?, category = ?, paid_by = ?, split = ?, from_member = ?, to_member = ?, way = ?,
-                first_day = ?, last_day = ?, day_of_month = ?, interval_months = ?, version = version + 1
+                first_day = ?, last_day = ?, day_of_month = ?, interval_months = ?, weekend = ?, period_of = ?, version = version + 1
           WHERE id = ? AND household_id = ?`,
         f.purpose, f.amount, f.category, f.paid_by, f.split, f.from_member, f.to_member, f.way,
-        f.first_day, f.last_day, f.day_of_month, f.interval_months, id, householdId,
+        f.first_day, f.last_day, f.day_of_month, f.interval_months, f.weekend, f.period_of, id, householdId,
       );
       const after = load(id);
       writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'update', before: stored, after });

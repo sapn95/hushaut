@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ROUTES } from '../src/web/routes/index.mjs';
 import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
+import { asBody, png } from './fixtures/picture.mjs';
 
 // A link to a page that does not exist is the failure this file is for. A
 // member with data starts at `/` and follows everything a page points at: the
@@ -122,6 +123,8 @@ test('every link, form target, script and stylesheet of the app leads somewhere,
 
     // The calendar: a repeating event for both of them, one for Luca, and a deleted one.
     const weekly = await send('POST', '/api/events', { client_id: 'links-test-event-0001', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03', start_time: '07:00', end_time: '07:30', recurrence: 'weekly' });
+    // A member with a picture: the pages then point at it with an <img>, and the walk must find that route too.
+    assert.equal((await send('PUT', '/api/picture', asBody(png()))).status, 200);
     const dinner = await send('POST', '/api/events', { client_id: 'links-test-event-0002', title: 'Example_Dinner', place: 'Example_Place', start_day: '2026-12-12', end_day: '2026-12-13', members: [1] });
     const cancelled = await send('POST', '/api/events', { client_id: 'links-test-event-0003', title: 'Example_Cancelled', start_day: '2026-12-15', end_day: '2026-12-15' });
     assert.deepEqual([weekly.status, dinner.status, cancelled.status], [201, 201, 201]);
@@ -289,6 +292,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
     await send('POST', '/api/repeating', { client_id: 'links-reach-repeat-01', kind: 'settlement', amount: 65000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-02' });
+    await send('PUT', '/api/picture', asBody(png()));
     await send('POST', '/api/events', { client_id: 'links-reach-event-01', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03' });
 
     // Breadth first over `<a href>` only: which GET routes of the table can a person get to by clicking?
@@ -300,7 +304,8 @@ test('a page of the app is reached from `/` by links alone', async () => {
       const res = await bare(path, { jwt });
       if (res.status !== 200 || !/^text\/html/.test(res.headers['content-type'] ?? '')) continue;
       for (const { via, value } of pointsAt(res.body)) {
-        if (via !== '<a href>' || value.startsWith('#')) continue;
+        // A picture is reached by its <img>, which is as much a way to the route as a link.
+        if ((via !== '<a href>' && via !== '<img src>') || value.startsWith('#')) continue;
         const url = new URL(value, `${HOST}${path.split('?')[0]}`);
         if (url.origin !== HOST || url.pathname.startsWith('/cdn-cgi/') || beyondCalendarWindow(url)) continue;
         const next = url.pathname + url.search;

@@ -56,6 +56,25 @@
   --error-bg: #fbe9e6;
   --undo-bg: #fdf0d5;
   --shade: rgba(20, 33, 61, 0.2);
+  /* One hue for each person of the calendar, and the hue of everybody is the ink. Text on a tint is the ink, text on a mark is the "on" colour. */
+  --hue-blue-bg: #dbe6f7;
+  --hue-blue-mark: #2f5fa8;
+  --hue-blue-on: #ffffff;
+  --hue-green-bg: #d9efe3;
+  --hue-green-mark: #1f7a4d;
+  --hue-green-on: #ffffff;
+  --hue-violet-bg: #ead9f5;
+  --hue-violet-mark: #7a3fa0;
+  --hue-violet-on: #ffffff;
+  --hue-teal-bg: #d3edf0;
+  --hue-teal-mark: #0f7480;
+  --hue-teal-on: #ffffff;
+  --hue-rose-bg: #f7dce8;
+  --hue-rose-mark: #b0356b;
+  --hue-rose-on: #ffffff;
+  --hue-olive-bg: #ecefd2;
+  --hue-olive-mark: #66701a;
+  --hue-olive-on: #ffffff;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   color-scheme: light;
 }
@@ -83,6 +102,24 @@
     --error-bg: #3a2231;
     --undo-bg: #3a3322;
     --shade: rgba(0, 0, 0, 0.35);
+    --hue-blue-bg: #1f3358;
+    --hue-blue-mark: #8fb4f0;
+    --hue-blue-on: #0d1424;
+    --hue-green-bg: #1b3d33;
+    --hue-green-mark: #5cc48d;
+    --hue-green-on: #0d1424;
+    --hue-violet-bg: #38284f;
+    --hue-violet-mark: #c79df0;
+    --hue-violet-on: #0d1424;
+    --hue-teal-bg: #17404a;
+    --hue-teal-mark: #5fcbd6;
+    --hue-teal-on: #0d1424;
+    --hue-rose-bg: #4a2640;
+    --hue-rose-mark: #f08fb8;
+    --hue-rose-on: #0d1424;
+    --hue-olive-bg: #3c4120;
+    --hue-olive-mark: #c9d26b;
+    --hue-olive-on: #0d1424;
     color-scheme: dark;
   }
 }
@@ -192,6 +229,14 @@ button { cursor: pointer; }
   text-decoration: none;
 }
 a.avatar:hover { color: var(--on-ink); }
+/* A picture replaces the initials. The circle clips it, and its own radius keeps the edge round where a browser would not clip a replaced element. */
+.avatar { position: relative; overflow: hidden; }
+.avatar-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.avatar-large { width: 96px; height: 96px; font-size: 1.75rem; }
+.picture-now { display: flex; align-items: center; gap: 16px; }
+.picture-preview { display: flex; flex-direction: column; gap: 6px; }
+.picture-preview[hidden] { display: none; }
+.picture-canvas { width: 128px; height: 128px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--bg); }
 
 main {
   display: flex;
@@ -525,6 +570,7 @@ main > .lead-text { padding: 20px 18px; border-radius: 4px; background: var(--ca
 .btn-quiet:hover { color: var(--accent-hover); }
 
 /* A button that waits for the server: the form's script sets aria-busy and disabled. */
+.btn[hidden] { display: none; }
 .btn[disabled], .btn[aria-busy="true"] { opacity: 0.6; cursor: progress; }
 
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -549,6 +595,43 @@ input, select, textarea {
   color: var(--ink);
 }
 textarea { padding: 10px 12px; min-height: 6rem; }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* A select has a chevron of its own, a file of this app, instead of the thin
+   one of the browser. It is a stroke in the ink of each theme: the two files
+   differ only in that colour. The room on the right keeps a long option from
+   running under it. A disabled select is dimmed with the other controls, and
+   the chevron with it. Forced colours take the browser's own control back,
+   because the system colours cannot reach into an image. */
+select {
+  appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("./chevron-light.svg");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 8px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+@media (prefers-color-scheme: dark) {
+  select { background-image: url("./chevron-dark.svg"); }
+}
+@media (forced-colors: active) {
+  select { appearance: auto; padding-right: 12px; background-image: none; }
+}
+
+/* The date, month and time fields: the control and its picker are drawn in the
+   scheme of the theme (the colour of the icon follows it), and the picker's
+   icon is quieter until it is hovered or focused. It stays a real, tappable
+   target. The focus ring of the field is the global one. */
+input[type="date"], input[type="month"], input[type="time"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  input[type="date"], input[type="month"], input[type="time"] { color-scheme: dark; }
+}
+input::-webkit-calendar-picker-indicator { padding: 4px; border-radius: 6px; opacity: 0.7; cursor: pointer; }
+input::-webkit-calendar-picker-indicator:hover { opacity: 1; background: var(--line); }
+input::-webkit-datetime-edit { padding: 0; }
+input:disabled::-webkit-calendar-picker-indicator { cursor: not-allowed; }
 input[type="checkbox"], input[type="radio"] { width: 22px; min-height: 22px; accent-color: var(--ink); }
 
 .hint { font-size: 0.875rem; color: var(--muted); }
@@ -1030,46 +1113,107 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 .cal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .cal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* The colour of a person: set on the element, read by the chip, the dot, the row and the legend. Everybody is the ink. */
+.cal-hue-neutral { --h-bg: var(--info-bg); --h-mark: var(--ink); --h-on: var(--on-ink); }
+.cal-hue-blue { --h-bg: var(--hue-blue-bg); --h-mark: var(--hue-blue-mark); --h-on: var(--hue-blue-on); }
+.cal-hue-green { --h-bg: var(--hue-green-bg); --h-mark: var(--hue-green-mark); --h-on: var(--hue-green-on); }
+.cal-hue-violet { --h-bg: var(--hue-violet-bg); --h-mark: var(--hue-violet-mark); --h-on: var(--hue-violet-on); }
+.cal-hue-teal { --h-bg: var(--hue-teal-bg); --h-mark: var(--hue-teal-mark); --h-on: var(--hue-teal-on); }
+.cal-hue-rose { --h-bg: var(--hue-rose-bg); --h-mark: var(--hue-rose-mark); --h-on: var(--hue-rose-on); }
+.cal-hue-olive { --h-bg: var(--hue-olive-bg); --h-mark: var(--hue-olive-mark); --h-on: var(--hue-olive-on); }
+
 /* The month grid. The cells are links, so the whole cell is the tap target. */
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
-.cal-table { min-width: 0; }
-.cal-grid { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--card); }
-.cal-grid th { padding: 6px 0; font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: center; }
-.cal-grid td { padding: 0; border: 1px solid var(--line); vertical-align: top; }
+.cal-table { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.cal-frame { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
+.cal-grid { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.cal-grid th { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: center; }
+/* A height of 1px lets the cell's link fill the row: a row is as tall as its busiest day, and the others keep their tint to the bottom. */
+.cal-grid td { height: 1px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); vertical-align: top; }
+.cal-grid td:last-child { border-right: 0; }
+.cal-grid tr:last-child td { border-bottom: 0; }
 .cal-cell {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  min-height: 3.5rem;
-  padding: 6px 2px;
+  gap: 5px;
+  height: 100%;
+  min-height: 3.75rem;
+  padding: 7px 2px;
   color: var(--ink);
   text-decoration: none;
 }
 .cal-cell:hover { background: var(--bg); }
-.cal-out { color: var(--muted); }
-.cal-selected { background: var(--info-bg); }
-.cal-num { min-width: 1.75rem; padding: 2px 0; border-radius: 999px; font-size: 0.875rem; font-weight: 600; text-align: center; }
+.cal-weekend { background: color-mix(in srgb, var(--bg) 55%, var(--card)); }
+.cal-out { background: var(--bg); color: var(--muted); }
+.cal-selected, .cal-selected:hover { background: color-mix(in srgb, var(--ink) 8%, var(--card)); box-shadow: inset 0 0 0 2px var(--ink); }
+.cal-today { box-shadow: inset 0 3px 0 var(--accent); }
+.cal-selected.cal-today { box-shadow: inset 0 0 0 2px var(--ink), inset 0 3px 0 var(--accent); }
+.cal-num { min-width: 1.75rem; padding: 2px 0; border-radius: 999px; font-size: 0.9375rem; font-weight: 600; text-align: center; }
 .cal-today .cal-num { background: var(--accent); color: var(--on-accent); }
-.cal-dots { display: flex; gap: 3px; min-height: 6px; }
-.cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
-.cal-dot-open { background: none; box-shadow: inset 0 0 0 1.5px var(--ink); }
-.cal-chips { display: none; }
-.cal-chip { display: block; min-width: 0; padding: 1px 5px; border-radius: 4px; overflow: hidden; background: var(--info-bg); color: var(--ink); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
-.cal-more { font-size: 0.75rem; color: var(--muted); }
+.cal-dots { display: flex; gap: 3px; min-height: 7px; }
+.cal-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--h-mark); }
+/* An all-day event is a ring, a timed one a full dot. */
+.cal-dot-open { background: none; box-shadow: inset 0 0 0 1.5px var(--h-mark); }
+.cal-chips, .cal-add { display: none; }
+.cal-chip { display: block; min-width: 0; padding: 1px 6px; overflow: hidden; font-size: 0.75rem; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+/* A timed event of one day: a tint with a stripe in the person's colour. */
+.cal-timed { border-left: 3px solid var(--h-mark); border-radius: 3px; background: var(--h-bg); color: var(--ink); }
+/* An all-day event, or one that spans days: a filled bar. A bar of several days is one ribbon: the pieces reach over the cell's padding and its border. */
+.cal-bar { position: relative; z-index: 1; background: var(--h-mark); color: var(--h-on); font-weight: 600; }
+.cal-bar.cal-single { border-radius: 4px; }
+.cal-bar.cal-start { margin-right: -7px; border-radius: 4px 0 0 4px; }
+.cal-bar.cal-middle { margin-right: -7px; margin-left: -7px; border-radius: 0; }
+.cal-bar.cal-end { margin-left: -7px; border-radius: 0 4px 4px 0; }
+.cal-bar.cal-from-before { margin-left: -1px; }
+.cal-bar.cal-on-after { margin-right: -1px; }
+.cal-t { font: 500 0.6875rem/1 var(--mono); }
+.cal-spacer { visibility: hidden; }
+.cal-more { padding: 0 6px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.8125rem; color: var(--muted); }
+.cal-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.cal-swatch { width: 0.75rem; height: 0.75rem; border-radius: 3px; background: var(--h-mark); }
+
+/* The day beside the month: its name, its rows and the way to add something. */
+.cal-day { min-width: 0; }
+.cal-panel { gap: 14px; }
+.cal-day-head { display: flex; flex-direction: column; gap: 2px; }
+.cal-rel { font: 500 0.6875rem/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-hover); }
 
 /* The rows of a day, in the month view and in the agenda. */
 .cal-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.cal-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.cal-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 0 10px 10px; border-top: 1px solid var(--line); border-left: 3px solid var(--h-mark, var(--line)); }
 .cal-row:first-child { border-top: 0; }
-.cal-time { font: 400 0.8125rem/1.5 var(--mono); color: var(--muted); }
+/* The day panel is narrow, on a desktop beside the grid and on a phone below it: the time sits above the title instead of beside it, so that a title is not cut in the middle of a word. */
+.cal-day .cal-row { grid-template-columns: minmax(0, 1fr) auto; }
+.cal-day .cal-time { grid-column: 1 / -1; }
+.cal-time { font: 400 0.8125rem/1.5 var(--mono); color: var(--muted); white-space: nowrap; }
+.cal-next { margin-left: 2px; font-size: 0.6875rem; font-weight: 600; vertical-align: super; color: var(--accent-hover); }
 .cal-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .cal-title { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .cal-meta { font-size: 0.875rem; color: var(--muted); overflow-wrap: anywhere; }
 .cal-repeat { display: inline-flex; align-items: center; margin-left: 6px; color: var(--muted); vertical-align: middle; }
 .cal-who { font: 400 0.8125rem/1.5 var(--mono); color: var(--muted); }
-.cal-day-title { margin-bottom: 4px; font-size: 1rem; font-weight: 700; }
+.cal-day-title { font-size: 1rem; font-weight: 700; }
 .cal-agenda-day { padding: 14px 16px; }
+
+/* The page that adds the calendar to an app: big plain buttons, and the steps folded under them. */
+.cal-result { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.cal-result[hidden] { display: none; }
+.cal-subs { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 10px; }
+.cal-sub { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; height: auto; min-height: 4rem; padding: 12px 16px; text-align: left; }
+.cal-sub-name { font-size: 1.0625rem; }
+.cal-sub-for { font-size: 0.8125rem; font-weight: 400; }
+.cal-help { border-top: 1px solid var(--line); }
+.cal-help:first-of-type { border-top: 0; }
+.cal-help summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-weight: 600; cursor: pointer; list-style: none; }
+.cal-help summary::-webkit-details-marker { display: none; }
+/* A display:flex summary loses the browser's triangle, so the chevron is drawn here: it points down when closed and up when open. */
+.cal-help summary::after { content: ''; flex: none; width: 0.5rem; height: 0.5rem; margin: 0 0.25rem 0.25rem; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.cal-help[open] summary::after { margin-bottom: 0; transform: rotate(-135deg); }
+.cal-steps { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; padding-left: 1.25rem; list-style: decimal; font-size: 0.9375rem; }
+.cal-help .hint { margin-bottom: 12px; }
 
 /* The form. A day and its time stand side by side. */
 .cal-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
@@ -1078,15 +1222,39 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 .cal-members { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; }
 .cal-members legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
 
+/* A phone: the views and "New event" share the first line, and the long link to the subscription page has the line below it. */
+@media (max-width: 47.99rem) {
+  .cal-actions { display: contents; }
+  .cal-head .btn-primary { order: 2; margin-left: auto; }
+  .cal-head .btn-quiet { order: 3; flex: 1 0 100%; justify-content: flex-start; padding: 0; }
+}
+
 @media (min-width: 48rem) {
-  .cal-cell { align-items: stretch; min-height: 6.5rem; padding: 6px; }
+  .cal-cell { align-items: stretch; min-height: 8rem; padding: 6px; }
   .cal-num { align-self: flex-start; padding: 2px 6px; }
   .cal-dots { display: none; }
-  .cal-chips { display: flex; flex-direction: column; gap: 2px; }
+  .cal-chips { display: flex; flex-direction: column; gap: 3px; }
+  /* A day with nothing in it offers a plus on hover and focus: a click on the day opens its panel with "New event on this day". */
+  .cal-empty .cal-add { position: absolute; top: 6px; right: 8px; display: block; font-size: 1.25rem; line-height: 1.4; color: var(--muted); opacity: 0; }
+  .cal-empty:hover .cal-add, .cal-empty:focus-visible .cal-add { opacity: 1; }
 }
 
 @media (min-width: 64rem) {
-  .cal-layout { grid-template-columns: minmax(0, 1fr) 22rem; gap: 2rem; align-items: start; }
+  .cal-layout { grid-template-columns: minmax(0, 1fr) 20rem; gap: 1.5rem; align-items: start; }
+  .cal-day { position: sticky; top: 1rem; }
+}
+
+/* The month view on a wide screen: the page is not held to the 72rem column
+   the others keep, so the grid takes what the window has and the panel of the
+   day stays a fixed width beside it. A chip may take three lines, so that it
+   shows the time and a good part of the title ("16:00 Excursion to the ..."
+   and not "16:00 Ex..."). Past 110rem the page stops growing: a month of 1500
+   pixels is no easier to read. */
+@media (min-width: 64rem) {
+  .app-wide .top, .app-wide main { max-width: 110rem; }
+  .app-wide .cal-layout { grid-template-columns: minmax(0, 1fr) 16rem; gap: 1.25rem; }
+  .app-wide .cal-cell { padding: 6px 4px; }
+  .app-wide .cal-chip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
 }
 
 /* ---- repeating entries, periods and the year view ------------------------- */

@@ -1,9 +1,12 @@
 // The subscription page: makes, renews and turns off the member's link. The
 // link is in the answer to the call that makes it and nowhere else. It is
 // built here from the page's own origin and written with `.value`, and the
-// server keeps only its hash.
+// server keeps only its hash. The one-tap addresses for the calendar apps are
+// built from it the same way and set on the buttons: they are in this page's
+// document for the member and nowhere else.
 import { go } from './lib/api.js';
 import { report, send } from './lib/form.js';
+import { subscribeLinks } from './lib/subscribe.js';
 
 const box = document.getElementById('feed-box');
 const byId = id => document.getElementById(id);
@@ -13,7 +16,14 @@ let pending = null;
 
 /** Shows the link from `token`, with the buttons of the state "on". */
 function showLink(token) {
-  byId('feed_url').value = `${location.origin}/cal/${token}.ics`;
+  const url = `${location.origin}/cal/${token}.ics`;
+  byId('feed_url').value = url;
+  const links = subscribeLinks(url, box.dataset.calendarName);
+  byId('sub-google').setAttribute('href', links.google);
+  byId('sub-apple').setAttribute('href', links.apple);
+  byId('sub-outlook-live').setAttribute('href', links.outlookLive);
+  byId('sub-outlook-work').setAttribute('href', links.outlookWork);
+  byId('feed-lost').hidden = true;
   byId('feed-result').hidden = false;
   byId('feed-copied').hidden = true;
   byId('feed-create').hidden = true;

@@ -1,6 +1,6 @@
 // What a route handler returns. Only the dispatcher writes to the socket, so
 // a handler hands back one of these and every answer leaves through send(),
-// with the same headers.
+// with the same headers. The kinds are page, json, redirect, download and image.
 
 const BRAND = Symbol('hushaut answer');
 
@@ -36,4 +36,17 @@ export function download(type, name, body) {
   if (!/^[a-z]+\/[a-z0-9.+-]+$/.test(type)) throw new TypeError('download needs a media type');
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw new TypeError('download needs a plain file name');
   return make({ kind: 'download', status: 200, type, name, body });
+}
+
+/**
+ * A picture of a member: `bytes` of a media type the store sniffed itself.
+ * `etag` is the digest the store keeps with it. `immutable` says the address
+ * carries that digest, so the browser may keep the answer for good: a new
+ * picture then has a new address. With `unchanged` the answer is the 304 for a
+ * browser that already holds this version, with no body.
+ */
+export function image(type, bytes, { etag, immutable = false, unchanged = false }) {
+  if (!/^image\/(?:jpeg|png|webp)$/.test(type)) throw new TypeError('image needs a media type of a picture the app stores');
+  if (!/^[0-9a-f]{16}$/.test(etag)) throw new TypeError('image needs the etag the store gave');
+  return make({ kind: 'image', status: unchanged ? 304 : 200, type, bytes: unchanged ? Buffer.alloc(0) : bytes, etag, immutable });
 }

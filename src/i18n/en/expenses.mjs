@@ -143,7 +143,7 @@ export default {
   'expenses.f_period_from': 'First day',
   'expenses.f_period_to': 'Last day',
   'expenses.f_period_hint': 'For bills such as electricity or insurance. Every day of the period carries the same part, and whoever is not in the household on a day pays nothing for it.',
-  'expenses.period_fixed_off': 'A fixed split has no period.',
+  'expenses.period_fixed_hint': 'With fixed amounts, each amount is for the whole period and is spread over all its days. Stays do not change it.',
   'expenses.period_months': 'Per month',
   'expenses.days_of': '{days} of {total} days',
   'expenses.period_line': 'Period {from} to {to}',

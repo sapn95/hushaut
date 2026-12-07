@@ -7,7 +7,7 @@ import { go } from './lib/api.js';
 import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, showBanner } from './lib/form.js';
 import { formatAmount, parseAmount } from './lib/money.js';
 import { normalizePeriod, periodDays } from './lib/period.js';
-import { readSchedule, scheduleProblems } from './lib/schedule.js';
+import { readSchedule, scheduleProblems, showSchedulePreview } from './lib/schedule.js';
 import { computeShares, spreadShares } from './lib/split.js';
 
 const MODES = ['equal', 'percent', 'fixed'];
@@ -65,8 +65,8 @@ function readSplit(chosen, paidBy) {
   return { mode: 'equal', members: chosen };
 }
 
-/** Whether the form asks for a period: the box is ticked, and the split is not fixed, which has none. */
-const periodOn = () => Boolean(periodBox) && periodBox.checked && mode !== 'fixed';
+/** Whether the form asks for a period: the box is ticked. A fixed split may have one too, its amounts then being for the whole period. */
+const periodOn = () => Boolean(periodBox) && periodBox.checked;
 
 /** What the form sends, as it stands. */
 function collect() {
@@ -78,7 +78,8 @@ function collect() {
     paid_by: paidBy,
     split: readSplit(participants(), paidBy),
   };
-  if (repeating) return { ...body, ...readSchedule(byId) };
+  // The select says `none` for no time; the server reads that as none.
+  if (repeating) return { ...body, ...readSchedule(byId), period_of: byId('period_of').value };
   return { ...body, day: byId('day').value, period: periodOn() ? { from: byId('period_from').value, to: byId('period_to').value } : null };
 }
 
@@ -135,11 +136,10 @@ function showMonths(spread) {
   byId('period-months').hidden = false;
 }
 
-/** Shows the group of the period as the box and the split allow: fields only when ticked, a note when the split is fixed. */
+/** Shows the group of the period as the box asks: fields only when ticked, and a note about what a period means when the split is fixed. */
 function syncPeriod() {
   if (!periodBox) return;
-  periodBox.disabled = mode === 'fixed';
-  byId('period-fixed-off').hidden = mode !== 'fixed';
+  byId('period-fixed-hint').hidden = mode !== 'fixed';
   byId('period-fields').hidden = !periodOn();
 }
 
@@ -217,7 +217,8 @@ function render() {
     byId(`preview-${id}`).hidden = false;
     byId(`share-${id}`).textContent = formatAmount(amountOf.get(id));
     const days = byId(`days-${id}`);
-    if (period && days) {
+    // A fixed split has no days: its amounts are for the whole period whoever was there.
+    if (period && days && result.shares.find(s => s.member === id).days !== undefined) {
       days.textContent = fill(text.tDaysOf, { days: result.shares.find(s => s.member === id).days, total: periodDays(period) });
       days.hidden = false;
     }
@@ -360,6 +361,10 @@ if (form) {
     for (const name of ['period_from', 'period_to']) byId(name).addEventListener('input', render);
   }
   byId('paid_by').addEventListener('input', update);
+  if (repeating) {
+    for (const name of ['first_day', 'interval_months', 'day_of_month', 'weekend', 'last_day']) byId(name).addEventListener('input', () => showSchedulePreview(byId));
+    showSchedulePreview(byId);
+  }
   for (const m of MODES) byId(`mode-${m}`).addEventListener('click', () => chooseMode(m));
   form.addEventListener('submit', event => {
     event.preventDefault();

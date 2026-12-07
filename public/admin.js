@@ -85,6 +85,10 @@ for (const form of document.querySelectorAll('form[data-remove]')) {
   onSubmit(form, f => (whole(f.dataset.remove) ? change(f, 'POST', `/api/members/${f.dataset.remove}/remove`, {}) : undefined));
 }
 
+for (const form of document.querySelectorAll('form[data-picture]')) {
+  onSubmit(form, f => (whole(f.dataset.picture) ? change(f, 'DELETE', `/api/members/${f.dataset.picture}/picture`, {}) : undefined));
+}
+
 for (const form of document.querySelectorAll('form[data-signin]')) {
   onSubmit(form, f => (whole(f.dataset.signin) ? change(f, 'POST', `/api/signins/${f.dataset.signin}/remove`, {}) : undefined));
 }

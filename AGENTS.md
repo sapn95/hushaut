@@ -139,6 +139,62 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `/h/<id>/api/events` and `/h/<id>/api/calendar/feed`. Editing or deleting an
   event changes the whole series. An event stores wall-clock days and times in
   the household's zone, never UTC instants.
+- Which days an occurrence is shown on is decided in one place,
+  `src/cal/span.mjs`: a timed event that starts at 12:00 or later and ends on the next
+  day before 06:00 is one evening and belongs to its start day alone (`lastDay`, `isOvernight`),
+  and `partOn` says what a day is of it (`range`, `overnight`, `from`,
+  `through`, `until`, `all_day`). The month view, the agenda and the day panel
+  all go through `byDay` in `calendar-parts.mjs`. The feed does not: it stays
+  exact. A bar over several days keeps one line over its week
+  (`weekSlots`), so its pieces meet.
+- A person's colour is a class `cal-hue-<name>` set by the member's place among
+  the household's members by id (`hueMap`, six hues, then they repeat; ids are
+  global, so the id itself would clash), with its three variables
+  (`--hue-<name>-bg`, `-mark`, `-on`) in both themes. Text on the tint is the
+  ink, text on the mark is the `-on` colour, and `test/css.test.mjs` checks
+  both at 4.5:1. The colour is never alone: the legend and the rows carry the
+  short code and the name.
+- The subscription addresses for Google, Apple and Outlook contain the secret.
+  `subscribeLinks()` in `public/lib/subscribe.js` builds them in the browser
+  from the answer to the call that makes the link, and `calendar-feed.js` sets
+  them on the buttons. They are in no markup the server sends, no log and no
+  address of the app. The page stays `no-store`, and `test/calendar-views.test.mjs`
+  checks that its HTML holds none of them. A `<a class="btn">` with `hidden`
+  needs `.btn[hidden]`: the class sets `display`, which beats the attribute.
+- A repeating expense has two settings besides its day. `period_of` (null,
+  `same` or `next`) says which month a booking is for: `bookingPeriod` in
+  `public/lib/repeat.js` turns the nominal due day into the whole calendar
+  month, and the store and the projection both use it, so the cost lands in
+  that month and the payment in the month it is made. `weekend` (`on`,
+  `before`, `after`) moves a due day that falls on a Saturday or Sunday
+  (`shiftWeekend`). The key of a booking is the nominal due day in `due_day`,
+  never the shifted day, so changing the rule later cannot book a day twice.
+  The clamp to the month end comes first, then the shift. A shift never leaves
+  the month, and the period always comes from the nominal month. Public
+  holidays are not known. `dueBookings` returns both days and is the only way
+  to walk due days.
+- A fixed split may carry a period. The typed amounts are for the whole period,
+  stays change nothing, and `spreadShares` cuts each share evenly over the days
+  of its months. Shares of a fixed split have no `days`.
+- A member's picture is a row of `member_picture` (household id, cross
+  household triggers) behind `forHousehold(id).pictures` in
+  `src/store/pictures.mjs`. The browser scales it to 256 pixels on a canvas and
+  sends base64 in a JSON body. The store checks the size (100 KiB), sniffs the
+  magic bytes (JPEG, PNG, WebP) and decodes nothing. The type that is served
+  comes from the bytes. Only the person sets it, an administrator may remove
+  it. It is in no log line, no history row and no export (the export says
+  `has_picture`), and the dump holds it. The pages write the digest into the
+  address (`?v=`), which makes the cached answer `immutable`. A preview is the
+  canvas, because `img-src` has no `blob:`.
+- A route may set `limit`, a body size in bytes up to 1 MiB, on a route that
+  reads a body. Everything else keeps the small default. A handler answers with
+  `image(type, bytes, { etag, immutable, unchanged })`, which the dispatcher
+  writes with `nosniff` and a private cache.
+- A select has its own chevron, two files in `public/` (`chevron-light.svg`,
+  `chevron-dark.svg`) chosen by the colour scheme, with the browser's control
+  back in forced colours. The month view of the calendar passes `wide: true`
+  to `appPage`, which sets `app-wide` on the body: only that page lets the grid
+  grow and keeps the day panel at a fixed width.
 - The sign-out link on the More page goes to `/cdn-cgi/access/logout`, a path
   Cloudflare Access answers on its own edge. The app has no route there, the
   page shows the link only when Access is on (`ctx.signOut`), and
@@ -184,12 +240,12 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
 | `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view. `choice.mjs` picks the household for a path without one |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, household, expenses, settlements, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
-| `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), a member's feed (`feed.mjs`), the test feed |
+| `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form) |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 

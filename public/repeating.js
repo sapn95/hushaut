@@ -6,7 +6,7 @@
 import { go } from './lib/api.js';
 import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, showBanner } from './lib/form.js';
 import { parseAmount } from './lib/money.js';
-import { readSchedule, scheduleProblems } from './lib/schedule.js';
+import { readSchedule, scheduleProblems, showSchedulePreview } from './lib/schedule.js';
 
 const byId = id => document.getElementById(id);
 
@@ -63,6 +63,8 @@ if (standing) {
       for (const other of standing.querySelectorAll('[data-way]')) other.setAttribute('aria-pressed', String(other === button));
     });
   }
+  for (const name of ['first_day', 'interval_months', 'day_of_month', 'weekend', 'last_day']) byId(name).addEventListener('input', () => showSchedulePreview(byId));
+  showSchedulePreview(byId);
   standing.addEventListener('submit', async event => {
     event.preventDefault();
     const body = collect();

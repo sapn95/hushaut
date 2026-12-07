@@ -25,7 +25,6 @@ export const SPLIT_ERROR_KEYS = [
   'error.split.fixed',
   'error.split.fixed_over',
   'error.split.rest',
-  'error.period.fixed',
 ];
 
 // A member id as the key of a JSON object. A member id matches it, `__proto__`
@@ -108,7 +107,10 @@ export function normalizeSplit(input) {
  * `stays` of the members ({ '<id>': { moved_in, moved_out } }, each a day or
  * null), the amount is spread over the days of the period instead, see
  * `computeByDay`. Each share then also says `days`, the days of the period the
- * member was in the household. A fixed split has no period.
+ * member was in the household. A fixed split may carry a period too: the typed
+ * amounts are then for the whole period, they are checked exactly as without
+ * one, and no stay changes them (the people typed those sums on purpose), so
+ * its shares have no `days`. Only `spreadShares` uses the period of a fixed split.
  */
 export function computeShares({ amount, paidBy, split, period, stays }) {
   if (!Number.isSafeInteger(amount) || amount < 0 || amount > MAX_AMOUNT) return refuse('error.expense.amount');
@@ -117,10 +119,8 @@ export function computeShares({ amount, paidBy, split, period, stays }) {
   if (!checked.ok) return checked;
   const { mode, members } = checked.split;
 
-  if (period) {
-    if (mode === 'fixed') return refuse('error.period.fixed');
-    return computeByDay({ amount, paidBy, split: checked.split, period, stays });
-  }
+  // A fixed split ignores the period and the stays here: its amounts are what was typed.
+  if (period && mode !== 'fixed') return computeByDay({ amount, paidBy, split: checked.split, period, stays });
 
   if (mode === 'fixed') {
     const { fixed, rest } = checked.split;
@@ -262,15 +262,18 @@ function computeByDay({ amount, paidBy, split, period, stays }) {
 export function spreadShares({ paidBy, split, period, stays, shares }) {
   const checked = normalizeSplit(split);
   if (!checked.ok) return checked;
-  const walked = analyse({ paidBy, split: checked.split, period, stays });
-  if (!walked.ok) return walked;
-  const { rows, denominator, carried } = walked;
+  // Each fixed amount is for the whole period and is spread evenly over its
+  // days: no stay is looked at, so nothing needs walking.
+  const fixed = checked.split.mode === 'fixed';
+  const walked = fixed ? null : analyse({ paidBy, split: checked.split, period, stays });
+  if (walked && !walked.ok) return walked;
+  const { rows, denominator, carried } = walked ?? {};
   const first = dayNumber(period.from);
   const cuts = monthsOf(period);
   const spread = [];
   for (const { member, amount } of shares) {
     const weights = cuts.map(cut => {
-      if ((carried.get(member) ?? 0n) === 0n) return BigInt(cut.last - cut.first + 1);
+      if (fixed || (carried.get(member) ?? 0n) === 0n) return BigInt(cut.last - cut.first + 1);
       let sum = 0n;
       for (let day = cut.first; day <= cut.last; day++) {
         for (const [id, weight, total] of rows[day - first]) if (id === member) sum += BigInt(weight) * (denominator / BigInt(total));
