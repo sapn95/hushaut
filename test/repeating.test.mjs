@@ -24,6 +24,7 @@ test('an entry is made, read back with its counts and its next due day, and the 
     id: 1, kind: 'expense', purpose: 'Example_Rent', amount: 200000, category: 'fixed', paid_by: 1, split: { mode: 'equal', members: [1, 2] },
     from_member: null, to_member: null, way: null, first_day: '2026-12-01', last_day: null, day_of_month: 1, interval_months: 1,
     paused: 0, skip_before: null, ended_at: null, version: 1, created_by: 1, created_at: NOW.toISOString(), status: 'active', booked: 0, next_due: '2026-12-01',
+    period_of: null, weekend: 'on',
   });
   assert.deepEqual(env.stores.repeating.get(1), entry);
   assert.deepEqual(env.stores.repeating.list(), [entry]);

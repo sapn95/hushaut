@@ -10,7 +10,7 @@ import { appPage, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, empty, field, formAttrs, leader, peoplePath } from './parts.mjs';
 import { describeSplit } from './expense-detail.mjs';
 import { expenseFormHtml } from './expense-form.mjs';
-import { scheduleCard, scheduleText } from './repeating-parts.mjs';
+import { scheduleCard, scheduleText, weekendText } from './repeating-parts.mjs';
 import { categoryText, people, showDay } from './expenses.mjs';
 
 const WAYS = ['twint', 'bank', 'cash'];
@@ -87,6 +87,7 @@ function settlementForm({ language, entry, members, today, base }) {
     ['msg-repeat-last-day', 'error.repeat.last_day'],
     ['msg-repeat-day-of-month', 'error.repeat.day_of_month'],
     ['msg-repeat-interval', 'error.repeat.interval'],
+    ['msg-repeat-weekend', 'error.repeat.weekend'],
     ['msg-stale', 'repeating.stale'],
     ['msg-reload', 'session.reload'],
   ].map(([name, key]) => ` data-${name}="${esc(text(key))}"`).join('');
@@ -155,6 +156,8 @@ function summaryCard({ entry, language, who }) {
     leader({ label: text('repeating.d_schedule'), value: scheduleText(entry, language) }),
     leader({ label: text('repeating.d_booked'), value: String(entry.booked) }),
   ];
+  if (entry.weekend && entry.weekend !== 'on') lines.push(leader({ label: text('repeating.d_weekend'), value: weekendText(entry, language) }));
+  if (entry.kind === 'expense' && entry.period_of) lines.push(leader({ label: text('repeating.d_period_of'), value: t(language, entry.period_of === 'next' ? 'repeating.period_of_next' : 'repeating.period_of_same') }));
   if (entry.kind === 'expense' && entry.status === 'ended') {
     lines.push(`<p>${esc(describeSplit(entry.split, { who, language }))}</p>`);
     lines.push(leader({ label: text('expenses.f_category'), value: categoryText(language, entry.category) }));

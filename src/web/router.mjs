@@ -1,5 +1,5 @@
 // The route table and the lookup in it. A route is
-//   { method, path, handler, scope, admin, founder, body }
+//   { method, path, handler, scope, admin, founder, body, limit }
 // and nothing else: a key this file does not know stops the start, so no
 // route can carry a flag that switches a rule of the dispatcher off.
 //
@@ -19,7 +19,10 @@
 /** The methods a route may have. HEAD is not one: a GET route answers it. */
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-const KEYS = new Set(['method', 'path', 'handler', 'scope', 'admin', 'founder', 'body']);
+const KEYS = new Set(['method', 'path', 'handler', 'scope', 'admin', 'founder', 'body', 'limit']);
+
+/** The most a route may ask for as the size of its body: 1 MiB. */
+export const LIMIT_MAX = 1024 * 1024;
 export const SCOPES = ['household', 'person'];
 const LITERAL = /^[A-Za-z0-9._~-]+$/;
 const PARAM = /^:[a-z][A-Za-z0-9]*$/;
@@ -53,7 +56,7 @@ export function buildTable(routes) {
   const seen = new Set();
   for (const route of routes) {
     for (const key of Object.keys(route)) if (!KEYS.has(key)) throw new Error(`route ${route.method} ${route.path} has an unknown key "${key}"`);
-    const { method, path, handler, scope = 'household', admin = false, founder = false, body } = route;
+    const { method, path, handler, scope = 'household', admin = false, founder = false, body, limit } = route;
     if (!METHODS.includes(method)) throw new Error(`route ${path} has an unsupported method ${String(method)}`);
     if (typeof handler !== 'function') throw new Error(`route ${method} ${path} has no handler`);
     if (!SCOPES.includes(scope)) throw new Error(`route ${method} ${path}: scope must be "household" or "person"`);
@@ -66,6 +69,8 @@ export function buildTable(routes) {
     // The default follows the method; saying the other thing is an error.
     const wanted = method === 'GET' ? 'none' : 'json';
     if (body !== undefined && body !== wanted) throw new Error(`route ${method} ${path}: body must be ${wanted}`);
+    // A bigger body is asked for by the route, in bytes, up to a fixed ceiling, and only where a body is read.
+    if (limit !== undefined && (wanted !== 'json' || !Number.isSafeInteger(limit) || limit < 1 || limit > LIMIT_MAX)) throw new Error(`route ${method} ${path}: limit must be a size in bytes up to ${LIMIT_MAX}, on a route that reads a body`);
     // These two are answered before the dispatcher is reached (see handle() in
     // server.mjs), so a route there would never run. Worse, a route under /cal/
     // would look as if it were behind the sign-in. It is refused at start.
@@ -79,7 +84,7 @@ export function buildTable(routes) {
     const shape = `${scope} ${method} /${segments.map(s => (s.param ? ':' : s.literal)).join('/')}`;
     if (seen.has(shape)) throw new Error(`route ${method} ${path} is defined twice`);
     seen.add(shape);
-    table.push(Object.freeze({ method, pattern: path, segments, handler, scope, admin, founder, body: wanted }));
+    table.push(Object.freeze({ method, pattern: path, segments, handler, scope, admin, founder, body: wanted, limit }));
   }
   return table;
 }

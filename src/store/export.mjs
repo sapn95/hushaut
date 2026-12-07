@@ -6,7 +6,7 @@
 export function createExporter(db, { householdId, household }) {
   /**
    * `{ household, members, start, expenses, settlements, repeating, events }`, oldest booking first.
-   * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out }]`, `start` is what `household.start()`
+   * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
    * returns, and every expense carries its shares and its parsed split.
    * An expense carries `period_from`, `period_to` (null when it has no period),
    * `repeating_id` and `due_day` (null unless a repeating entry booked it), and
@@ -37,7 +37,12 @@ export function createExporter(db, { householdId, household }) {
     }
     return {
       household: { name: household.get().name },
-      members: db.all('SELECT id, name, short, moved_in, moved_out FROM member WHERE household_id = ? ORDER BY id', householdId),
+      // Whether a member has a picture, never the picture: it is personal data and bulky. The dump has it, being the database.
+      members: db.all(
+        `SELECT id, name, short, moved_in, moved_out,
+                EXISTS (SELECT 1 FROM member_picture p WHERE p.member_id = member.id AND p.household_id = member.household_id) AS has_picture
+           FROM member WHERE household_id = ? ORDER BY id`, householdId,
+      ).map(row => ({ ...row, has_picture: row.has_picture === 1 })),
       start: household.start(),
       expenses: db.all(
         `SELECT id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, created_by, created_at, deleted_at FROM expense WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
@@ -46,7 +51,7 @@ export function createExporter(db, { householdId, household }) {
         `SELECT id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at, deleted_at FROM settlement WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ),
       repeating: db.all(
-        `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months,
+        `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months, weekend, period_of,
                 paused, skip_before, ended_at, version, created_by, created_at FROM repeating WHERE household_id = ? ORDER BY id`, householdId,
       ).map(row => ({ ...row, split: row.split === null ? null : JSON.parse(row.split) })),
       events: db.all(

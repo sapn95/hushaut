@@ -55,7 +55,7 @@ test('adminList returns the addresses, list and get do not', () => withLedger(({
 
 test('invite makes the member and the address together, and refuses a taken address, short code, name and a bad role', () => withLedger(({ stores, db, ctx }) => {
   const invited = stores.members.invite(invitation({ email: ' Noah@Example.COM ' }), ctx(1));
-  assert.deepEqual(invited, { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 1, moved_in: null, moved_out: null });
+  assert.deepEqual(invited, { id: 3, name: 'Noah', short: 'NO', language: 'en', active: 1, role: 'member', version: 1, addresses: 1, moved_in: null, moved_out: null, picture: null });
   assert.equal(stores.members.findByEmail('noah@example.com').id, 3);
   assert.equal(stores.members.invite(invitation({ email: 'lea@example.com', name: 'Lea', short: 'le', role: 'admin' }), ctx(1)).role, 'admin');
   const op = db.get("SELECT * FROM op WHERE action = 'invite' ORDER BY id LIMIT 1");

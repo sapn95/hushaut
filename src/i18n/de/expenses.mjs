@@ -144,7 +144,7 @@ export default {
   'expenses.f_period_from': 'Erster Tag',
   'expenses.f_period_to': 'Letzter Tag',
   'expenses.f_period_hint': 'Für Rechnungen wie Strom oder Versicherung. Jeder Tag des Zeitraums trägt gleich viel, und wer an einem Tag nicht im Haushalt wohnt, zahlt für ihn nichts.',
-  'expenses.period_fixed_off': 'Bei festen Beträgen gibt es keinen Zeitraum.',
+  'expenses.period_fixed_hint': 'Bei festen Beträgen gelten die Beträge für den ganzen Zeitraum, jede Person verteilt auf alle Tage. Aufenthalte ändern daran nichts.',
   'expenses.period_months': 'Pro Monat',
   'expenses.days_of': '{days} von {total} Tagen',
   'expenses.period_line': 'Zeitraum {from} bis {to}',

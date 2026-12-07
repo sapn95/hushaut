@@ -32,7 +32,7 @@ import { className, mapStoreError } from './store-errors.mjs';
 /** How much of a calendar client's name goes into a log line. */
 const CLIENT_NAME_MAX = 120;
 
-/** The largest body of a request that changes something: 16 KiB. */
+/** The largest body of a request that changes something: 16 KiB. A route may ask for more with `limit` (a picture does). */
 export const BODY_LIMIT = 16 * 1024;
 
 /**
@@ -81,7 +81,7 @@ const FAILURES = {
 function send(res, status, type, body, extra = {}) {
   const payload = body ?? '';
   res.writeHead(status, {
-    'content-type': type.startsWith('font/') || type === 'image/png' ? type : `${type}; charset=utf-8`,
+    'content-type': type.startsWith('font/') || type.startsWith('image/') ? type : `${type}; charset=utf-8`,
     // Named for every answer, so that HEAD and GET carry the same fields and
     // a client can tell a cut-off body from a whole one.
     'content-length': Buffer.byteLength(payload),
@@ -105,6 +105,11 @@ function deliver(res, answer, extra = {}) {
     case 'page': return send(res, answer.status, 'text/html', answer.html, extra);
     case 'json': return send(res, answer.status, 'application/json', JSON.stringify(answer.value));
     case 'redirect': return send(res, answer.status, 'text/plain', '', { location: answer.location });
+    // A member's picture is private to the household and shown only to its members. The address carries the digest, so a kept copy is never stale; without it the browser asks every time and gets a 304.
+    case 'image': return send(res, answer.status, answer.type, answer.bytes, {
+      etag: `"${answer.etag}"`,
+      'cache-control': answer.immutable ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+    });
     default: return send(res, 200, answer.type, answer.body, { 'content-disposition': `attachment; filename="${answer.name}"` });
   }
 }
@@ -115,18 +120,18 @@ function deliver(res, answer, extra = {}) {
  * text key of the refusal, and whether the connection must be closed because
  * the rest of the body is not going to be read.
  */
-function readJson(req) {
+function readJson(req, limit = BODY_LIMIT) {
   // The content type is read as a media type: parameters (charset) do not count.
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') return Promise.resolve({ status: 415, key: 'error.media_type' });
   // A length above the limit is answered before a byte is read.
-  if (Number(req.headers['content-length']) > BODY_LIMIT) return Promise.resolve({ status: 413, key: 'error.too_large', close: true });
+  if (Number(req.headers['content-length']) > limit) return Promise.resolve({ status: 413, key: 'error.too_large', close: true });
   return new Promise(resolve => {
     let size = 0;
     const chunks = [];
     const onData = chunk => {
       size += chunk.length;
-      if (size > BODY_LIMIT) {
+      if (size > limit) {
         // A body that grows past the limit without announcing its size ends
         // the same way. Reading stops here; the connection is closed.
         req.off('data', onData);
@@ -137,7 +142,7 @@ function readJson(req) {
     };
     req.on('data', onData);
     req.on('end', () => {
-      if (size > BODY_LIMIT) return;
+      if (size > limit) return;
       try {
         const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         resolve(value && typeof value === 'object' && !Array.isArray(value) ? { value } : { status: 400, key: 'error.body' });
@@ -391,7 +396,7 @@ export function createApp(deps) {
     // 6. The body.
     let body = null;
     if (!reads) {
-      const read = await readJson(req);
+      const read = await readJson(req, route.limit);
       if (read.status) return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
       body = read.value;
       // The body may take a while, and an administrator may deactivate the

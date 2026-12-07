@@ -7,8 +7,8 @@ it has no runtime dependency.
 
 ## State
 
-0.5.0 adds the expense period, repeating entries and the year view, 0.4.0 the
-calendar and 0.3.0 households and user administration. The app works in a phone
+0.6.0 polishes the calendar and adds member pictures, rent paid ahead and a weekend rule, 0.5.0 adds the expense period, repeating entries
+and the year view, 0.4.0 the calendar and 0.3.0 households and user administration. The app works in a phone
 browser, as an installed app, and in a desktop browser.
 
 - Households: one installation holds several, each with its own people,
@@ -33,6 +33,30 @@ browser, as an installed app, and in a desktop browser.
   repetition. Editing or deleting an event changes the whole series. Each
   person can make a private link and subscribe to the calendar in Google
   Calendar, Outlook or on a phone (see below).
+- Rent paid ahead (0.6.0): a repeating expense can say which month each
+  booking is for, none, the same month or the following one. Due on the 25th
+  for the following month, the booking of 25 December has January as its
+  period: the year view shows the cost in January and the payment in December.
+  A fixed split may now carry a period too. The typed amounts are for the whole
+  period, spread evenly over its days, and stays do not change them.
+- Weekend rule (0.6.0): a repeating entry says what happens when its day falls
+  on a Saturday or Sunday: stay on the day, move to the Friday before or to the
+  Monday after. The move never leaves the month, and public holidays are not
+  known. Bookings, the next due day and the year view all follow it.
+- Pictures (0.6.0): a person can set a picture on their profile page. The
+  browser scales it to 256 pixels, the server keeps at most 100 KiB in the
+  database and only for JPEG, PNG and WebP, and the picture replaces the
+  initials everywhere. An administrator can remove anybody's picture but not
+  set one. The export says whether a person has a picture and does not hold it.
+- Calendar (0.6.0): an evening (from 12:00) that ends before 06:00 the next day is one chip
+  on its start day, with the range and a "+1" in the lists. Chips show the
+  start time, all-day events and events over several days are bars, and each
+  person has a colour, named in a legend. Today, the chosen day, weekends and
+  days of other months are told apart, "+2 more" leads to the day, and every
+  day offers "New event on this day". The agenda has a heading per day with
+  "Today" and "Tomorrow". The page "Show in my phone's calendar" has one big
+  button each for Google Calendar, Apple Calendar and both kinds of Outlook,
+  a copy button, and the steps for each app folded away.
 
 - Expense period (0.5.0): an expense can cover a span of days, such as an
   electricity bill or an insurance. Each day of the period carries the same
@@ -64,14 +88,18 @@ Planned, each release usable on its own:
 4. Chores, waste collection and Web Push.
 5. An MCP server.
 
-The calendar feed is a link per person: Calendar, Subscribe makes it.
-The link looks like `https://<host>/cal/<43 characters>.ics`. It is shown once,
+The calendar feed is a link per person: Calendar, "Show in my phone's
+calendar" makes it. The link looks like `https://<host>/cal/<43 characters>.ics`. It is shown once,
 when you make it, and the app keeps only a hash of it, so a lost link is
 replaced by a new one, which stops the old one at once. Anybody who has the
 link can read the events that concern you and the ones that concern everybody,
 and nothing else: titles, places and the short codes of the people, no names,
-no notes. The test file `/cal/test.ics` is still there to check that your
-calendar app can read a feed at all.
+no notes. The subscription page builds the one-tap addresses for Google
+Calendar, Apple Calendar and Outlook in the browser from the link it has just
+been given (`public/lib/subscribe.js`), so none of them is ever stored, logged
+or served by the app, and the page stays `no-store`. The test file
+`/cal/test.ics` is still there to check that your calendar app can read a feed
+at all.
 
 ## Run it on a laptop
 

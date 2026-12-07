@@ -225,18 +225,18 @@ test('the undo line of the month view posts the restore, and says why when it fa
 /** The subscription page. `clipboard` is what navigator offers; `copy` is the old command. */
 function feedWorld({ answer, clipboard, execCommand } = {}) {
   const ids = {};
-  for (const name of ['feed-create', 'feed-rotate', 'feed-off', 'feed-copy', 'confirm-cancel', 'confirm-yes', 'confirm-text', 'feed-state', 'feed-copied']) ids[name] = element();
+  for (const name of ['feed-create', 'feed-rotate', 'feed-off', 'feed-copy', 'confirm-cancel', 'confirm-yes', 'confirm-text', 'feed-state', 'feed-copied', 'feed-lost', 'sub-google', 'sub-apple', 'sub-outlook-live', 'sub-outlook-work']) ids[name] = element();
   ids['feed-rotate'].hidden = true;
   ids['feed-off'].hidden = true;
   ids['feed-copied'].hidden = true;
   ids['feed-result'] = element({ hidden: true });
   ids['feed_url'] = element({ value: '', focused: 0, selected: 0, focus() { this.focused += 1; }, select() { this.selected += 1; } });
   ids['confirm-dialog'] = element({ shown: 0, closed: 0, showModal() { this.shown += 1; }, close() { this.closed += 1; } });
-  const page = fakeForm({ names: [], dataset: { msgCopied: 'Copied.', msgConfirmRotate: 'Rotate?', msgConfirmOff: 'Off?' } });
+  const page = fakeForm({ names: [], dataset: { msgCopied: 'Copied.', msgConfirmRotate: 'Rotate?', msgConfirmOff: 'Off?', calendarName: 'hushaut' } });
   ids['feed-box'] = page.form;
   const net = network(answer ?? (() => ({ status: 201, data: { token: TOKEN } })));
   const loc = location();
-  run(['lib/api.js', 'lib/form.js', 'calendar-feed.js'], {
+  run(['lib/api.js', 'lib/form.js', 'lib/subscribe.js', 'calendar-feed.js'], {
     document: { body: { dataset: { base: '/h/1' } }, getElementById: id => ids[id] ?? null, createElement: page.document.createElement, execCommand },
     navigator: { clipboard },
     fetch: net.fetch,
@@ -255,6 +255,23 @@ test('creating a link shows it once, built from the page\'s origin, selected, an
   assert.deepEqual([w.ids.feed_url.focused, w.ids.feed_url.selected], [1, 1]);
   assert.equal(w.ids['feed-result'].hidden, false);
   assert.deepEqual(['feed-create', 'feed-rotate', 'feed-off'].map(id => w.ids[id].hidden), [true, false, false]);
+});
+
+test('a new link sets the address of each way in, on the buttons only, and hides the "no link at hand" note', async () => {
+  const w = feedWorld();
+  w.ids['feed-lost'].hidden = false;
+  w.ids['feed-create'].listeners.click();
+  await settle();
+  const url = `${ORIGIN}/cal/${TOKEN}.ics`;
+  const webcal = `webcal://hushaut.example.com/cal/${TOKEN}.ics`;
+  assert.equal(w.ids['sub-google'].attributes.href, `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal)}`);
+  assert.equal(w.ids['sub-apple'].attributes.href, webcal);
+  assert.equal(w.ids['sub-outlook-live'].attributes.href, `https://outlook.live.com/calendar/0/addfromweb?url=${encodeURIComponent(url)}&name=hushaut`);
+  assert.equal(w.ids['sub-outlook-work'].attributes.href, `https://outlook.office.com/calendar/0/addfromweb?url=${encodeURIComponent(url)}&name=hushaut`);
+  assert.equal(w.ids['feed-lost'].hidden, true);
+  // Nothing was sent anywhere but to the app's own API, and no address went into the location.
+  assert.deepEqual(w.net.sent.map(call => call[0]), ['/h/1/api/calendar/feed']);
+  assert.deepEqual(w.loc.assigned, []);
 });
 
 test('a link that could not be made says why and shows none', async () => {

@@ -75,6 +75,32 @@ test('text on a coloured ground has a contrast of at least 4.5:1, in both themes
   }
 });
 
+test('a button with the hidden attribute is not drawn: the feed page keeps the buttons of the other state hidden', () => {
+  assert.match(CSS, /\.btn\[hidden\] \{ display: none; \}/);
+});
+
+test('each person\'s colour has the ink readable on its tint and its "on" colour readable on its mark, in both themes, and the mark can be seen on the card', () => {
+  const [light, changes] = blocks;
+  const themes = { light, dark: { ...light, ...changes } };
+  const hues = ['blue', 'green', 'violet', 'teal', 'rose', 'olive'];
+  for (const [name, theme] of Object.entries(themes)) {
+    for (const hue of hues) {
+      // A chip sits on the card, and its stripe carries the colour where the tint is faint.
+      const tint = contrast(theme[`--hue-${hue}-bg`], theme['--card']);
+      assert.ok(tint >= 1.1, `${name} theme: the tint of ${hue} is lost on the card (${tint.toFixed(2)}:1)`);
+      const onTint = contrast(theme['--ink'], theme[`--hue-${hue}-bg`]);
+      assert.ok(onTint >= 4.5, `${name} theme: --ink on the ${hue} tint is ${onTint.toFixed(2)}:1`);
+      const onMark = contrast(theme[`--hue-${hue}-on`], theme[`--hue-${hue}-mark`]);
+      assert.ok(onMark >= 4.5, `${name} theme: the text on the ${hue} bar is ${onMark.toFixed(2)}:1`);
+      // The mark is also the stripe and the dot, which have to be seen: 3:1 on the card.
+      const mark = contrast(theme[`--hue-${hue}-mark`], theme['--card']);
+      assert.ok(mark >= 3, `${name} theme: the ${hue} mark on the card is ${mark.toFixed(2)}:1`);
+    }
+  }
+  // Every hue the page can name has its class, and the neutral one for everybody.
+  for (const hue of [...hues, 'neutral']) assert.match(CSS, new RegExp(`\\.cal-hue-${hue} \\{ --h-bg:`), hue);
+});
+
 test('the focus ring and the border of a control have a contrast of at least 3:1 on the page and on the card, in both themes', () => {
   const [light, changes] = blocks;
   const themes = { light, dark: { ...light, ...changes } };
@@ -107,8 +133,10 @@ test('the stylesheet names no pixel width for a screen: the frame changes at 48r
 
 test('the stylesheet reaches its fonts by a relative path, so they carry the version of the stylesheet', () => {
   const urls = [...CSS.matchAll(/url\("([^"]+)"\)/g)].map(m => m[1]);
-  assert.equal(urls.length, 3);
-  for (const url of urls) assert.match(url, /^\.\/fonts\//);
+  // Three fonts and the two chevrons of the selects, one for each theme.
+  assert.equal(urls.length, 5);
+  assert.deepEqual(urls.filter(url => !url.startsWith('./fonts/')), ['./chevron-light.svg', './chevron-dark.svg']);
+  for (const url of urls) assert.match(url, /^\.\/(?:fonts\/|chevron-)/);
 });
 
 test('on the wide rail the "new expense" button shows its words, and a link in a row is not given the padding of a link in a sentence', () => {
@@ -185,4 +213,53 @@ test('an intro that stands alone under the header sits in a card', () => {
 
 test('an amount field that is marked invalid shows it on its underline too', () => {
   assert.match(rule('.input-amount[aria-invalid="true"]'), /border-bottom-color: var\(--negative\);/);
+});
+
+test('a help summary that is a flex box draws its own chevron, and the day panel stacks the time above the title', () => {
+  // display:flex removes the browser's triangle, so without the ::after rule nothing says that the entry opens.
+  assert.match(CSS, /\.cal-help summary\s*\{[^}]*display:\s*flex/);
+  assert.match(CSS, /\.cal-help summary::after\s*\{[^}]*content:\s*''/);
+  // A narrow panel with the time beside the title cuts a long title in the middle of a word.
+  assert.match(CSS, /\.cal-day \.cal-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/);
+  assert.match(CSS, /\.cal-day \.cal-time\s*\{[^}]*grid-column:\s*1 \/ -1/);
+});
+
+test('a select has a chevron of its own for each theme, room for it, a dimmed disabled state, and the browser\'s own control in forced colours', () => {
+  const rule = (text, selector) => text.match(new RegExp(`(?:^|\\n)\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+  const plain = rule(CSS, 'select');
+  assert.match(plain, /appearance: none/);
+  assert.match(plain, /padding-right: 2\.5rem/);
+  assert.match(plain, /url\("\.\/chevron-light\.svg"\)/);
+  assert.match(CSS, /@media \(prefers-color-scheme: dark\) \{\s*select \{ background-image: url\("\.\/chevron-dark\.svg"\); \}/);
+  assert.match(CSS, /@media \(forced-colors: active\) \{\s*select \{ appearance: auto;/);
+  assert.match(CSS, /input:disabled, select:disabled, textarea:disabled \{ opacity: 0\.6;/);
+  // The two files differ in their colour only, and each has the contrast of the text of its theme.
+  const light = readFileSync(join(import.meta.dirname, '..', 'public', 'chevron-light.svg'), 'utf8');
+  const dark = readFileSync(join(import.meta.dirname, '..', 'public', 'chevron-dark.svg'), 'utf8');
+  assert.equal(light.replace(/#[0-9a-f]{6}/i, '#'), dark.replace(/#[0-9a-f]{6}/i, '#'));
+  const colour = svg => svg.match(/#[0-9a-f]{6}/i)[0];
+  assert.ok(contrast(colour(light), blocks[0]['--bg']) >= 7, 'light chevron on the light field');
+  assert.ok(contrast(colour(dark), blocks.at(-1)['--bg'] ?? blocks[0]['--bg']) >= 7, 'dark chevron on the dark field');
+  assert.ok(!/<script|on\w+=|href=/i.test(light + dark), 'a plain drawing');
+});
+
+test('the date and time fields take the scheme of the theme, and the focus ring of a field is not removed', () => {
+  assert.match(CSS, /input\[type="date"\], input\[type="month"\], input\[type="time"\] \{ color-scheme: light; \}/);
+  assert.match(CSS, /prefers-color-scheme: dark\) \{\s*input\[type="date"\], input\[type="month"\], input\[type="time"\] \{ color-scheme: dark; \}/);
+  assert.match(CSS, /input::-webkit-calendar-picker-indicator \{[^}]*opacity: 0\.7/);
+  assert.ok(!/(?:select|input)[^{]*\{[^}]*outline:\s*(?:none|0)/.test(CSS), 'no field switches its focus ring off');
+});
+
+test('the calendar month page is wide on a wide screen, and a page that does not ask keeps its width', () => {
+  const wide = CSS.slice(CSS.indexOf('@media (min-width: 64rem)'));
+  assert.match(wide, /\.app-wide \.top, \.app-wide main \{ max-width: 110rem; \}/);
+  assert.match(wide, /\.app-wide \.cal-layout \{ grid-template-columns: minmax\(0, 1fr\) 16rem;/);
+  assert.match(wide, /\.app-wide \.cal-chip \{[^}]*-webkit-line-clamp: 3/);
+  assert.equal(CSS.split('.app-wide').length > 1 && !/^\s*main \{[^}]*110rem/m.test(CSS), true, 'only the class widens the page');
+});
+
+test('a picture in a circle fills it and is cut to it', () => {
+  assert.match(CSS, /\.avatar \{[^}]*overflow: hidden/);
+  assert.match(CSS, /\.avatar-img \{[^}]*object-fit: cover/);
+  assert.match(CSS, /\.picture-preview\[hidden\] \{ display: none; \}/, 'the preview stays away until a file is chosen');
 });

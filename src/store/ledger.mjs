@@ -149,7 +149,7 @@ export function createLedger(db, { householdId, timeZone }) {
     const members = db.all('SELECT id, active, moved_in, moved_out FROM member WHERE household_id = ? ORDER BY id', householdId)
       .map(row => ({ id: row.id, active: row.active, moved_in: row.moved_in, moved_out: row.moved_out }));
     const entries = db.all(
-      `SELECT id, kind, amount, paid_by, split, from_member, to_member, first_day, last_day, day_of_month, interval_months, paused, skip_before
+      `SELECT id, kind, amount, paid_by, split, from_member, to_member, first_day, last_day, day_of_month, interval_months, paused, skip_before, period_of, weekend
          FROM repeating WHERE household_id = ? ORDER BY id`, householdId,
     ).map(row => ({ ...row, split: row.split === null ? null : JSON.parse(row.split), booked: [] }));
     const byId = new Map(entries.map(entry => [entry.id, entry]));

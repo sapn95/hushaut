@@ -239,7 +239,7 @@ const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/h
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
 /** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs. */
-const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year'];
+const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/members/:id/picture'];
 
 test('this file visits every GET route of the app', () => {
   const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);
@@ -456,7 +456,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       assert.equal(json.status, 200);
       const data = JSON.parse(json.body);
       assert.deepEqual(Object.keys(data).toSorted(), ['events', 'expenses', 'household', 'members', 'repeating', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
-      assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null }], `${note}: the people in the JSON`);
+      assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }], `${note}: the people in the JSON`);
       assert.deepEqual(data.start.balances, want.start, `${note}: the start balance in the JSON`);
       assert.deepEqual(
         data.expenses.map(({ id, amount, purpose, day, category, paid_by: paidBy, split, shares }) => ({ id, amount, purpose, day, category, paid_by: paidBy, split, shares })),

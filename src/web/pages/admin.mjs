@@ -8,7 +8,7 @@
 // page holds a member id, a sign-in id, a version or a name, never an address,
 // so that the script has no reason to read one.
 import { t } from '../../i18n/index.mjs';
-import { appPage, esc } from './layout.mjs';
+import { appPage, avatarFace, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, field, formAttrs } from './parts.mjs';
 
 const languageOptions = selected => [
@@ -67,6 +67,8 @@ function actions(person, { me, language, removable }) {
     // One click on the own row would take the administrator's own access away with no question asked, so the button is left out there. Another administrator changes the role.
     person.active && person.id !== me.id ? button({ label: text(roleKey), kind: 'quiet', extra: { 'data-role': role, 'aria-label': label(roleKey) } }) : '',
     person.id === me.id ? '' : person.active ? open('admin.deactivate', `deactivate-${person.id}`) : button({ label: text('admin.reactivate'), kind: 'quiet', extra: { 'data-active': 'true', 'aria-label': label('admin.reactivate') } }),
+    // An administrator can take a picture away, never put one there: it is the person's own.
+    person.picture ? open('admin.picture_remove', `picture-${person.id}`) : '',
     removable ? open('admin.remove', `remove-${person.id}`) : '',
   ].filter(Boolean).join('\n');
   return `<form class="person-actions" data-person="${esc(person.id)}" data-version="${esc(person.version)}"${attrsFor(language)}>
@@ -90,7 +92,7 @@ function personRow(person, context) {
     person.moved_out ? text('admin.stay_out', { day: person.moved_out }) : '',
   ].filter(Boolean);
   return `<li class="person admin-person">
-<span class="avatar" aria-hidden="true">${esc(person.short)}</span>
+<span class="avatar" aria-hidden="true">${avatarFace({ member: person, language, base: context.base })}</span>
 <span class="person-main"><span class="person-name">${esc(person.name)}${person.id === me.id ? ` <span class="person-you">(${esc(text('admin.you'))})</span>` : ''}</span><span class="person-meta"><span>${esc(text('admin.short_label', { short: person.short }))}</span>${state.map(s => `<span>${esc(s)}</span>`).join('')}</span></span>
 ${signIns}
 ${person.active ? addAddress(person, context) : ''}
@@ -132,6 +134,14 @@ function personDialogs(person, { me, language, removable }) {
     confirm: text('admin.remove_confirm'),
     formData: ` data-remove="${esc(person.id)}"`,
   }) : '';
+  const picture = person.picture ? dialog({
+    id: `picture-${person.id}`,
+    language,
+    title: text('admin.picture_remove_title', { name: person.name }),
+    text: text('admin.picture_remove_text'),
+    confirm: text('admin.picture_remove'),
+    formData: ` data-picture="${esc(person.id)}"`,
+  }) : '';
   const signIns = (person.id === me.id && person.signIns.length === 1 ? [] : person.signIns).map(entry => dialog({
     id: `signin-${entry.id}`,
     language,
@@ -140,7 +150,7 @@ function personDialogs(person, { me, language, removable }) {
     confirm: text('admin.sign_in_remove'),
     formData: ` data-signin="${esc(entry.id)}"`,
   })).join('\n');
-  return [edit, deactivate, remove, signIns].filter(Boolean).join('\n');
+  return [edit, deactivate, picture, remove, signIns].filter(Boolean).join('\n');
 }
 
 /**
@@ -154,7 +164,7 @@ export function adminPage({ member, language, version, nav, base, household, peo
   const text = (key, values) => t(language, key, values);
   const ordered = [...people].sort((a, b) => Number(b.active) - Number(a.active) || a.id - b.id);
   // Removal is offered for nobody with a sign-in, nobody in a booking and not for oneself. The store decides in the end.
-  const context = person => ({ me: member, language, removable: person.id !== member.id && person.signIns.length === 0 && !used.has(person.id) });
+  const context = person => ({ me: member, language, base, removable: person.id !== member.id && person.signIns.length === 0 && !used.has(person.id) });
   const rows = ordered.map(person => personRow(person, context(person))).join('\n');
   const notice = saved ? `${banner({ kind: 'info', text: text('admin.saved') })}\n` : '';
   const householdCard = card({

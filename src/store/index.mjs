@@ -16,6 +16,7 @@ import { createFeedLookup, createFeeds } from './feeds.mjs';
 import { createHousehold } from './household.mjs';
 import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
+import { createPictures } from './pictures.mjs';
 import { createRepeating } from './repeating.mjs';
 import { createSettlements } from './settlements.mjs';
 
@@ -46,6 +47,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
     const set = {
       id,
       members: createMembers(db, { householdId: id }),
+      pictures: createPictures(db, { householdId: id }),
       household,
       expenses: createExpenses(db, { householdId: id, timeZone }),
       settlements: createSettlements(db, { householdId: id, timeZone }),

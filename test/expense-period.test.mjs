@@ -45,7 +45,7 @@ test('percent splits weigh the days too, and a payer outside the split carries t
   assert.deepEqual(half.shares.map(s => [s.amount, s.days]), [[850, 10], [150, 5]]);
 }));
 
-test('each period refusal names the field `period` and its key, a fixed split has no period, and nothing is stored', () => withLedger(env => {
+test('each period refusal names the field `period` and its key, and nothing is stored', () => withLedger(env => {
   const refused = period => {
     const err = thrown(() => create(env, { period }));
     assert.ok(err instanceof ValidationError);
@@ -56,8 +56,6 @@ test('each period refusal names the field `period` and its key, a fixed split ha
   assert.deepEqual(refused({ from: '2026-04-05', to: '2026-04-04' }), ['period', 'error.period.order']);
   assert.deepEqual(refused({ from: '2000-01-01', to: '2040-01-01' }), ['period', 'error.period.long']);
   assert.deepEqual(refused('2026'), ['period', 'error.period.day']);
-  const fixed = thrown(() => create(env, { split: { mode: 'fixed', members: [1, 2], fixed: { 1: 100 }, rest: 2 } }));
-  assert.deepEqual([fixed.field, fixed.key], ['period', 'error.period.fixed']);
   assert.equal(env.db.get('SELECT COUNT(*) AS n FROM expense').n, 0);
 }));
 

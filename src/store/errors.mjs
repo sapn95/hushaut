@@ -106,6 +106,10 @@ export const ERROR_KEYS = [...new Set([
   'error.settlement.deleted',
   'error.settlement.not_deleted',
   'error.settlement.locked',
+  // pictures
+  'error.picture.empty',
+  'error.picture.size',
+  'error.picture.type',
   // events
   'error.event.title',
   'error.event.place',

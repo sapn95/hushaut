@@ -46,7 +46,7 @@ export default {
 
   'privacy.title': 'Privacy',
   'privacy.stored_title': 'What is stored',
-  'privacy.stored': 'Name, short code and language of each person, the address of their sign-in, and all bookings with their history: who entered or changed what, and when.',
+  'privacy.stored': 'Name, short code and language of each person, their picture if they upload one, the address of their sign-in, and all bookings with their history: who entered or changed what, and when.',
   'privacy.who_title': 'Who sees it',
   'privacy.who': 'All members see name, short code, bookings and history. Nobody but an administrator of this household sees the sign-in addresses, and only on the administration page. Whoever runs the server can read the database.',
   'privacy.where_title': 'Where it lies',

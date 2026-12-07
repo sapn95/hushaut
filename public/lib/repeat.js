@@ -2,7 +2,7 @@
 // the server and the projection that a page may draw must agree on what a due
 // day is. Like split.js, this file runs unchanged in the browser and on the
 // server: no DOM, no Node API, and its only imports are its siblings.
-import { addMonths, dayInMonth, isDay } from './period.js';
+import { addMonths, dayFromNumber, dayInMonth, dayNumber, daysInMonth, isDay } from './period.js';
 import { computeShares, spreadShares } from './split.js';
 
 /** The gaps between two due months an entry may have: monthly up to yearly. */
@@ -17,13 +17,76 @@ export const REPEAT_ERROR_KEYS = [
   'error.repeat.last_day',
   'error.repeat.day_of_month',
   'error.repeat.interval',
+  'error.repeat.period_of',
+  'error.repeat.weekend',
 ];
+
+/**
+ * What an entry does when its due day falls on a Saturday or a Sunday: `on`
+ * books on that day anyway (what every entry did before 0.6.0), `before` on the
+ * Friday before, `after` on the Monday after.
+ */
+export const WEEKEND_RULES = ['on', 'before', 'after'];
+
+/**
+ * The day a booking is made on for the nominal due day `day`. A weekday stays.
+ * A shift never leaves the month of the nominal day: when the Friday before
+ * the 1st or the Monday after the last day would be in the next or the last
+ * month, the nearest weekday inside the month in the other direction is
+ * taken. A booking therefore stays in its month, in its period and in the
+ * months of the year view, and the open month cannot swallow it.
+ * The nominal day (after the month-end clamp) is what the booking is keyed by.
+ */
+export function shiftWeekend(day, rule) {
+  const weekday = ((dayNumber(day) + 4) % 7 + 7) % 7; // 1970-01-01 was a Thursday; 0 is Sunday.
+  if ((weekday !== 0 && weekday !== 6) || !(rule === 'before' || rule === 'after')) return day;
+  const toFriday = weekday === 6 ? -1 : -2;
+  const toMonday = weekday === 6 ? 2 : 1;
+  const move = by => dayFromNumber(dayNumber(day) + by);
+  const wanted = move(rule === 'before' ? toFriday : toMonday);
+  if (wanted.slice(0, 7) === day.slice(0, 7)) return wanted;
+  return move(rule === 'before' ? toMonday : toFriday);
+}
+
+/** Reads the `weekend` a caller sent: absent, null or empty is `on`. Returns `{ ok: true, value }` or `{ ok: false, key }`. */
+export function checkWeekend(input) {
+  if (input === undefined || input === null || input === '') return { ok: true, value: 'on' };
+  return WEEKEND_RULES.includes(input) ? { ok: true, value: input } : { ok: false, key: 'error.repeat.weekend' };
+}
+
+/**
+ * Which time a booking of a repeating expense is for: `same`, the calendar
+ * month of its due day, or `next`, the month after it (rent is paid on the
+ * 25th for the month that follows). None is `null`, a booking without a period.
+ */
+export const PERIOD_OFS = ['same', 'next'];
+
+/**
+ * Reads the `period_of` a caller sent. Absent, null, an empty text and `none`
+ * all mean none. Returns `{ ok: true, value }` (`null`, `same` or `next`) or
+ * `{ ok: false, key }`.
+ */
+export function checkPeriodOf(input) {
+  if (input === undefined || input === null || input === '' || input === 'none') return { ok: true, value: null };
+  return PERIOD_OFS.includes(input) ? { ok: true, value: input } : { ok: false, key: 'error.repeat.period_of' };
+}
+
+/**
+ * The period of the booking made on `day` for an entry with this `periodOf`,
+ * as `{ from, to }` (whole days of one calendar month), or null for none. The
+ * one function that booking and projection share, like `dueDays`.
+ */
+export function bookingPeriod(day, periodOf) {
+  if (!PERIOD_OFS.includes(periodOf)) return null;
+  const month = periodOf === 'next' ? addMonths(day.slice(0, 7), 1) : day.slice(0, 7);
+  return { from: `${month}-01`, to: `${month}-${String(daysInMonth(month)).padStart(2, '0')}` };
+}
 
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1;
 
 /**
  * Reads the schedule fields of an entry: `{ first_day, last_day, day_of_month,
- * interval_months }`. A missing `day_of_month` is the day of the month of the
+ * interval_months, weekend }` (`weekend` missing is `on`). A missing `day_of_month` is the day of the month of the
  * first day, a missing interval is 1 and a missing `last_day` is open.
  * Returns `{ ok: true, schedule }` with a clean copy, or `{ ok: false, field, key }`.
  */
@@ -37,7 +100,9 @@ export function checkSchedule(input) {
   if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { ok: false, field: 'day_of_month', key: 'error.repeat.day_of_month' };
   const interval = fields.interval_months === undefined || fields.interval_months === null ? 1 : fields.interval_months;
   if (!INTERVALS.includes(interval)) return { ok: false, field: 'interval_months', key: 'error.repeat.interval' };
-  return { ok: true, schedule: { first_day: first, last_day: last, day_of_month: dayOfMonth, interval_months: interval } };
+  const weekend = checkWeekend(fields.weekend);
+  if (!weekend.ok) return { ok: false, field: 'weekend', key: weekend.key };
+  return { ok: true, schedule: { first_day: first, last_day: last, day_of_month: dayOfMonth, interval_months: interval, weekend: weekend.value } };
 }
 
 /**
@@ -66,6 +131,26 @@ export function dueDays(entry, from, to) {
     const month = addMonths(anchor, offset);
     const day = dayInMonth(month, entry.day_of_month);
     if (day >= lo && day <= hi) out.push(day);
+  }
+  return out;
+}
+
+/**
+ * The bookings of an entry whose booking day lies in `from` to `to`, both
+ * inclusive: `[{ due_day, day }]`, in order. `due_day` is the nominal due day
+ * (the day of the month cut to the length of the month, then nothing else): it
+ * is what a booking is keyed by, so changing the weekend rule later never
+ * makes a booked due day look new. `day` is where the booking falls after the
+ * weekend rule. The first and the last day of the entry bound the nominal day,
+ * `from` and `to` the booking day. A shift stays inside its month, so only the
+ * months of `from` to `to` need walking.
+ */
+export function dueBookings(entry, from, to) {
+  if (from > to) return [];
+  const out = [];
+  for (const dueDay of dueDays(entry, `${from.slice(0, 7)}-01`, `${to.slice(0, 7)}-31`)) {
+    const day = shiftWeekend(dueDay, entry.weekend);
+    if (day >= from && day <= to) out.push({ due_day: dueDay, day });
   }
   return out;
 }
@@ -118,21 +203,22 @@ export function buildYear({ year, today, members, shown, expenses, settlements, 
   for (const id of shown ?? members.map(m => m.id)) for (const month of months) cell(month, id);
   const stays = Object.fromEntries(members.map(m => [String(m.id), { moved_in: m.moved_in ?? null, moved_out: m.moved_out ?? null }]));
 
-  const book = (row, planned, shares) => {
+  // A booking: its amount is paid on its day, and what each person owes falls
+  // on the months of its period when it has one (a real expense, or the rent
+  // paid ahead), else on the month of the day. Real and projected rows go
+  // through the same lines, so a projection cannot differ from a booking.
+  const book = (row, planned) => {
     add(row.day.slice(0, 7), row.paid_by, 'paid', row.amount, planned);
-    for (const share of shares) add(row.day.slice(0, 7), share.member, 'owed', share.amount, planned);
+    if (!row.period) {
+      for (const share of row.shares) add(row.day.slice(0, 7), share.member, 'owed', share.amount, planned);
+      return;
+    }
+    const cut = spreadShares({ paidBy: row.paid_by, split: row.split, period: row.period, stays: { ...stays, ...row.stays }, shares: row.shares });
+    // A split that no longer reads (a hand edit) is left out rather than guessed.
+    if (cut.ok) for (const { member, months: parts } of cut.spread) for (const part of parts) add(part.month, member, 'owed', part.amount, planned);
   };
 
-  for (const expense of expenses) {
-    if (!expense.period) {
-      book(expense, false, expense.shares);
-      continue;
-    }
-    add(expense.day.slice(0, 7), expense.paid_by, 'paid', expense.amount, false);
-    const cut = spreadShares({ paidBy: expense.paid_by, split: expense.split, period: expense.period, stays: { ...stays, ...expense.stays }, shares: expense.shares });
-    // A split that no longer reads (a hand edit) is left out rather than guessed.
-    if (cut.ok) for (const { member, months: parts } of cut.spread) for (const part of parts) add(part.month, member, 'owed', part.amount, false);
-  }
+  for (const expense of expenses) book(expense, false);
   for (const settlement of settlements) {
     add(settlement.day.slice(0, 7), settlement.from_member, 'sent', settlement.amount, false);
     add(settlement.day.slice(0, 7), settlement.to_member, 'received', settlement.amount, false);
@@ -145,17 +231,22 @@ export function buildYear({ year, today, members, shown, expenses, settlements, 
     // The store books nothing while a person of the entry is inactive, so nothing is planned either.
     const people = entry.kind === 'settlement' ? [entry.from_member, entry.to_member] : [entry.paid_by, ...entry.split.members];
     if (people.some(id => inactive.has(id))) continue;
-    let lo = from > yearStart ? from : yearStart;
+    // A booking for the next month that falls due in the month before the year still costs in its first month.
+    const reach = entry.period_of === 'next' ? `${addMonths(yearStart.slice(0, 7), -1)}-01` : yearStart;
+    let lo = from > reach ? from : reach;
     if (entry.skip_before && entry.skip_before > lo) lo = entry.skip_before;
     const taken = new Set(entry.booked);
-    for (const day of dueDays(entry, lo, `${year}-12-31`)) {
-      if (taken.has(day)) continue;
+    for (const { due_day: dueDay, day } of dueBookings(entry, lo, `${year}-12-31`)) {
+      if (taken.has(dueDay)) continue;
       if (entry.kind === 'settlement') {
         add(day.slice(0, 7), entry.from_member, 'sent', entry.amount, true);
         add(day.slice(0, 7), entry.to_member, 'received', entry.amount, true);
       } else {
-        const computed = computeShares({ amount: entry.amount, paidBy: entry.paid_by, split: entry.split });
-        if (computed.ok) book({ day, paid_by: entry.paid_by, amount: entry.amount }, true, computed.shares);
+        // The same period the booking will get, so that a rent paid on the 25th for the next month is projected as such.
+        // The period comes from the nominal month, never from the day a weekend rule moved the booking to.
+        const period = bookingPeriod(dueDay, entry.period_of);
+        const computed = computeShares({ amount: entry.amount, paidBy: entry.paid_by, split: entry.split, period, stays });
+        if (computed.ok) book({ day, paid_by: entry.paid_by, amount: entry.amount, split: entry.split, period, shares: computed.shares }, true);
       }
     }
   }

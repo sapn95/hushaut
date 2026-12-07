@@ -71,8 +71,8 @@ test('an interval skips months and starts from the month of the first day', () =
 });
 
 test('checkSchedule: the day of the month and the interval have defaults, and each refusal names its field and key', () => {
-  assert.deepEqual(checkSchedule({ first_day: '2026-12-17' }), { ok: true, schedule: { first_day: '2026-12-17', last_day: null, day_of_month: 17, interval_months: 1 } });
-  assert.deepEqual(checkSchedule({ first_day: '2026-12-17', last_day: '', day_of_month: 31, interval_months: 12 }).schedule, { first_day: '2026-12-17', last_day: null, day_of_month: 31, interval_months: 12 });
+  assert.deepEqual(checkSchedule({ first_day: '2026-12-17' }), { ok: true, schedule: { first_day: '2026-12-17', last_day: null, day_of_month: 17, interval_months: 1, weekend: 'on' } });
+  assert.deepEqual(checkSchedule({ first_day: '2026-12-17', last_day: '', day_of_month: 31, interval_months: 12 }).schedule, { first_day: '2026-12-17', last_day: null, day_of_month: 31, interval_months: 12, weekend: 'on' });
   const bad = input => { const r = checkSchedule(input); return [r.field, r.key]; };
   assert.deepEqual(bad({ first_day: '2026-02-30' }), ['first_day', 'error.repeat.first_day']);
   assert.deepEqual(bad(undefined), ['first_day', 'error.repeat.first_day']);

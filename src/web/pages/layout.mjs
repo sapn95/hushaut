@@ -62,11 +62,26 @@ function navItem(item, { language, current, exact, base }) {
   return `<a class="nav-item${item.primary ? ' nav-new' : ''}" data-nav="${esc(item.key)}" href="${esc(base + item.href)}"${here} title="${label}">${icon(item.icon, item.primary ? 24 : 22)}<span class="nav-label">${label}</span></a>`;
 }
 
+/**
+ * What sits inside the circle of a person: their picture when they have one,
+ * else the initials. The address of the picture carries the digest the store
+ * keeps (`member.picture`), so a new picture is a new address and shows at
+ * once, and the old one may stay in the browser for good. `base` is the
+ * household's prefix. The picture is only ever the one of a member of this
+ * household, served to members of it: see routes/picture.mjs.
+ */
+export function avatarFace({ member, language, base = '' }) {
+  if (!member.picture) return esc(member.short);
+  const src = `${base}/members/${member.id}/picture?v=${member.picture}`;
+  return `<img class="avatar-img" src="${esc(src)}" alt="${esc(t(language, 'picture.alt', { name: member.name }))}" width="44" height="44" decoding="async">`;
+}
+
 /** The avatar: a link to the profile when the app has that page, else a plain mark. */
-function avatar({ member, language, profile, className }) {
+function avatar({ member, language, profile, className, base }) {
   const values = { name: member.name, short: member.short };
-  if (profile) return `<a class="avatar ${className}" href="${esc(profile)}" aria-label="${esc(t(language, 'frame.profile', values))}">${esc(member.short)}</a>`;
-  return `<span class="avatar ${className}" role="img" aria-label="${esc(t(language, 'frame.avatar', values))}">${esc(member.short)}</span>`;
+  const face = avatarFace({ member, language, base });
+  if (profile) return `<a class="avatar ${className}" href="${esc(profile)}" aria-label="${esc(t(language, 'frame.profile', values))}">${face}</a>`;
+  return `<span class="avatar ${className}" role="img" aria-label="${esc(t(language, 'frame.avatar', values))}">${face}</span>`;
 }
 
 /**
@@ -93,18 +108,18 @@ function headerHousehold({ household, language, switchable }) {
 }
 
 /** The person at the foot of the rail on a wide screen: their mark and name, a link to the profile when the app has that page. */
-function railUser({ member, language, profile }) {
+function railUser({ member, language, profile, base }) {
   const values = { name: member.name, short: member.short };
   const name = `<span class="rail-name">${esc(member.name)}</span>`;
-  if (profile) return `<a class="rail-user" href="${esc(profile)}" aria-label="${esc(t(language, 'frame.profile', values))}"><span class="avatar" aria-hidden="true">${esc(member.short)}</span>${name}</a>`;
-  return `<div class="rail-user"><span class="avatar" role="img" aria-label="${esc(t(language, 'frame.avatar', values))}">${esc(member.short)}</span>${name}</div>`;
+  if (profile) return `<a class="rail-user" href="${esc(profile)}" aria-label="${esc(t(language, 'frame.profile', values))}"><span class="avatar" aria-hidden="true">${avatarFace({ member, language, base })}</span>${name}</a>`;
+  return `<div class="rail-user"><span class="avatar" role="img" aria-label="${esc(t(language, 'frame.avatar', values))}">${avatarFace({ member, language, base })}</span>${name}</div>`;
 }
 
 /**
  * The app frame: skip link, navigation (a bottom bar on a phone, a rail from
  * 48rem), header and `<main id="main">`.
  *
- * - `member`: `{ name, short }`, the person looking.
+ * - `member`: `{ id, name, short, picture }`, the person looking (`picture` is the digest of their picture, or null).
  * - `title`: the title of the document, without the app's name.
  * - `current`: the key of the navigation item this page belongs to, `exact`
  *   when the page is that item's own page (aria-current="page"), not one
@@ -122,7 +137,7 @@ function railUser({ member, language, profile }) {
  *   `memberships`, for the name under the person in the rail of somebody who
  *   has more than one household.
  */
-export function appPage({ member, language, version, title, current, exact = false, header, body, script, nav }) {
+export function appPage({ member, language, version, title, current, exact = false, header, body, script, nav, wide = false }) {
   if (!nav || !Array.isArray(nav.items)) throw new TypeError('appPage needs the nav the dispatcher passes to a handler');
   const { base = '', household, memberships = [] } = nav;
   const profile = nav.profile ? `${base}/more/profile` : null;
@@ -133,7 +148,7 @@ export function appPage({ member, language, version, title, current, exact = fal
   <div class="heading">
     <h1>${esc(header.title)}</h1>${header.date ? `\n    <span class="date">${esc(header.date)}</span>` : ''}${chip}
   </div>
-  ${avatar({ member, language, profile, className: 'top-avatar' })}
+  ${avatar({ member, language, profile, className: 'top-avatar', base })}
 </header>`
     : `<header class="top top-below">
   <a class="back" href="${esc(header.back.startsWith('/h/') ? header.back : base + header.back)}" aria-label="${esc(t(language, 'frame.back'))}">${icon(CHEVRON_LEFT)}</a>
@@ -147,7 +162,7 @@ export function appPage({ member, language, version, title, current, exact = fal
 <nav class="nav" aria-label="${esc(t(language, 'frame.nav'))}">
 ${items}
 </nav>
-${railUser({ member, language, profile })}
+${railUser({ member, language, profile, base })}
 ${railHousehold({ household, language, switchable: memberships.length > 1 })}
 </div>
 <div class="frame">
@@ -163,7 +178,8 @@ ${body}
     version,
     body: html,
     script: ['frame.js', script ?? []].flat(),
-    bodyClass: 'app-body',
+    // `wide` lets a page such as the month view use the width of a large screen; the others keep their column.
+    bodyClass: wide ? 'app-body app-wide' : 'app-body',
     prefix: base,
   });
 }

@@ -2,7 +2,7 @@
 // a schedule is said in words, and the card with its fields. They live apart
 // from repeating.mjs because the expense form imports them and repeating.mjs
 // imports the expense pages, so a single file would be a cycle.
-import { INTERVALS } from '../../../public/lib/repeat.js';
+import { INTERVALS, WEEKEND_RULES } from '../../../public/lib/repeat.js';
 import { t } from '../../i18n/index.mjs';
 import { card, field } from './parts.mjs';
 import { esc } from './layout.mjs';
@@ -27,6 +27,16 @@ const SCHEDULE_KEYS = Object.freeze({
   12: 'repeating.sched_twelve',
 });
 
+// Written out in full for the same reason as the intervals.
+const WEEKEND_KEYS = Object.freeze({
+  on: 'repeating.weekend_on',
+  before: 'repeating.weekend_before',
+  after: 'repeating.weekend_after',
+});
+
+/** What an entry does with a due day on a weekend, in words. */
+export const weekendText = (entry, language) => t(language, WEEKEND_KEYS[entry.weekend ?? 'on']);
+
 /** "Every month on day 1." for an entry. */
 export const scheduleText = (entry, language) => t(language, SCHEDULE_KEYS[entry.interval_months], { day: entry.day_of_month });
 
@@ -41,12 +51,15 @@ export function scheduleCard({ language, entry, today }) {
   const locked = Boolean(entry && entry.booked > 0);
   const off = locked ? { disabled: true } : {};
   const intervals = INTERVALS.map(n => ({ value: n, label: text(INTERVAL_KEYS[n]), selected: n === (entry?.interval_months ?? 1) }));
+  const weekends = WEEKEND_RULES.map(rule => ({ value: rule, label: text(WEEKEND_KEYS[rule]), selected: rule === (entry?.weekend ?? 'on') }));
   return card({
     title: text('repeating.schedule_title'),
     body: `${field({ id: 'first_day', label: text('repeating.f_first_day'), type: 'date', value: entry?.first_day ?? today, hint: text('repeating.f_first_day_hint'), extra: { 'aria-required': 'true', ...off } })}
 ${field({ id: 'interval_months', label: text('repeating.f_interval'), options: intervals, extra: off })}
 ${field({ id: 'day_of_month', label: text('repeating.f_day_of_month'), type: 'number', value: entry ? entry.day_of_month : '', hint: text('repeating.f_day_of_month_hint'), extra: { min: 1, max: 31, inputmode: 'numeric', autocomplete: 'off', ...off } })}
+${field({ id: 'weekend', label: text('repeating.f_weekend'), options: weekends, hint: text('repeating.f_weekend_hint') })}
 ${field({ id: 'last_day', label: text('repeating.f_last_day'), type: 'date', value: entry?.last_day ?? '', hint: text('repeating.f_last_day_hint') })}
+<p class="hint" id="schedule-preview" data-today="${esc(today)}" data-text="${esc(text('repeating.preview'))}" data-lang="${esc(language)}" aria-live="polite" hidden></p>
 ${locked ? `<p class="hint">${esc(text('error.repeat.booked'))}</p>` : ''}`,
   });
 }

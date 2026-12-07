@@ -308,9 +308,13 @@ test('period: the payer with no days and no weight gets none of the leftover', (
   assert.deepEqual(result.shares, [{ member: 1, amount: 0, days: 0 }, { member: 2, amount: 51, days: 365 }, { member: 3, amount: 50, days: 365 }]);
 });
 
-test('period: a fixed split has no period, and the stays must be complete', () => {
+test('period: a fixed split keeps its amounts whatever the stays, and the stays must be complete for the others', () => {
   const fixed = { mode: 'fixed', members: [1, 2], fixed: { 1: 100 }, rest: 2 };
-  assert.equal(key(computeShares({ amount: 500, paidBy: 1, split: fixed, period: YEAR, stays: { 1: THERE, 2: THERE } })), 'error.period.fixed');
+  // The typed sums are for the whole period: a stay changes nothing and the shares carry no days.
+  const away = { 1: stayed('2027-05-01'), 2: THERE };
+  assert.deepEqual(computeShares({ amount: 500, paidBy: 1, split: fixed, period: YEAR, stays: away }).shares, [{ member: 1, amount: 100 }, { member: 2, amount: 400 }]);
+  assert.deepEqual(computeShares({ amount: 500, paidBy: 1, split: fixed, period: YEAR }).shares, [{ member: 1, amount: 100 }, { member: 2, amount: 400 }], 'the stays are not even asked for');
+  assert.equal(key(computeShares({ amount: 50, paidBy: 1, split: fixed, period: YEAR })), 'error.split.fixed_over', 'the amounts must still fit the expense');
   const bad = [undefined, null, {}, { 1: THERE }, { 1: THERE, 2: null }, { 1: THERE, 2: { moved_in: '2026-02-30', moved_out: null } }, { 1: THERE, 2: { moved_in: null } }, Object.create({ 2: THERE }, { 1: { value: THERE, enumerable: true } })];
   for (const stays of bad) assert.equal(key(computeShares({ amount: 500, paidBy: 1, split: equal([1, 2]), period: YEAR, stays })), 'error.split.members', JSON.stringify(stays));
   // Checks that come first still come first.

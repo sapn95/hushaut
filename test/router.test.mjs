@@ -64,6 +64,11 @@ test('a route that does not fit the rules stops the start', () => {
   assert.throws(() => buildTable([{ method: 'GET', path: '/x', handler, body: 'json' }]), /body must be none/);
   assert.ok(route({ body: 'json', scope: 'person', founder: true }));
   assert.ok(route({ admin: true }));
+  // A body limit of its own: a size, on a route that reads a body, up to a mebibyte.
+  assert.equal(buildTable([{ method: 'PUT', path: '/x', handler, limit: 5000 }])[0].limit, 5000);
+  assert.equal(buildTable([{ method: 'PUT', path: '/x', handler }])[0].limit, undefined);
+  for (const limit of [0, -1, 1.5, '5', 1024 * 1024 + 1]) assert.throws(() => route({ method: 'PUT', limit }), /limit must be a size/, String(limit));
+  assert.throws(() => route({ method: 'GET', limit: 10 }), /limit must be a size/, 'a GET reads no body');
   for (const path of ['x', '', '/x/', '/x//y', '/x/:', '/x/:Bad', '/x/a b', '/x/%41', '/x/:a/:a', '/x/..', '/x/.', '/x?y', '/x/*']) {
     assert.throws(() => route({ path }), /route path|segment|slash|parameter/, JSON.stringify(path));
   }

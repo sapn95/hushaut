@@ -9,7 +9,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
   assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'repeating', 'events']);
-  assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null }]);
+  assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
   assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'period_from', 'period_to', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at', 'shares']);
@@ -55,7 +55,7 @@ test('deleted bookings are left out, unless asked for, and then they say so', ()
 test('the export of an empty household is empty lists and an empty start', () => withLedger(({ stores }) => {
   assert.deepEqual(stores.exporter.data(), {
     household: { name: 'Home' },
-    members: [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null }],
+    members: [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }],
     start: { start_month: '2026-12', balances: [] },
     expenses: [],
     settlements: [],
