@@ -102,7 +102,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
 }
 
 /** Paths that are not a household's: the app answers them without a prefix. */
-const UNPREFIXED = /^\/(h\/|static\/|switch|welcome|manifest\.webmanifest|favicon\.ico|sw\.js|healthz|cal\/|api\/households)/;
+const UNPREFIXED = /^\/(h\/|static\/|switch|welcome|manifest\.webmanifest|favicon\.ico|sw\.js|share|healthz|cal\/|api\/households)/;
 
 /**
  * `withApp` for the tests of the household features: the first household is

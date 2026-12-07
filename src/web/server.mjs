@@ -50,6 +50,17 @@ const shownPath = path => (/^\/cal(?:\/|%2f|%5c)/i.test(path) ? '(a calendar pat
  */
 const FEED_PATH = /^\/cal\/([A-Za-z0-9_-]{43})\.ics$/;
 
+/**
+ * The path of the share target, the one write that is no write. A browser
+ * that shares to the installed app POSTs a multipart form here, and it cannot
+ * add the X-Requested-With header the other writes need. The route changes
+ * nothing and never reads the body: the answer is a redirect, sent with
+ * `connection: close`, so a shared file is neither buffered nor kept. The
+ * sign-in is still checked first. Only this path has the exception, and it is
+ * the dispatcher's, not a flag a route can set.
+ */
+export const SHARE_PATH = '/share';
+
 /** A request target is an absolute path: no host, no backslash (some parsers read it as a slash), no controls. */
 const SAFE_PATH = /^\/[\u0021-\u005b\u005d-\u007e\u0080-\uffff]*$/;
 
@@ -94,6 +105,11 @@ function send(res, status, type, body, extra = {}) {
     // manifest-src and worker-src are named although default-src covers
     // them: the app's manifest and service worker are meant, nothing else.
     'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    // The camera is for this site's own pages (the bill scanner) and nothing
+    // else. The header is one for every answer, not per page, so it names the
+    // camera for 'self' and switches off what the app never uses. The pages
+    // cannot be framed (frame-ancestors), so 'self' means the top-level page.
+    'permissions-policy': 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()',
     ...extra,
   });
   res.end(payload);
@@ -105,7 +121,7 @@ function deliver(res, answer, extra = {}) {
   switch (answer.kind) {
     case 'page': return send(res, answer.status, 'text/html', answer.html, extra);
     case 'json': return send(res, answer.status, 'application/json', JSON.stringify(answer.value));
-    case 'redirect': return send(res, answer.status, 'text/plain', '', { location: answer.location });
+    case 'redirect': return send(res, answer.status, 'text/plain', '', { location: answer.location, ...extra });
     // A member's picture is private to the household and shown only to its members. The address carries the digest, so a kept copy is never stale; without it the browser asks every time and gets a 304.
     case 'image': return send(res, answer.status, answer.type, answer.bytes, {
       etag: `"${answer.etag}"`,
@@ -342,7 +358,8 @@ export function createApp(deps) {
     // 3. A request that changes something must come from this site. This sits
     // before the lookup and applies to every path, so no route can opt out.
     const reads = req.method === 'GET' || req.method === 'HEAD';
-    if (!reads && !sameOrigin(req)) return refuse(403, 'error.cross_site');
+    const sharing = req.method === 'POST' && path === SHARE_PATH;
+    if (!reads && !sharing && !sameOrigin(req)) return refuse(403, 'error.cross_site');
 
     // 3b. A valid token is not a way in. An address with no household and no
     // right to start one gets the 403 page, and the log line says why without
@@ -400,7 +417,7 @@ export function createApp(deps) {
 
     // 6. The body.
     let body = null;
-    if (!reads) {
+    if (!reads && !sharing) {
       const read = await readJson(req, route.limit);
       if (read.status) return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
       body = read.value;
@@ -433,7 +450,8 @@ export function createApp(deps) {
       // Only a page read with GET sets it: an API answer or a redirect says
       // nothing about where the person was.
       const cookie = inside && req.method === 'GET' && isAnswer(answer) && answer.kind === 'page' && answer.status === 200;
-      return deliver(res, answer, cookie ? { 'set-cookie': hintCookie(inside.household.id) } : {});
+      // The share target's body was not read, so the connection must not be reused.
+      return deliver(res, answer, cookie ? { 'set-cookie': hintCookie(inside.household.id) } : sharing ? { connection: 'close' } : {});
     } catch (err) {
       const mapped = mapStoreError(err);
       if (!mapped) throw err;

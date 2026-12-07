@@ -24,7 +24,8 @@ export function raw(port, { method = 'GET', target = '/', headers = {}, pieces =
       if (length !== null && length !== undefined && text.length >= end + 4 + Number(length) && !/connection: close/i.test(text.subarray(0, end).toString('latin1'))) finish();
     });
     socket.on('error', err => {
-      if (!parts.length) reject(err);
+      // A server that has answered and closed may reset a client that still sends; the answer can arrive after the error, so the close decides.
+      if (!parts.length && err.code !== 'EPIPE' && err.code !== 'ECONNRESET') reject(err);
     });
     socket.on('close', () => { closed = true; finish(); });
     const timer = setTimeout(finish, wait);

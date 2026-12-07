@@ -62,7 +62,9 @@ export const routes = [
     handler: ctx => {
       const members = ctx.stores.members.list();
       if (members.filter(m => m.active === 1).length < 2) return page(fewMembersPage(ctx));
-      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month }));
+      // `?shared=1` and `?shared=none` come from /share: a shared item the worker took, or one it did not. Anything else is no marker.
+      const marker = ctx.query.get('shared');
+      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month, shared: marker === '1' || marker === 'none' ? marker : null }));
     },
   },
   {

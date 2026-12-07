@@ -215,6 +215,37 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   back in forced colours. The month view of the calendar passes `wide: true`
   to `appPage`, which sets `app-wide` on the body: only that page lets the grid
   grow and keeps the day panel at a fixed width.
+- A bill is read in the browser and nowhere else. `public/lib/qrbill.js` (shared
+  with the tests, in the shared-modules block of `eslint.config.mjs`) parses
+  the Swiss QR-bill payload strictly and says what goes into the form
+  (`formFill`): the amount only for CHF, the purpose within 80 characters,
+  never markup. `public/scan.js` writes into the fields of the new-expense form
+  and fires `input`, so `expense-form.js` stays the only script that knows the
+  form; it never fetches, which `test/scan-script.test.mjs` checks on the
+  source and on a full run. Payload text goes in with `textContent`. The page
+  asks only `scanCard()` and `scanBox()` in `pages/scan.mjs`, on a new expense
+  and not on an edit or a repeating entry. Nothing of a bill is stored in this
+  release, so no migration: a later release that stores it takes migration 8.
+  `BarcodeDetector` is feature-detected, with no polyfill.
+- The camera is allowed by the `Permissions-Policy` that `send()` writes on
+  every answer (`camera=(self)`, the rest off). The header is not per page, so
+  it is one line for the whole app. The CSP did not change: a preview of a
+  shared picture is a canvas, `img-src` has `data:` but no `blob:`.
+- Share target: the manifest's `share_target` is `/share`, with no household,
+  like `start_url`. `routes/share.mjs` picks the household the way `/` does and
+  redirects to `/expenses/new?shared=1|none`. The service worker answers the
+  POST on the device, keeps one picture or PDF and the words in the cache
+  `handover-share` (not `hushaut-...`, which the worker cleans up per version)
+  and answers 303. `public/lib/handover.js` takes it out and deletes it; both
+  files write the same names, and `test/sw.test.mjs` compares them. A
+  hand-over is deleted when read, and when older than ten minutes at the
+  worker's start, at activation and at any visit of the form. The server never
+  gets the file.
+- `POST /share` is the one write that does not need `X-Requested-With` or the
+  same-origin headers (`SHARE_PATH` in `server.mjs`), because a share from
+  another app carries neither. It sits behind Access, changes nothing, never
+  reads the body and answers with `connection: close`. The exception is the
+  dispatcher's own, not a route flag, and `test/dispatcher.test.mjs` names it.
 - The sign-out link on the More page goes to `/cdn-cgi/access/logout`, a path
   Cloudflare Access answers on its own edge. The app has no route there, the
   page shows the link only when Access is on (`ctx.signOut`), and
@@ -264,8 +295,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
-| `public/` | Browser scripts, stylesheet, service worker, fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
+| `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item), fonts, icon source |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 
@@ -348,6 +379,16 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - `fieldError()` looks for `[name="<field>"]`. A refusal for a group of
   fields (`period`) needs an element with that name, so the period group is a
   `<fieldset name="period">` with its own `period-error` slot, as the split is.
+- A cache key that starts with a slash in a script looks like a link to
+  `test/links.test.mjs`. The hand-over keys are full addresses of a name that
+  cannot exist (`https://handover.invalid/...`), the same from the worker and
+  the page.
+- A script that fires `input` on a field the form script listens to must run
+  after it: `scan.js` is the second module on the page, and modules run in
+  order.
+- hygiene reads an IBAN written in groups as well. Tests take the published
+  sample accounts and build every variant from them (a changed last digit, the
+  grouped form), never typing a second one.
 - A `<th>` or `<td>` in a page of the app must not carry a literal en dash:
   `test/layout.test.mjs` refuses it in the source. Write `\u2013`.
 - A key with a digit in its name (`repeating.interval_3`) is invisible to the
