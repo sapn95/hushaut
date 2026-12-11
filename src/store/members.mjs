@@ -6,6 +6,9 @@
 
 import { isDay } from '../../public/lib/period.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.mjs';
+import { addWeeks } from '../cal/week.mjs';
+import { localDate } from '../cal/zone.mjs';
+import { leaveRotations } from './chores.mjs';
 import { shownEtagSql } from './pictures.mjs';
 import { checkContext, checkVersion, nextMemberId, requireAdmin, requireId, requireVersion, writeOp } from './shared.mjs';
 
@@ -94,7 +97,7 @@ const SELECT_MEMBER = `SELECT m.id, m.name, m.short, m.language, m.active, m.rol
                          FROM member m WHERE m.household_id = ?`;
 
 /** Member access on top of the database module, bound to one household. */
-export function createMembers(db, { householdId }) {
+export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
   /** The member of this household behind an address, or undefined. */
   function findByEmail(email) {
     return db.get(
@@ -322,6 +325,8 @@ export function createMembers(db, { householdId }) {
       if (before.id === ctx.by) throw new ConflictError('member', 'error.member.self');
       checkVersion(before.version, version);
       keepAnAdmin(() => db.run('UPDATE member SET active = ?, version = version + 1 WHERE id = ? AND household_id = ?', active, before.id, householdId));
+      // A person who is switched off leaves the chore rotations from next week on; the weeks up to then stay as they were (ADR 11).
+      if (!active) leaveRotations(db, householdId, before.id, addWeeks(localDate(ctx.now, timeZone), 1));
       writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'active', before: snapshot(before), after: snapshot({ ...before, active }) });
       return get(before.id);
     });
@@ -350,6 +355,11 @@ export function createMembers(db, { householdId }) {
         OR EXISTS (SELECT 1 FROM repeating r, json_each(r.split, '$.members') p WHERE r.household_id = ?2 AND p.value = ?1)
         OR EXISTS (SELECT 1 FROM event_member WHERE member_id = ?1)
         OR EXISTS (SELECT 1 FROM event WHERE created_by = ?1)
+        OR EXISTS (SELECT 1 FROM chore_member WHERE member_id = ?1)
+        OR EXISTS (SELECT 1 FROM chore WHERE created_by = ?1)
+        OR EXISTS (SELECT 1 FROM chore_week WHERE done_by = ?1 OR handed_to = ?1 OR handed_by = ?1 OR skipped_by = ?1)
+        OR EXISTS (SELECT 1 FROM waste WHERE created_by = ?1)
+        OR EXISTS (SELECT 1 FROM household_note WHERE updated_by = ?1)
         OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1) AND entity <> 'feed') AS used`,
         id, householdId,
       ).used;

@@ -7,6 +7,20 @@ it has no runtime dependency.
 
 ## State
 
+0.13.0 adds chores, waste days and household notes. A chore goes round the
+people you pick, one person a week, and is ticked, handed over for a week or
+skipped. Who has it is computed from the rotation, so a person who moves out
+leaves it from the next week without shifting the weeks before (see
+`docs/adr/0011-chore-rotation.md`). The days waste is collected are entered by
+hand (kind, day, optionally every n weeks until a last day). The "Chores" page
+shows this week, next week and the next four weeks of waste, and the overview
+has a card for your own chores. The calendar draws both as marks, and your
+feed carries your chores as all-day weeks and the waste days. The household
+notes under More are one plain-text page that every member can edit, with a 409
+and the stored text offered when two people save at once. They may hold a
+Wi-Fi password: the text is in the JSON export, and in no log line and no
+feed.
+
 0.12.0 adds the month close: a month that is over can be closed, its balances
 become the carry of the next month, and the books of the closed month are
 locked. 0.9.0 makes the calendar friendlier: single days of a repeating event can be

@@ -14,6 +14,7 @@ import { eventDetailPage } from '../pages/calendar-detail.mjs';
 import { feedPage } from '../pages/calendar-feed.mjs';
 import { eventFormPage } from '../pages/calendar-form.mjs';
 import { monthPage, FIRST_MONTH, LAST_MONTH } from '../pages/calendar-month.mjs';
+import { dayExtras } from '../pages/calendar-chores.mjs';
 import { gridOf } from '../pages/calendar-parts.mjs';
 
 /** What a write needs to know about who is acting and when. */
@@ -64,7 +65,7 @@ export const routes = [
           if (!(err instanceof NotFoundError)) throw err;
         }
       }
-      return page(monthPage({ ...ctx, month, selected, occurrences, members: stores.members.list(), undone }));
+      return page(monthPage({ ...ctx, month, selected, occurrences, members: stores.members.list(), undone, extras: dayExtras(stores, grid.start, grid.end) }));
     },
   },
   {

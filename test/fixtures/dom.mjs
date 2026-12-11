@@ -57,6 +57,7 @@ export function element(extra = {}) {
     removeAttribute: name => { delete attributes[name]; },
     getAttribute: name => attributes[name] ?? null,
     append(...nodes) { this.children.push(...nodes); },
+    focus() { this.focused = true; },
     ...extra,
   };
 }

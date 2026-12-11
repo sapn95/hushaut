@@ -239,8 +239,8 @@ const PAGES = [
 const DOWNLOADS = ['/export/expenses.csv', '/export/settlements.csv', '/export/hushaut.json'];
 /** A GET route a signed-in person does not see as a page: the way in for a new address, which sends a member on. */
 const WELCOME = '/welcome';
-/** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs, the answer of `/api/list` in list-routes.test.mjs. */
-const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/budgets', '/close', '/api/list', '/members/:id/picture', '/share'];
+/** Pages of a person and of the administration: tested in households-frame.test.mjs and admin.test.mjs. The calendar's are tested in calendar-pages.test.mjs, the answer of `/api/list` in list-routes.test.mjs, those of the chores and the notes in chores-routes.test.mjs and notes-routes.test.mjs. */
+const ELSEWHERE = ['/switch', '/more/admin', '/calendar', '/calendar/agenda', '/calendar/new', '/calendar/feed', '/calendar/:id', '/calendar/:id/edit', '/repeating', '/repeating/new', '/repeating/:id', '/year', '/budgets', '/close', '/api/list', '/chores', '/chores/manage', '/api/chores', '/notes', '/api/notes', '/members/:id/picture', '/share'];
 
 test('this file visits every GET route of the app', () => {
   const visited = new Set([...PAGES.map(p => p.pattern), ...DOWNLOADS, WELCOME, ...ELSEWHERE]);
@@ -456,7 +456,7 @@ test('Luca and Mara keep a household for a month and every page and export tells
       const json = await get('luca', '/export/hushaut.json');
       assert.equal(json.status, 200);
       const data = JSON.parse(json.body);
-      assert.deepEqual(Object.keys(data).toSorted(), ['budgets', 'carry', 'events', 'expenses', 'household', 'list', 'members', 'repeating', 'settlements', 'start'], `${note}: the JSON has these parts and no more`);
+      assert.deepEqual(Object.keys(data).toSorted(), ['budgets', 'carry', 'chores', 'events', 'expenses', 'household', 'list', 'members', 'notes', 'repeating', 'settlements', 'start', 'waste'], `${note}: the JSON has these parts and no more`);
       assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }], `${note}: the people in the JSON`);
       assert.deepEqual(data.start.balances, want.start, `${note}: the start balance in the JSON`);
       assert.deepEqual(

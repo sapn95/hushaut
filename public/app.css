@@ -1683,3 +1683,64 @@ form[hidden] { display: none; }
 @media (forced-colors: active) {
   .shop-item[data-done="1"] .shop-box { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+
+/* ---- chores, waste collection and the household notes (0.13.0) -------------
+   A row says its state with an icon and a sentence, and a state also changes
+   the edge of the row (solid, dashed, dotted), so colour is never the only
+   sign. Buttons are 44px high. */
+
+/* On a phone the two columns of the overview are one stack, and the week's chores come first in it: they are what a person opens the app for. From 64rem the card stands at the top of the right column. */
+@media not all and (min-width: 64rem) {
+  .overview-grid > .col { display: contents; }
+  .overview-grid .chores-first { order: -1; }
+}
+.chores { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.chore { display: flex; flex-direction: column; gap: 10px; padding: 12px 0 12px 10px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--line); }
+.chore-mine { border-left-color: var(--ink); }
+/* Done is a solid green edge, skipped and nobody a dashed grey one, and an open row keeps the plain line: the three differ in colour and in shape. */
+.chore-done { border-left-color: var(--positive); }
+.chore-skipped, .chore-nobody { border-left-color: var(--muted); border-left-style: dashed; }
+.chore-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.chore-name { font-weight: 700; overflow-wrap: anywhere; }
+.chore-note { font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.chore-who, .chore-state { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9375rem; }
+.chore-state .icon { flex: none; }
+.chore-state.is-done { color: var(--positive); }
+.chore-state.is-skipped, .chore-state.is-nobody { color: var(--muted); }
+.chore-done .chore-name, .chore-skipped .chore-name { color: var(--muted); font-weight: 500; }
+.chore-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.chore-btn { min-height: 44px; }
+/* The disclosures of a chore row and of the management page look like the buttons beside them, with the chevron the other disclosures use. */
+.chore-hand { flex: 0 1 auto; }
+.chore-hand[open] { flex: 1 1 100%; }
+.chore-hand summary, .manage-edit summary { gap: 8px; cursor: pointer; list-style: none; }
+.chore-hand summary::-webkit-details-marker, .manage-edit summary::-webkit-details-marker { display: none; }
+.chore-hand summary::after, .manage-edit summary::after { content: ''; flex: none; width: 0.4rem; height: 0.4rem; margin-bottom: 0.2rem; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.chore-hand[open] summary::after, .manage-edit[open] summary::after { margin: 0.2rem 0 0; transform: rotate(-135deg); }
+.chore-hand[open] summary, .manage-edit[open] summary { margin-bottom: 8px; }
+.chore-hand-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 6px; }
+.chore-hand-row select { flex: 1 1 10rem; min-height: 44px; }
+.chores-preview .chore { gap: 6px; }
+.waste-days { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.waste-day { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.waste-day .icon { flex: none; color: var(--muted); }
+.waste-what { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.waste-when { color: var(--muted); font-size: 0.9375rem; text-align: right; }
+.waste-soon { font-weight: 700; color: var(--ink); }
+.cal-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--dash); }
+.cal-extra-title { display: flex; align-items: center; gap: 6px; font-size: 0.9375rem; font-weight: 700; }
+.manage { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.manage-item { display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.manage-head { display: flex; align-items: center; gap: 8px; }
+.tag { padding: 2px 8px; border: 1px solid var(--control); border-radius: 999px; color: var(--muted); font-size: 0.75rem; }
+.rotation { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rotation legend { padding: 0; font-weight: 600; }
+.rotation-list { display: flex; flex-direction: column; margin: 8px 0; padding: 0; list-style: none; }
+.rotation-item { display: flex; align-items: center; gap: 2px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.rotation-pick { display: flex; flex: 1; align-items: center; gap: 10px; min-height: 44px; min-width: 0; }
+.rotation-pick input { width: 22px; height: 22px; flex: none; }
+.notes-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; }
+#body, #current-body { width: 100%; min-height: 8rem; padding: 10px 12px; border: 1px solid var(--control); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; resize: vertical; }
+.notes-current { display: flex; flex-direction: column; gap: 6px; }
+.notes-current[hidden] { display: none; }
+.waste-label[hidden] { display: none; }

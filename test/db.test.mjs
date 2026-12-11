@@ -28,9 +28,9 @@ test('a fresh database gets the schema, the version and the pragmas', () => with
     assert.equal(db.path, join(dir, 'nested', 'data', DB_FILE), 'the data directory is created');
     assert.equal(db.version(), MIGRATIONS.at(-1).version);
     assert.deepEqual(db.all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map(r => r.name), [
-      'budget', 'cal_feed', 'carry', 'event', 'event_member', 'event_skip', 'expense', 'household', 'list_item', 'member', 'member_email', 'member_picture', 'member_signin_picture', 'op', 'repeating', 'settlement', 'share',
+      'budget', 'cal_feed', 'carry', 'chore', 'chore_member', 'chore_week', 'event', 'event_member', 'event_skip', 'expense', 'household', 'household_note', 'list_item', 'member', 'member_email', 'member_picture', 'member_signin_picture', 'op', 'repeating', 'settlement', 'share',
       // AUTOINCREMENT on op makes SQLite keep its counter here.
-      'sqlite_sequence',
+      'sqlite_sequence', 'waste',
     ]);
     assert.equal(db.get('PRAGMA journal_mode').journal_mode, 'wal');
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1);

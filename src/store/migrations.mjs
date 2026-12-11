@@ -752,4 +752,150 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'a carry for a month before the open month cannot be removed'); END;
     `,
   },
+  {
+    version: 11,
+    // Chores, waste collection days and the household notes (0.13.0).
+    //
+    // A chore is a name and a rotation. The rotation is never stored per week:
+    // `chore_member` holds the order of the people and the weeks they are in it
+    // (`from_week` up to, not including, `to_week`; `to_week` empty means still
+    // in), and who has a week is worked out from that and `start_week` (ADR 11).
+    // A change of the order or of the people closes the old rows and opens new
+    // ones from the next week, so no week that has passed is worked out
+    // differently afterwards. A week is its Monday, so every week column must
+    // be one. `chore_week` is the one row a week may have: ticked, handed over
+    // or skipped, each with who and when; a skipped week has neither of the
+    // other two. `chore.deleted_at` is the soft delete, as for an event.
+    //
+    // `waste` is a collection day entered by hand: a kind from a fixed list
+    // (checked in code, so it can grow), a free label for the kind "other", the
+    // first day, and for a repeating one the number of weeks between two days
+    // and the last day. `household_note` is one text per household with the
+    // version and who changed it last. Every row names a household, and a
+    // trigger refuses a member of another household in any column.
+    sql: `
+      CREATE TABLE chore (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+        note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 400),
+        start_week TEXT NOT NULL CHECK (start_week IS date(start_week) AND strftime('%w', start_week) = '1'),
+        paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        created_by INTEGER REFERENCES member(id),
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX chore_household ON chore(household_id, deleted_at);
+
+      CREATE TRIGGER chore_household_insert BEFORE INSERT ON chore
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'chore crosses households'); END;
+      CREATE TRIGGER chore_household_update BEFORE UPDATE ON chore
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'chore crosses households'); END;
+
+      CREATE TABLE chore_member (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        chore_id INTEGER NOT NULL REFERENCES chore(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 99),
+        from_week TEXT NOT NULL CHECK (from_week IS date(from_week) AND strftime('%w', from_week) = '1'),
+        to_week TEXT CHECK (to_week IS NULL OR (to_week IS date(to_week) AND strftime('%w', to_week) = '1')),
+        UNIQUE (chore_id, member_id, from_week),
+        CHECK (to_week IS NULL OR to_week > from_week)
+      ) STRICT;
+      CREATE INDEX chore_member_chore ON chore_member(chore_id);
+      CREATE INDEX chore_member_member ON chore_member(member_id);
+
+      CREATE TRIGGER chore_member_household_insert BEFORE INSERT ON chore_member
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM chore WHERE id = NEW.chore_id)
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'chore member crosses households'); END;
+      CREATE TRIGGER chore_member_household_update BEFORE UPDATE OF household_id, chore_id, member_id ON chore_member
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM chore WHERE id = NEW.chore_id)
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'chore member crosses households'); END;
+
+      CREATE TABLE chore_week (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        chore_id INTEGER NOT NULL REFERENCES chore(id),
+        week TEXT NOT NULL CHECK (week IS date(week) AND strftime('%w', week) = '1'),
+        done_by INTEGER REFERENCES member(id),
+        done_at TEXT,
+        handed_to INTEGER REFERENCES member(id),
+        handed_by INTEGER REFERENCES member(id),
+        handed_at TEXT,
+        skipped_by INTEGER REFERENCES member(id),
+        skipped_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        PRIMARY KEY (chore_id, week),
+        CHECK ((done_by IS NULL) = (done_at IS NULL)),
+        CHECK ((handed_to IS NULL) = (handed_at IS NULL) AND (handed_by IS NULL) = (handed_at IS NULL)),
+        CHECK ((skipped_by IS NULL) = (skipped_at IS NULL)),
+        CHECK (skipped_at IS NULL OR (done_at IS NULL AND handed_at IS NULL))
+      ) STRICT;
+
+      CREATE TRIGGER chore_week_household_insert BEFORE INSERT ON chore_week
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM chore WHERE id = NEW.chore_id)
+        OR (NEW.done_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.done_by))
+        OR (NEW.handed_to IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.handed_to))
+        OR (NEW.handed_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.handed_by))
+        OR (NEW.skipped_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.skipped_by))
+      BEGIN SELECT RAISE(ABORT, 'chore week crosses households'); END;
+      CREATE TRIGGER chore_week_household_update BEFORE UPDATE ON chore_week
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.chore_id IS NOT OLD.chore_id
+        OR (NEW.done_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.done_by))
+        OR (NEW.handed_to IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.handed_to))
+        OR (NEW.handed_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.handed_by))
+        OR (NEW.skipped_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.skipped_by))
+      BEGIN SELECT RAISE(ABORT, 'chore week crosses households'); END;
+
+      CREATE TABLE waste (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 20),
+        label TEXT NOT NULL DEFAULT '' CHECK (length(label) <= 160),
+        day TEXT NOT NULL CHECK (day IS date(day)),
+        every_weeks INTEGER CHECK (every_weeks IS NULL OR every_weeks BETWEEN 1 AND 52),
+        until_day TEXT CHECK (until_day IS NULL OR until_day IS date(until_day)),
+        deleted_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        created_by INTEGER REFERENCES member(id),
+        created_at TEXT NOT NULL,
+        CHECK (until_day IS NULL OR (every_weeks IS NOT NULL AND until_day >= day))
+      ) STRICT;
+      CREATE INDEX waste_household ON waste(household_id, deleted_at);
+
+      CREATE TRIGGER waste_household_insert BEFORE INSERT ON waste
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'waste day crosses households'); END;
+      CREATE TRIGGER waste_household_update BEFORE UPDATE ON waste
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.created_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.created_by))
+      BEGIN SELECT RAISE(ABORT, 'waste day crosses households'); END;
+
+      CREATE TABLE household_note (
+        household_id INTEGER PRIMARY KEY REFERENCES household(id),
+        body TEXT NOT NULL CHECK (length(body) <= 8000),
+        version INTEGER NOT NULL CHECK (version >= 1),
+        updated_by INTEGER REFERENCES member(id),
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE TRIGGER household_note_household_insert BEFORE INSERT ON household_note
+      WHEN NEW.updated_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.updated_by)
+      BEGIN SELECT RAISE(ABORT, 'note crosses households'); END;
+      CREATE TRIGGER household_note_household_update BEFORE UPDATE ON household_note
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.updated_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.updated_by))
+      BEGIN SELECT RAISE(ABORT, 'note crosses households'); END;
+    `,
+  },
 ];

@@ -4,7 +4,7 @@
 // is no address and no client id in it.
 import { shownEtagSql } from './pictures.mjs';
 
-export function createExporter(db, { householdId, household }) {
+export function createExporter(db, { householdId, household, chores, waste, notes }) {
   /**
    * `{ household, members, start, carry, expenses, settlements, repeating, budgets, events, list }`, oldest booking first.
    * `household` is `{ name, start_month, open_month }`, `carry` is every carry row, `[{ month, member, amount, source }]` (`start` or `close`): the balance of the open month is its carry plus the bookings from its first day on. `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
@@ -15,7 +15,7 @@ export function createExporter(db, { householdId, household }) {
    * well. `repeating` is the entries, without the retry key. `budgets` is every budget change, `[{ category, from_month, amount, set_by, set_at }]`: the budget of a month is the latest row not after it. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
    * plus `members`: the ids it concerns, empty for everybody, and `skips`: the days of a repeating event that are left out, `[{ day, reason }]`. No feed and no
-   * token hash leave the store. `list` is the shopping list: `[{ id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version }]`, the flags as booleans; removed items only with `includeDeleted`.
+   * token hash leave the store. `chores` is every chore with its rotation rows (`rotation`: `[{ member, position, from_week, to_week }]`, the order of the people and the weeks each one stands in it) and the weeks that have a state (`weeks`: done, handed over or skipped, with who and when); `waste` is the waste collection entries, `[{ id, kind, label, day, every_weeks, until_day, deleted_at, version, created_by, created_at }]`; `notes` is the household notes, `{ body, version, updated_by, updated_at }`, the text in full, because it may hold a password and the export is the one place besides its own page that has it. `list` is the shopping list: `[{ id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version }]`, the flags as booleans; removed items only with `includeDeleted`.
    */
   function data({ includeDeleted = false } = {}) {
     const live = includeDeleted ? '' : 'AND deleted_at IS NULL';
@@ -75,6 +75,9 @@ export function createExporter(db, { householdId, household }) {
         `SELECT id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version
            FROM list_item WHERE household_id = ? ${includeDeleted ? '' : 'AND removed = 0'} ORDER BY id`, householdId,
       ).map(row => ({ ...row, done: row.done === 1, removed: row.removed === 1 })),
+      chores: chores.exportRows({ includeDeleted }),
+      waste: waste.exportRows({ includeDeleted }),
+      notes: notes.get(),
     };
   }
 

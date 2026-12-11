@@ -455,6 +455,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item and keeps the shopping list page for offline use), fonts, icon source |
 | `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the offline queue of the shopping list (`offline-queue.js`, with `queue-store.js` for IndexedDB, which is not shared), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
+| `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
 | `docs/adr/` | Decision records |
 
 ## Traps that happened
@@ -568,3 +569,15 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - The export holds `carry` (every row) and `household.open_month`. The member
   page of the administration reads `carry` to decide who can be removed,
   because a carry row, even one of 0, refers to a member.
+- A week is its Monday (`weekStart`). Week and action go in the JSON body of
+  `/api/chores/:id/week`, because a route path segment is a literal or digits.
+- Who has a chore is computed (`holdersBetween`), never stored per week. A
+  change to the rotation takes effect from next Monday, so the past stays. Read
+  `docs/adr/0011-chore-rotation.md` before touching it.
+- Waste days are not calendar events (no every-n-weeks there). The calendar
+  page and the feed draw them from `waste`.
+- The household notes can hold a password. Never log the body, never put it in
+  the feed, and the history row keeps the length only. The JSON export has it.
+- Migration 11 is the newest. A new test of a table list (`db.test.mjs`) and
+  the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
+  names.

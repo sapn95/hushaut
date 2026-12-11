@@ -11,6 +11,7 @@ import { createAccess } from './access.mjs';
 import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
 import { createBudgets } from './budgets.mjs';
+import { createChores } from './chores.mjs';
 import { createClose } from './close.mjs';
 import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
@@ -19,9 +20,11 @@ import { createHousehold } from './household.mjs';
 import { createList } from './list.mjs';
 import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
+import { createNotes } from './notes.mjs';
 import { createPictures } from './pictures.mjs';
 import { createRepeating } from './repeating.mjs';
 import { createSettlements } from './settlements.mjs';
+import { createWaste } from './waste.mjs';
 
 /** The zone the household lives in, when the caller names none (the default of `DISPLAY_TIME_ZONE`). */
 export const DEFAULT_TIME_ZONE = 'Europe/Zurich';
@@ -48,9 +51,12 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
     if (!db.get('SELECT 1 AS found FROM household WHERE id = ?', id)) throw new NotFoundError();
     const household = createHousehold(db, { householdId: id, timeZone });
     const ledger = createLedger(db, { householdId: id, timeZone });
+    const chores = createChores(db, { householdId: id, timeZone });
+    const waste = createWaste(db, { householdId: id });
+    const notes = createNotes(db, { householdId: id });
     const set = {
       id,
-      members: createMembers(db, { householdId: id }),
+      members: createMembers(db, { householdId: id, timeZone }),
       pictures: createPictures(db, { householdId: id }),
       household,
       expenses: createExpenses(db, { householdId: id, timeZone }),
@@ -61,8 +67,11 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       budgets: createBudgets(db, { householdId: id, timeZone, ledger }),
       events: createEvents(db, { householdId: id }),
       list: createList(db, { householdId: id }),
+      chores,
+      waste,
+      notes,
       feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
-      exporter: createExporter(db, { householdId: id, household }),
+      exporter: createExporter(db, { householdId: id, household, chores, waste, notes }),
     };
     bound.set(id, set);
     return set;
