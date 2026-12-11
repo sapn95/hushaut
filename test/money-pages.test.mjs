@@ -326,7 +326,7 @@ test('the dialog holds the people, the way, the day and every text a state needs
     assert.match(german, /<select id="from_member" name="from_member"[^>]*>\s*<option value="">Wähle eine Person<\/option><option value="1">Luca<\/option><option value="2">Mara<\/option><\/select>/);
     assert.match(german, /<select id="to_member" name="to_member"/);
     assert.match(german, /<input id="amount" name="amount" aria-describedby="amount-error" inputmode="decimal" autocomplete="off" required class="input-amount" type="text">/);
-    assert.match(german, /<input id="day" name="day" aria-describedby="day-error" required type="date" value="2026-12-05">/);
+    assert.match(german, /<input id="day" name="day" aria-describedby="day-hint day-error" required type="date" value="2026-12-05">/);
     assert.match(german, /<button type="button" aria-pressed="true" data-way="twint">TWINT<\/button>\s*<button type="button" aria-pressed="false" data-way="bank">Bank<\/button>\s*<button type="button" aria-pressed="false" data-way="cash">Bar<\/button>/);
     assert.match(german, /<input type="hidden" id="way" name="way" value="twint">/);
     assert.match(german, /<p class="field-error" id="way-error" aria-live="polite" hidden><\/p>/);
@@ -402,6 +402,20 @@ test('the start balance is a change too: "You set the start balance" for the one
     app.stores.household.setStart({ start_month: '2026-12', balances: { 1: 500, 2: -500 } }, { by: 1, now: NOW });
     assert.match(plain((await asLuca('/')).body), /Du hast das Startsaldo gesetzt/);
     assert.match(plain((await asMara('/')).body), /Luca set the start balance/);
+  }));
+
+test('?closed= adds the moved-date notice after a save, only for a valid month before the open one, and the dialog hints at it', () =>
+  withHome(async app => {
+    const { asLuca, asMara } = await twoMembers(app, { mara: 'en' });
+    const open = app.db.get('SELECT open_month FROM household').open_month;
+    const [year, month] = open.split('-').map(Number);
+    const earlier = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+    assert.match((await asMara(`/settle?saved=1&closed=${earlier}`)).body, /is closed\. The payment is dated /);
+    assert.match((await asLuca(`/settle?saved=1&closed=${earlier}`)).body, /ist abgeschlossen\. Die Zahlung ist auf den /);
+    for (const query of [`saved=1&closed=${open}`, 'saved=1&closed=9999-12', 'saved=1&closed=x', 'saved=1&closed=2026-13', 'saved=1&closed=', `closed=${earlier}`]) {
+      assert.ok(!(await asMara(`/settle?${query}`)).body.includes('is closed.'), query);
+    }
+    assert.match((await asMara('/settle')).body, /Months before .* are closed\. An earlier date is booked on /);
   }));
 
 test('a household of one gets a short notice with a link to the members on /settle, and nothing to settle', () =>
