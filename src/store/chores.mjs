@@ -169,10 +169,12 @@ export function createChores(db, { householdId, timeZone }) {
 
   /** A chore as a caller sees it. `members` is the rotation from next week on, in order. */
   function out(row, entries, now) {
+    const nextWeek = addWeeks(mondayOf(now), 1);
     return {
       id: row.id, name: row.name, note: row.note, start_week: row.start_week, paused: row.paused === 1, deleted_at: row.deleted_at,
       version: row.version, created_by: row.created_by, created_at: row.created_at,
-      members: configuredAt(entries, addWeeks(mondayOf(now), 1)),
+      // A chore that has not started yet is configured from its start week on, so that is the week to read.
+      members: configuredAt(entries, row.start_week > nextWeek ? row.start_week : nextWeek),
     };
   }
 
@@ -415,8 +417,8 @@ export function createChores(db, { householdId, timeZone }) {
         case 'skip':
           if (state.done) throw new ConflictError('week', 'error.chore.done');
           if (state.handed) throw new ConflictError('week', 'error.chore.handed');
-          if (rotation === null) throw new ConflictError('id', 'error.chore.nobody');
           if (state.skipped) return state;
+          if (rotation === null) throw new ConflictError('id', 'error.chore.nobody');
           return write({ skipped_by: ctx.by, skipped_at: now });
         default:
           return state.skipped ? write({ skipped_by: null, skipped_at: null }) : state;

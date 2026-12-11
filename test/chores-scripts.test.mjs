@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { element, fakeForm, plain, run, settle } from './fixtures/dom.mjs';
 
 /** A fetch that records its calls and answers from `answer(url, options, n)`. */
-function network(answer) {
+function network(answer, hold) {
   const sent = [];
   const fetch = async (url, options) => {
     sent.push([url, options]);
+    if (hold) await hold(url, options);
     const { status, data } = answer(url, options, sent.length);
     return { status, json: async () => data };
   };
@@ -104,7 +105,7 @@ function manageWorld({ answer = () => ({ status: 201, data: {} }), kind = 'chore
   page.form.querySelector = s => (s === '.waste-label' ? labelBox : realOne(s));
   const status = element();
   const slot = element({ hidden: true });
-  const root = element({ dataset: { msgNetwork: 'No connection.', msgServer: 'Server error.' }, querySelector: s => (s === '[data-banner]' ? slot : null) });
+  const root = element({ dataset: { msgNetwork: 'No connection.', msgServer: 'Server error.', msgExpired: 'Session expired.', msgReload: 'Reload' }, querySelector: s => (s === '[data-banner]' ? slot : null) });
   const net = network(answer);
   const loc = location();
   const doc = {
@@ -204,12 +205,15 @@ test('pause, delete and restore send the version of their item; waste buttons us
   answer = { status: 0, data: null };
   await w.click(b);
   assert.equal(w.slot.textContent, 'No connection.');
+  answer = { status: 401, data: null };
+  await w.click(b);
+  assert.deepEqual([w.slot.textContent, w.slot.children.at(-1)?.textContent, w.slot.children.at(-1)?.href], ['Session expired.', 'Reload', ''], 'the ended session has its notice and the reload link');
   assert.equal(w.loc.assigned.length, 2);
 });
 
 // --- the notes page ---------------------------------------------------------
 
-function notesWorld(answer, version = '2') {
+function notesWorld(answer, version = '2', hold) {
   const page = fakeForm({ names: ['body'], values: { body: 'Example_my_text' }, dataset: { version, msgStale: 'Somebody saved first.', msgLast: 'Just changed by somebody else.', msgEmpty: 'Nothing written yet.' } });
   const current = element({ value: '' });
   const box = element({ hidden: true });
@@ -217,7 +221,7 @@ function notesWorld(answer, version = '2') {
   shown.textContent = 'Example_old_stored';
   const last = element();
   last.textContent = 'Last changed by Mara.';
-  const net = network(answer);
+  const net = network(answer, hold);
   const loc = location();
   run(['lib/api.js', 'lib/form.js', 'notes.js'], {
     document: { body: { dataset: { base: '/h/1' } }, getElementById: id => ({ 'notes-form': page.form, 'current-body': current, 'notes-current': box, 'notes-text': shown, 'notes-last': last })[id] ?? page.slots[id] ?? null, createElement: page.document.createElement },
@@ -270,4 +274,24 @@ test('a stale save whose stored text cannot be read, and any other refusal, show
   await long.submit();
   assert.equal(long.page.slots['body-error'].textContent, 'Too long.');
   assert.deepEqual(long.loc.assigned, []);
+});
+
+test('while a save is pending the text cannot be edited, and the stored one is read once even when the button is pressed again', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const w = notesWorld((url, options) => (options.method === 'PUT'
+    ? { status: 409, data: { field: 'version', error: 'Stale', current: 5 } }
+    : { status: 200, data: { body: 'Example_stored', version: 5 } }), '2', () => (w.net.sent.length === 2 ? gate : undefined));
+  const first = w.page.form.listeners.submit({ preventDefault() {} });
+  assert.equal(w.page.fields.body.readOnly, true, 'the box is locked at once');
+  await settle();
+  assert.deepEqual(w.net.sent.map(([, o]) => o.method), ['PUT', 'GET'], 'the conflict read is under way');
+  await w.submit();
+  assert.equal(w.net.sent.length, 2, 'a second press waits for the recovery to end');
+  release();
+  await first;
+  await settle();
+  assert.deepEqual([w.page.fields.body.readOnly, w.current.value], [false, 'Example_stored'], 'the box is open again');
+  await w.submit();
+  assert.equal(w.net.sent[2][1].method, 'PUT', 'and saving works again');
 });

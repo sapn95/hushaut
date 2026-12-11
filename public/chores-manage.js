@@ -62,11 +62,8 @@ async function press(button) {
     return;
   }
   button.disabled = false;
-  const root = document.getElementById('manage-root');
-  const slot = root.querySelector('[data-banner]');
-  slot.className = 'banner banner-error';
-  slot.textContent = code === 0 ? root.dataset.msgNetwork : data?.error ?? root.dataset.msgServer;
-  slot.hidden = false;
+  // The page root carries the texts, so a 401 gets the shared notice with its reload link.
+  report(document.getElementById('manage-root'), { status: code, data });
 }
 
 /** Moves a person up or down in a rotation list, and says so for a screen reader. */

@@ -24,7 +24,8 @@ test('before anybody wrote: version 0, an empty page that says so, and a form fo
   assert.match(html, /Noch nichts eingetragen/);
   assert.match(html, /Noch nie geändert/);
   assert.match(html, /<form id="notes-form" method="post" data-version="0"/);
-  assert.match(html, new RegExp(`<textarea id="body" name="body" rows="12" maxlength="${MAX_NOTES}"`));
+  assert.match(html, /<textarea id="body" name="body" rows="12" aria-describedby/);
+  assert.doesNotMatch(html, /<textarea[^>]*maxlength/, 'the store counts characters, a native limit counts UTF-16 units');
   assert.match(html, /Er steht im JSON-Export, aber nicht im Kalender-Abo und in keinem Protokoll/, 'the page says where the text goes');
   assert.match(html, /<script[^>]* src="[^"]*notes\.js"/);
   assert.doesNotMatch(html, /error\.|undefined/);
@@ -43,6 +44,12 @@ test('a save is 200 with the stored notes, shows on the page with who and when, 
   assert.match(html, /Zuletzt geändert von Mara, /);
   assert.match(html, /<form id="notes-form" method="post" data-version="2"/);
   assert.match((await call('/notes', { jwt: MARA_JWT() })).body, /Last changed by Mara, /);
+}));
+
+test('the editor holds the text as stored: the parser drops one newline after the tag, so one is written first', () => withHome(async ({ call, members }) => {
+  people(members);
+  await put(call, { body: '\nExample_Wifi', version: 0 });
+  assert.match((await call('/notes')).body, /<textarea[^>]*>\n\nExample_Wifi<\/textarea>/);
 }));
 
 test('a stale save is 409 with the stored version, writes nothing, and the stored text can be read to offer it', () => withHome(async ({ call, members }) => {
@@ -73,7 +80,7 @@ test('nothing in the text is turned into markup or a link: it is written escaped
   const html = (await call('/notes')).body;
   assert.doesNotMatch(html, /<script>alert|<strong>|<a [^>]*href="http:\/\/example\.com/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; \*\*bold\*\* \[x\]\(http:\/\/example\.com\) http:\/\/example\.com\nline two/);
-  assert.match(html, /<textarea id="body"[^>]*>&lt;script&gt;/);
+  assert.match(html, /<textarea id="body"[^>]*>\n&lt;script&gt;/);
 }));
 
 test('only members write: another site, no header, a stranger and a switched-off member are all refused', () => withHome(async ({ call, members, stores }) => {
