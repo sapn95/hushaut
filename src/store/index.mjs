@@ -15,6 +15,7 @@ import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
 import { createFeedLookup, createFeeds } from './feeds.mjs';
 import { createHousehold } from './household.mjs';
+import { createList } from './list.mjs';
 import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
 import { createPictures } from './pictures.mjs';
@@ -57,6 +58,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       ledger,
       budgets: createBudgets(db, { householdId: id, timeZone, ledger }),
       events: createEvents(db, { householdId: id }),
+      list: createList(db, { householdId: id }),
       feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
       exporter: createExporter(db, { householdId: id, household }),
     };

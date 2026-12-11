@@ -155,6 +155,16 @@ ${rows.map(row => categoryBar(row, { language, total: totals.total })).join('\n'
   return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body: `${body}\n${links}` });
 }
 
+/** "Shopping list": how many items are still to buy, and the way to the list. */
+function listCard({ language, count, base }) {
+  const text = key => t(language, key);
+  const sentence = count === 0 ? text('home.list_none') : count === 1 ? text('home.list_one') : t(language, 'home.list_many', { count });
+  return card({
+    title: text('home.list_title'),
+    body: `<p>${esc(sentence)}</p>\n<div class="btn-row">${button({ label: text('home.list_open'), kind: 'secondary', href: `${base}/list` })}</div>`,
+  });
+}
+
 /** One recent change as a sentence: who did what to which booking. A change by the person looking says "you". */
 function changeSentence(op, { member, language, members }) {
   const keys = CHANGE_KEYS[op.entity]?.[op.action];
@@ -203,12 +213,14 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
   ];
   // Nobody to split with: the card says how to start, and a balance of one person ("you are even") would be a lie.
   const alone = active < 2;
-  const body = alone ? onboarding({ member, language, steps, base }) : `${setUp ? '' : onboarding({ member, language, steps, base })}
+  // The list needs nobody to split with, so a person on their own gets the way to it too.
+  const body = alone ? `${onboarding({ member, language, steps, base })}\n${listCard({ language, count: stores.list.openCount(), base })}` : `${setUp ? '' : onboarding({ member, language, steps, base })}
 <div class="page-grid">
 <div class="col">
 ${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
+${listCard({ language, count: stores.list.openCount(), base })}
 ${monthCard({ member, language, timeZone, now, members, totals, budgets, base })}
 ${changesCard({ member, language, timeZone, members, ops, base })}
 </div>

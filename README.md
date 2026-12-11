@@ -61,6 +61,18 @@ browser, as an installed app, and in a desktop browser.
   PDF of a bill can be shared to hushaut from another app. It opens the form
   for a new expense, which reads a QR code in the picture and otherwise takes
   the shared title or text as the purpose.
+- Shopping list (More, Shopping list, and a card on the overview): anybody in
+  the household adds an item with an optional quantity or note, with the items
+  of earlier shopping offered as suggestions. The field keeps the focus after
+  an add, so several items in a row need no extra tap. A tap checks an item
+  into the cart at once, and a second tap takes it out again. Checked items
+  stay struck through in a section of their own until "Empty the cart"
+  deletes them in one step. An item can be edited and deleted, and "Undo"
+  brings a deleted one back. A thing is listed once, without regard to case
+  (umlauts too): adding a text that is open already changes nothing, and an
+  edit or an undo that would make a second one is refused. "Record as expense" opens the form for a new expense with the
+  checked items as the purpose and the category groceries, and nothing is
+  booked until you save it. The JSON export holds the list as `list`.
 - Budgets (0.7.0, More, Budgets): a monthly amount in CHF per category, set
   by any member, for the categories that need one. A budget holds from a month
   on, until it is changed, so a raise in March does not rewrite January. The

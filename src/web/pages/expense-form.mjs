@@ -152,7 +152,7 @@ function periodOfField({ language, expense }) {
  * goes to /api/repeating. `expense` is then the stored entry, which has the
  * same fields (purpose, amount, split) and an id and a version of its own.
  */
-export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '' }) {
+export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '', prefill = null }) {
   const text = key => t(language, key);
   const viewer = member.id;
   const editing = Boolean(expense);
@@ -172,7 +172,7 @@ export function expenseFormHtml({ member, language, timeZone, now, members, open
   const start = { participants, percent, fixed };
 
   const payers = rows.map(m => ({ value: m.id, label: shownName(m, { language, viewer }), selected: m.id === (expense?.paid_by ?? viewer) }));
-  const categories = [{ value: '', label: text('expenses.f_category_none'), selected: !expense }, ...CATEGORIES.map(c => ({ value: c, label: categoryText(language, c), selected: expense?.category === c }))];
+  const categories = [{ value: '', label: text('expenses.f_category_none'), selected: !expense && !prefill?.category }, ...CATEGORIES.map(c => ({ value: c, label: categoryText(language, c), selected: expense ? expense.category === c : prefill?.category === c }))];
 
   // The days of the dates a person may pick. A repeating entry has no day of its own: its schedule has the days.
   const dayFields = repeating
@@ -185,7 +185,7 @@ export function expenseFormHtml({ member, language, timeZone, now, members, open
 <p class="hint" id="amount-hint">${esc(`${text('expenses.f_amount_hint')} ${text('form.amount_hint')}`)}</p>
 <p class="field-error" id="amount-error" aria-live="polite" hidden></p>
 </div>
-${field({ id: 'purpose', label: text('expenses.f_purpose'), value: expense?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
+${field({ id: 'purpose', label: text('expenses.f_purpose'), value: expense?.purpose ?? prefill?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
 ${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}${dayFields}
 ${field({ id: 'category', label: text('expenses.f_category'), options: categories, extra: { 'aria-required': 'true' } })}
 ${repeating ? periodOfField({ language, expense }) : periodGroup({ language, expense, mode })}`,
@@ -224,8 +224,10 @@ ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
 /**
  * The form page. `expense` is the stored expense for an edit, or undefined
  * for a new one. `members` is every member (`stores.members.list()`).
+ * `prefill` is `{ purpose, category }` for a new expense that starts filled
+ * (the shopping list does that), and is ignored on an edit.
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null }) {
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null, prefill = null }) {
   const editing = Boolean(expense);
   const title = t(language, editing ? 'expenses.edit_title' : 'expenses.new_title');
   return appPage({
@@ -239,7 +241,7 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
     // A new expense can be filled from a bill: the buttons above the form, the read-only box under it, and a script of its own that only writes into the form's fields.
     body: editing
       ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base })
-      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base })}\n${scanBox({ language })}`,
+      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, prefill })}\n${scanBox({ language })}`,
     script: editing ? 'expense-form.js' : ['expense-form.js', 'scan.js'],
     nav,
   });

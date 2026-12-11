@@ -673,4 +673,47 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'a left-out day is for an event of another household'); END;
     `,
   },
+  {
+    version: 9,
+    // The shopping list (0.10.0).
+    //
+    // One row per thing to buy. `text` is what is on the list, `note` a
+    // quantity or a remark. An item is open until somebody checks it (`done`,
+    // with who and when) and is taken off the list by `removed`, a soft
+    // delete: the row stays, so that an undo and the history have something
+    // to point at. `version` is the optimistic counter, raised by every
+    // write. The limits of the text are checked in code as well; the CHECKs
+    // are the bounds that will hold for good. A row never names a member of
+    // another household.
+    sql: `
+      CREATE TABLE list_item (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 200),
+        note TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 200),
+        added_by INTEGER REFERENCES member(id),
+        created_at TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+        done_by INTEGER REFERENCES member(id),
+        done_at TEXT,
+        removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+        removed_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+        CHECK ((done = 1) = (done_at IS NOT NULL)),
+        CHECK ((removed = 1) = (removed_at IS NOT NULL))
+      ) STRICT;
+      CREATE INDEX list_item_household ON list_item(household_id, removed, done);
+
+      CREATE TRIGGER list_item_household_insert BEFORE INSERT ON list_item
+      WHEN NOT EXISTS (SELECT 1 FROM household WHERE id = NEW.household_id)
+        OR (NEW.added_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.added_by))
+        OR (NEW.done_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.done_by))
+      BEGIN SELECT RAISE(ABORT, 'list item crosses households'); END;
+      CREATE TRIGGER list_item_household_update BEFORE UPDATE ON list_item
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.added_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.added_by))
+        OR (NEW.done_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.done_by))
+      BEGIN SELECT RAISE(ABORT, 'list item crosses households'); END;
+    `,
+  },
 ];

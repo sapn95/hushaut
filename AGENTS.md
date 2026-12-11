@@ -45,7 +45,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - A household owns every row. Stores are bound: `stores.forHousehold(id)`
   returns `members`, `household`, `expenses`, `settlements`, `events`,
-  `feeds` (a member's own link), `repeating`, `ledger` and `exporter` for that one household, and a handler reaches them through
+  `list`, `feeds` (a member's own link), `repeating`, `ledger` and `exporter` for that one household, and a handler reaches them through
   `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
   household), and `stores.feeds.lookup(token)`, which has no household because
   the request that calls it carries only the token. A new table gets `household_id`, a trigger that refuses a
@@ -243,6 +243,39 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   reads a body. Everything else keeps the small default. A handler answers with
   `image(type, bytes, { etag, immutable, unchanged })`, which the dispatcher
   writes with `nosniff` and a private cache.
+- The shopping list (migration 9, table `list_item`, store `src/store/list.mjs`
+  as `forHousehold(id).list`). An item is open until somebody checks it (`done`
+  with `done_by` and `done_at`) and leaves the list by a soft delete
+  (`removed`, with `removed_at`), so that an undo and the history have a row to
+  point at. Every write quotes the item's `version`. A thing is listed once,
+  and two texts are the same when `textKey()` in `public/lib/list.js` gives the
+  same key (Unicode-normalised and case-folded, so "Äpfel" and "äpfel" are
+  one; SQLite's `NOCASE` folds A to Z only, so SQL never compares texts):
+  `add` of a text that an open item has writes nothing and returns that item,
+  and the text of a checked item puts it back to open. That also makes a
+  repeated request harmless, so the list has no client id. `update` and
+  `restore` refuse a text that another item on the list has (409,
+  `error.list.exists`). A check of a checked item, or an uncheck of an open
+  one, returns the item and writes nothing. `clearDone` removes every checked
+  item in one transaction with one history row that names the ids.
+  `suggestions` are the texts of earlier items, removed ones included, most
+  used first and capped. The page (`/h/<id>/list`) is written by the server,
+  and `public/list.js` works through the API. An add, an edit and a tap on an
+  item change the page in place: the new row is cloned from the `<template>`
+  the server wrote, the keyboard focus stays on the field, on the pencil or on
+  the moved row, and a polite status line says what happened. A removal and
+  "empty the cart" reload the page, which then shows the undo line. A 409 on a
+  tap reloads. Plain forms without the script are not offered, because no page
+  of the app works that way: every write needs the JSON body and
+  `X-Requested-With`. The link "record as expense" is
+  `/expenses/new?purpose=...&category=groceries`; the form takes both from the
+  query (`prefillOf()` in `routes/expenses.mjs`, a bad value is left out) and
+  `purposeOf()` in `public/lib/list.js` builds the purpose on the server and in
+  the script, from the checked items. The list has no place in the navigation
+  bar (see the six places above): its link is in the "Planning and lists" card
+  of the More page and in a card on the overview, with the count of open
+  items. The card is on the overview of a household of one person too, since
+  the list needs nobody to split with. The export holds it as `list`.
 - A select has its own chevron, two files in `public/` (`chevron-light.svg`,
   `chevron-dark.svg`) chosen by the colour scheme, with the browser's control
   back in forced colours. The month view of the calendar passes `wide: true`
@@ -258,7 +291,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   source and on a full run. Payload text goes in with `textContent`. The page
   asks only `scanCard()` and `scanBox()` in `pages/scan.mjs`, on a new expense
   and not on an edit or a repeating entry. Nothing of a bill is stored in this
-  release, so no migration for it: a later release that stores it takes migration 9 (migration 8 is the calendar one).
+  release, so no migration for it: a later release that stores it takes the next free migration (migration 9 is the shopping list).
   `BarcodeDetector` is feature-detected, with no polyfill.
 - The camera is allowed by the `Permissions-Policy` that `send()` writes on
   every answer (`camera=(self)`, the rest off). The header is not per page, so
@@ -323,8 +356,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
-| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view. `choice.mjs` picks the household for a path without one |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view and `list` the shopping list. `choice.mjs` picks the household for a path without one |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, the shopping list (`list.mjs`), feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |

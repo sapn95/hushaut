@@ -313,8 +313,8 @@ test('a page of the app is reached from `/` by links alone', async () => {
       }
     }
     for (const path of seen) for (const r of known) if (r.method === 'GET' && r.re.test(path.split('?')[0])) patterns.add(r.path);
-    // Every page route is linked from somewhere. `/welcome` is the way in for an address without a member, and nothing links to it.
-    const unlinked = known.filter(r => r.method === 'GET' && r.path !== '/welcome' && r.scope !== 'person' && !patterns.has(r.path)).map(r => r.path);
+    // Every page route is linked from somewhere. A GET under `/api/` answers JSON to a script and is no page. `/welcome` is the way in for an address without a member, and nothing links to it.
+    const unlinked = known.filter(r => r.method === 'GET' && r.path !== '/welcome' && !r.path.startsWith('/api/') && r.scope !== 'person' && !patterns.has(r.path)).map(r => r.path);
     assert.deepEqual(unlinked, [], 'a page that no link leads to');
   });
 });

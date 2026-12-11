@@ -50,7 +50,7 @@ export function literals(source) {
   return found;
 }
 
-const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op', 'event', 'event_member', 'event_skip', 'cal_feed', 'repeating', 'member_picture'];
+const TABLES = ['member_email', 'member', 'expense', 'settlement', 'carry', 'op', 'event', 'event_member', 'event_skip', 'cal_feed', 'repeating', 'member_picture', 'list_item'];
 const TOUCH = new RegExp(`\\b(?:INSERT INTO|UPDATE|FROM|JOIN)\\s+(?:${TABLES.join('|')})\\b`);
 
 /** The literals that read or write one of these tables without naming `household_id`. */
