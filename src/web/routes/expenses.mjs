@@ -7,7 +7,8 @@ import { json, page, redirect } from '../answers.mjs';
 import { expenseDetailPage } from '../pages/expense-detail.mjs';
 import { expenseFormPage, fewMembersPage } from '../pages/expense-form.mjs';
 import { expensesPage } from '../pages/expenses.mjs';
-import { isLocked } from '../../store/shared.mjs';
+import { CATEGORIES } from '../../store/expenses.mjs';
+import { cleanText, isLocked } from '../../store/shared.mjs';
 
 /** What a write needs to know about who is acting and when. */
 const writer = ({ member, now }) => ({ by: member.id, now });
@@ -17,6 +18,19 @@ const given = (query, name) => query.get(name) || undefined;
 
 /** Whether the page was reached by a save (`?saved=1`). Reading it changes nothing. */
 const wasSaved = query => query.get('saved') === '1';
+
+/**
+ * What `?purpose=` and `?category=` put into the form of a new expense, as the
+ * shopping list does for a trip: a clean purpose of at most 80 characters and
+ * a category of the list. A value that is not one is left out, never an error,
+ * because the page is only a read and the person still looks at the form
+ * before saving.
+ */
+function prefillOf(query) {
+  const purpose = cleanText(query.get('purpose'), 80) ?? '';
+  const category = CATEGORIES.includes(query.get('category')) ? query.get('category') : '';
+  return { purpose, category };
+}
 
 /** The id after `?deleted=`, or null. Anything else is ignored: the page is only a read. */
 const deletedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('deleted') ?? '') ? Number(query.get('deleted')) : null);
@@ -64,7 +78,7 @@ export const routes = [
       if (members.filter(m => m.active === 1).length < 2) return page(fewMembersPage(ctx));
       // `?shared=1` and `?shared=none` come from /share: a shared item the worker took, or one it did not. Anything else is no marker.
       const marker = ctx.query.get('shared');
-      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month, shared: marker === '1' || marker === 'none' ? marker : null }));
+      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month, shared: marker === '1' || marker === 'none' ? marker : null, prefill: prefillOf(ctx.query) }));
     },
   },
   {

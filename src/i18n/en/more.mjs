@@ -20,7 +20,7 @@ export default {
   'more.switch': 'Switch household',
   'more.note_export': 'CSV, JSON',
 
-  'more.planning_title': 'Planning',
+  'more.planning_title': 'Planning and lists',
   'more.link_repeating': 'Repeating entries',
   'more.link_year': 'Year view',
   'more.link_budgets': 'Budgets',

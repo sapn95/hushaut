@@ -132,6 +132,13 @@ export const ERROR_KEYS = [...new Set([
   'error.event.skip_limit',
   'error.event.skipped',
   'error.event.not_skipped',
+  // shopping list
+  'error.list.text',
+  'error.list.note',
+  'error.list.removed',
+  'error.list.not_removed',
+  'error.list.exists',
+  'error.list.full',
   // start balance
   'error.start.month',
   'error.start.balances',

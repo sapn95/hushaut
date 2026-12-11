@@ -6,7 +6,7 @@ import { shownEtagSql } from './pictures.mjs';
 
 export function createExporter(db, { householdId, household }) {
   /**
-   * `{ household, members, start, expenses, settlements, repeating, budgets, events }`, oldest booking first.
+   * `{ household, members, start, expenses, settlements, repeating, budgets, events, list }`, oldest booking first.
    * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
    * returns, and every expense carries its shares and its parsed split.
    * An expense carries `period_from`, `period_to` (null when it has no period),
@@ -15,7 +15,7 @@ export function createExporter(db, { householdId, household }) {
    * well. `repeating` is the entries, without the retry key. `budgets` is every budget change, `[{ category, from_month, amount, set_by, set_at }]`: the budget of a month is the latest row not after it. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
    * plus `members`: the ids it concerns, empty for everybody, and `skips`: the days of a repeating event that are left out, `[{ day, reason }]`. No feed and no
-   * token hash leave the store.
+   * token hash leave the store. `list` is the shopping list: `[{ id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version }]`, the flags as booleans; removed items only with `includeDeleted`.
    */
   function data({ includeDeleted = false } = {}) {
     const live = includeDeleted ? '' : 'AND deleted_at IS NULL';
@@ -70,6 +70,10 @@ export function createExporter(db, { householdId, household }) {
         `SELECT id, title, place, note, start_day, start_time, end_day, end_time, recurrence, recur_until, category, version, created_by, created_at, deleted_at
            FROM event WHERE household_id = ? ${live} ORDER BY start_day, id`, householdId,
       ).map(row => ({ ...row, members: concerned.get(row.id) ?? [], skips: skipped.get(row.id) ?? [] })),
+      list: db.all(
+        `SELECT id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version
+           FROM list_item WHERE household_id = ? ${includeDeleted ? '' : 'AND removed = 0'} ORDER BY id`, householdId,
+      ).map(row => ({ ...row, done: row.done === 1, removed: row.removed === 1 })),
     };
   }
 

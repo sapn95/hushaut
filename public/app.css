@@ -1593,3 +1593,75 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 .scan-row { display: flex; flex-direction: column; gap: 2px; }
 .scan-row dt { font-size: 0.8125rem; color: var(--muted); }
 .scan-row dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ---- the shopping list --------------------------------------------------------
+   One row per item: a tick that is the whole tap target, and two tools. The
+   row is 44px high at least, the tools are 44px square. A checked item is
+   struck through and says so with the box as well, never by colour alone. */
+
+form[hidden] { display: none; }
+.shop-items { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+/* An empty list takes no room: the page writes it without whitespace, and the script empties it. */
+.shop-items:empty { display: none; }
+.shop-item { display: flex; align-items: center; gap: 2px; min-height: 44px; border-bottom: 1px solid var(--line); }
+/* The row under edit: a bar on its edge and a tint, so the form says which item it belongs to. */
+.shop-item[data-editing] { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 3px 0 0 var(--ink); }
+.shop-item[data-editing] .shop-tick { padding-left: 10px; }
+.shop-tick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  /* The right padding keeps a long word, and the focus ring of the next control, apart. */
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.shop-tick:active { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.shop-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1.75px solid var(--ink);
+  border-radius: 6px;
+  color: transparent;
+}
+.shop-item[data-done="1"] .shop-box { background: var(--ink); color: var(--on-ink); }
+.shop-body { display: flex; flex-direction: column; min-width: 0; padding: 6px 0; }
+.shop-text { font-weight: 600; overflow-wrap: anywhere; }
+.shop-note[hidden] { display: none; }
+.shop-note { font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.shop-item[data-done="1"] .shop-text { color: var(--muted); font-weight: 400; text-decoration: line-through; }
+.shop-tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.shop-tool:hover { color: var(--ink); background: var(--bg); }
+/* The note field hides behind a line, so that the add form is one field and a button high. */
+.shop-more summary { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 0.9375rem; cursor: pointer; list-style: none; }
+.shop-more summary::-webkit-details-marker { display: none; }
+.shop-more summary::after { content: ''; flex: none; width: 0.4rem; height: 0.4rem; margin-bottom: 0.2rem; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.shop-more[open] summary::after { margin-bottom: 0; transform: rotate(-135deg); }
+/* The browser's arrow for the suggestions would be a second chevron next to the app's own. */
+#text::-webkit-calendar-picker-indicator { display: none !important; }
+@media (forced-colors: active) {
+  .shop-item[data-done="1"] .shop-box { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
