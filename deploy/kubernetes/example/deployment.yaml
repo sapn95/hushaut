@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: hushaut
-          image: ghcr.io/sapn95/hushaut:0.12.0
+          image: ghcr.io/sapn95/hushaut:0.13.0
           ports:
             - name: http
               containerPort: 8080
