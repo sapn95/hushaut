@@ -65,7 +65,8 @@ export function offlinePage(version, language) {
 <h2 class="card-title">${text('offline.title')}</h2>
 <p>${text('offline.text')}</p>
 <p><a href="/">${text('offline.retry')}</a></p>
+<ul class="offline-lists" id="offline-lists" hidden data-label="${text('offline.list')}" data-label-many="${text('offline.list_many')}"></ul>
 </section>
 </main>`;
-  return layout({ language, title: t(language, 'offline.title'), version, body, script: null });
+  return layout({ language, title: t(language, 'offline.title'), version, body, script: 'offline.js' });
 }

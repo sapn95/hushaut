@@ -73,6 +73,12 @@ browser, as an installed app, and in a desktop browser.
   edit or an undo that would make a second one is refused. "Record as expense" opens the form for a new expense with the
   checked items as the purpose and the category groceries, and nothing is
   booked until you save it. The JSON export holds the list as `list`.
+  Without a connection (in the shop, no reception) the list still opens with
+  the items it showed last, an add, a tick and an untick are kept on the device
+  and shown at once with the words "not sent yet", and they are sent in order
+  when the connection is back. Editing, deleting and "Empty the cart" need the
+  connection and are switched off with a hint meanwhile. See "The shopping list
+  without a connection".
 - Budgets (0.7.0, More, Budgets): a monthly amount in CHF per category, set
   by any member, for the categories that need one. A budget holds from a month
   on, until it is changed, so a raise in March does not rewrite January. The
@@ -149,11 +155,60 @@ Amounts are whole Rappen, shown as CHF. The app has one currency.
 
 Planned, each release usable on its own:
 
-1. Shopping list, then the same without network.
+1. Shopping list (done, with and without network).
 2. The month close and moving out.
 3. Receipt photos and the QR bill.
 4. Chores, waste collection and Web Push.
 5. An MCP server.
+
+## The shopping list without a connection
+
+The service worker keeps the last list page it fetched for each household, and
+its scripts, styles and fonts. When the network gives no answer at all (or a
+gateway says the app is down) it serves that copy, so `/h/<id>/list` opens with
+the last known items. With a network it never serves a copy: every page load
+goes to the network first, so an expired sign-in still reaches Access. The
+installed app's offline page links to the lists kept on the device.
+
+What is kept is the app's own page only: a plain 200 of this site that carries
+the header the server writes on every page of a household (the household and
+member ids of the person who asked). A redirect to the Access login, an error,
+a login page answered in place, a page with a query and anything from another
+host is never kept. A kept copy is deleted when the person signs out
+(`/cdn-cgi/access/logout` passes the worker), when the next page of the app
+shows that the person now signed in is not the member the copy was made for
+(another person, or a household they left), and when the server refuses the
+list with 401 or 403 (only that household's copy and queue; a 404 deletes
+nothing, because a mistyped household id gives one too).
+
+Three writes are queued with no connection: add, check and uncheck. The queue
+is in IndexedDB on the device, one per household, and holds list texts, item
+ids and versions, and the id of the person who wrote them. It never holds an
+address, a token or a cookie. A small box under the title says what the device holds:
+offline, how many changes wait, sending, all sent (a status region, so a screen
+reader hears it; "all sent" goes away after a few seconds), what needs a
+connection while that is locked, and that this device cannot keep changes when
+it cannot. Rows that were not sent yet say so in words.
+
+The queue is sent when the browser says it is online, when a page opens, when
+the worker wakes the page after a Background Sync (a progressive enhancement:
+where the browser has none, the online event and a retry timer do the work),
+and after a pause when the browser does not report the connection back. Entries
+go one by one, in order, to the household's own API; each is removed only after
+the server answered it, and a network error, a 5xx or an answer that is not the
+app's own keeps it. Two tabs never send one queue at once (a Web Lock, or a
+claim in the record). A check of an item that is checked already changes
+nothing. An add is not sent when the text is open on the list already, or when
+somebody checked it after the add was written, because the server would
+reopen it. A stale version is answered by
+reading the item again: if it is in the wanted state the entry is done, else
+the intent is sent once more with the current version, and an item that is gone
+is dropped with one line that names it. A 401, 403 or 404 on the list clears
+that household's queue. A queue written by another person is deleted unsent.
+
+Not done: the worker cannot send the queue on its own while no page is open
+(it cannot import the shared module), so a Background Sync only wakes an open
+page. Edit, delete and "Empty the cart" stay online-only.
 
 The calendar feed is a link per person: Calendar, "Show in my phone's
 calendar" makes it. The link looks like `https://<host>/cal/<43 characters>.ics`. It is shown once,

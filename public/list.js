@@ -10,9 +10,19 @@
 // with textContent, never as markup. The link that books the trip as an
 // expense is rebuilt after each tap from the checked items, with the same
 // function the server used for the first render.
-import { call, go, withBase } from './lib/api.js';
+//
+// Without a connection (in the shop, no reception) an add, a tick and an
+// untick are kept on the device in a queue (lib/offline-queue.js, stored by
+// lib/queue-store.js), shown at once and marked "not sent yet", and sent in
+// order when the connection is back: the browser's online event, the page
+// being opened, a message from the service worker after a Background Sync, or
+// a retry timer. Edit, delete and "empty the cart" need the server, so they
+// are switched off while offline or while changes wait, with a hint.
+import { TIMEOUT_MS, baseOf, call, go, withBase } from './lib/api.js';
 import { report, send, values } from './lib/form.js';
-import { expenseHref, purposeOf } from './lib/list.js';
+import { expenseHref, purposeOf, textKey } from './lib/list.js';
+import { SYNC_TAG, droppedNames, enqueue, flush, pendingOf } from './lib/offline-queue.js';
+import { indexedStorage } from './lib/queue-store.js';
 
 const root = document.getElementById('list-root');
 const addForm = document.getElementById('list-add');
@@ -25,6 +35,27 @@ const expenseLink = document.getElementById('list-expense');
 const statusLine = document.getElementById('list-status');
 const rowTemplate = document.getElementById('list-row');
 const noteMore = document.getElementById('list-note-more');
+const clearButton = document.getElementById('list-clear');
+const syncLine = document.getElementById('list-sync');
+const syncText = document.getElementById('list-sync-text');
+const droppedLine = document.getElementById('list-dropped');
+
+// The offline queue. `storage` is null where the browser keeps nothing (then a
+// failed write is shown as an error, as it always was); the queue also needs
+// to know whose page this is, so a page without a person or a household has none.
+const scope = baseOf();
+const member = Number(root?.dataset.member);
+const storage = root && /^\/h\/[0-9]+$/.test(scope) && Number.isSafeInteger(member) && member > 0 ? indexedStorage() : null;
+let offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+let waiting = 0;
+let sending = false;
+let justSent = false;
+let retryTimer = null;
+let retryDelay = 10_000;
+let localSeq = 0;
+let sentTimer = null;
+// How long "All changes sent." stays on screen. The status region has announced it by then.
+const SENT_SHOWN_MS = 5000;
 
 /** The rows of a list, as an array. */
 const rowsOf = list => Array.from(list.children);
@@ -37,8 +68,92 @@ function announce(key, name) {
   statusLine.textContent = said(key, name);
 }
 
+/** Every row, open ones first. */
+const allRows = () => [...rowsOf(openList), ...rowsOf(doneList)];
+
 /** The row of an item id, in either list, or undefined. */
-const rowOfId = id => [...rowsOf(openList), ...rowsOf(doneList)].find(row => row.dataset.id === String(id));
+const rowOfId = id => allRows().find(row => row.dataset.id === String(id));
+
+/** The row that holds a text (the same thing, whatever the case), or undefined. */
+const rowOfText = text => allRows().find(row => textKey(row.dataset.text) === textKey(text));
+
+/** Whether the next write may go to the server at once. Not while offline, and not while older changes wait or are on their way: they go first, in order. */
+const direct = () => !storage || (!offline && waiting === 0 && !sending);
+
+/** Edit, delete and "empty the cart" need the server, and the server must not see them before the changes that came earlier. One rule for all three, the same one the hint words. */
+const locked = () => offline || waiting > 0 || sending;
+
+/**
+ * Marks a control as unavailable. It stays focusable (aria-disabled, not
+ * disabled), so a screen reader reaches it and reads the reason, which is the
+ * state line it points to; the click handler ignores it.
+ */
+function setLocked(control, on) {
+  if (on) {
+    control.setAttribute('aria-disabled', 'true');
+    control.setAttribute('aria-describedby', 'list-sync');
+  } else {
+    control.removeAttribute('aria-disabled');
+    control.removeAttribute('aria-describedby');
+  }
+}
+
+/** Switches what needs the server off, or on again: the tools of each row and "empty the cart". The state line says why. */
+function lockTools() {
+  const off = locked();
+  for (const row of allRows()) {
+    for (const act of ['edit', 'remove']) {
+      const control = row.querySelector(`[data-act="${act}"]`);
+      if (control) setLocked(control, off);
+    }
+  }
+  if (clearButton) setLocked(clearButton, off);
+}
+
+/** Puts a text in the state line and shows it. */
+function sayInSyncLine(text) {
+  if (!syncLine) return;
+  syncText.textContent = text;
+  syncLine.hidden = false;
+}
+
+/** Tells the person that this device cannot keep a change for later (no IndexedDB, a private mode, a store that fails). */
+const showUnavailable = () => sayInSyncLine(said('msgUnavailable'));
+
+/** True for a call that got no answer from the app: no network, a timeout, a rate limit, or a gateway that says the app is down. Those writes are kept, as the replay keeps them. */
+const unanswered = status => status === 0 || status === 408 || status === 429 || status >= 500;
+
+/** Says what the device holds: offline, how many changes wait, sending, all sent, and, while anything is locked, what needs a connection. One line, so the hint is its last sentence. The line is a status region, so a screen reader hears each change. */
+function showState() {
+  if (!syncLine) return;
+  const parts = [];
+  if (sending) parts.push(said('msgSending'));
+  else {
+    if (offline) parts.push(said('msgOffline'));
+    if (waiting === 1) parts.push(said('msgWaitingOne'));
+    else if (waiting > 1) parts.push((root.dataset.msgWaiting ?? '').replace('{count}', String(waiting)));
+    if (!offline && waiting === 0 && justSent) parts.push(said('msgSent'));
+  }
+  if (locked()) parts.push(said('msgOnlineOnly'));
+  syncText.textContent = parts.join(' ');
+  syncLine.hidden = parts.length === 0;
+}
+
+/** Marks a row as holding a change that has not reached the server (or clears the mark), with the words "not sent yet". */
+function markPending(row, on) {
+  if (on) row.dataset.pending = '1';
+  else delete row.dataset.pending;
+  const tag = row.querySelector('.shop-pending');
+  if (tag) tag.hidden = !on;
+}
+
+/** Records that the page is offline (or not) and shows it. */
+function setOffline(value) {
+  offline = value;
+  if (value) justSent = false;
+  lockTools();
+  showState();
+}
 
 /** Writes an item (as the API answers it) into a row: its data, its texts and the labels of its two tools. */
 function fill(row, item) {
@@ -50,6 +165,7 @@ function fill(row, item) {
   row.querySelector('[data-act="edit"]').setAttribute('aria-label', said('msgEdit', item.text));
   row.querySelector('[data-act="remove"]').setAttribute('aria-label', said('msgRemove', item.text));
   row.querySelector('[data-act="toggle"]').setAttribute('aria-pressed', String(item.done));
+  markPending(row, false);
 }
 
 /** Shows or hides what depends on how many rows each list has, and points the expense link at the checked items. */
@@ -57,10 +173,11 @@ function refresh() {
   emptyNote.hidden = rowsOf(openList).length > 0;
   doneWrap.hidden = rowsOf(doneList).length === 0;
   expenseLink.href = withBase(expenseHref(purposeOf(rowsOf(doneList).map(row => row.dataset.text))));
+  lockTools();
 }
 
 /** Puts a row in the open list or in the cart, and says so to assistive technology. */
-function place(row, done) {
+function place(row, done, quiet = false) {
   row.dataset.done = done ? '1' : '0';
   const tick = row.querySelector('[data-act="toggle"]');
   tick.setAttribute('aria-pressed', String(done));
@@ -68,6 +185,7 @@ function place(row, done) {
   if (done) doneList.prepend(row);
   else openList.append(row);
   refresh();
+  if (quiet) return;
   // Moving a node drops the keyboard focus to the page, so it is given back.
   tick.focus();
   announce(done ? 'msgCart' : 'msgOpen', row.dataset.text);
@@ -79,6 +197,7 @@ function failed(result) {
     go('/list');
     return;
   }
+  if (!storage && unanswered(result.status)) showUnavailable();
   report(addForm, result);
 }
 
@@ -90,16 +209,200 @@ async function toggle(row) {
   const index = [...home.children].indexOf(row);
   row.dataset.busy = '1';
   place(row, !was);
-  const result = await call('POST', `/api/list/${row.dataset.id}/${was ? 'uncheck' : 'check'}`, { version: Number(row.dataset.version) });
-  delete row.dataset.busy;
+  const op = was ? 'uncheck' : 'check';
+  // A row made on the device has no id the server knows: its tap waits behind its add, whatever the state of the queue.
+  const tried = direct() && serverId(row) !== null;
+  const result = tried ? await call('POST', `/api/list/${row.dataset.id}/${was ? 'uncheck' : 'check'}`, { version: Number(row.dataset.version) }) : { status: 0, data: null };
   if (result.status === 200) {
+    delete row.dataset.busy;
     row.dataset.version = String(result.data.version);
+    reachable();
     return;
   }
+  // No answer: the change is kept on the device and sent later. The row stays where the tap put it.
+  if (unanswered(result.status) && await keep(op, row)) {
+    delete row.dataset.busy;
+    // A call that got no answer means there is no connection, whatever the browser says.
+    if (tried) setOffline(true);
+    return;
+  }
+  delete row.dataset.busy;
   place(row, was);
   // Back to where it was, not to the end the normal move would give it.
   home.insertBefore(row, [...home.children].filter(other => other !== row)[index] ?? null);
   failed(result);
+}
+
+/** The numeric id of an item the server knows, or null for a row made on the device that has none yet. */
+const serverId = row => (/^[0-9]+$/.test(row.dataset.id) ? Number(row.dataset.id) : null);
+
+/** Asks the browser for a Background Sync, so the service worker can wake the page when the connection is back. A browser without it relies on the online event. */
+function wake() {
+  try {
+    navigator.serviceWorker?.ready?.then(registration => registration.sync?.register(SYNC_TAG)).catch(() => {});
+  } catch {
+    // No service worker, no Background Sync: the online event and the retry timer remain.
+  }
+}
+
+/** The page's own `fetch` with the same time limit `call` has, for the replay of the queue. */
+function timedFetch(url, init) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+/** The server answered a call: the page is online, and the retry waits no more. */
+function reachable() {
+  retryDelay = 10_000;
+  if (offline) setOffline(false);
+}
+
+/** Sends the queue again after a pause that grows, for a connection the browser does not report coming back. */
+function scheduleRetry() {
+  if (retryTimer !== null || waiting === 0) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void sendQueue();
+  }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 120_000);
+}
+
+/** Keeps a write on the device. Resolves true when it is kept (and the row says "not sent yet"), false when it cannot be: no storage, a full queue, an invalid text. */
+async function keep(op, rowOrEntry, input) {
+  if (!storage) return false;
+  const row = input ? null : rowOrEntry;
+  const body = input ?? { text: row.dataset.text, itemId: serverId(row), version: serverId(row) === null ? null : Number(row.dataset.version) };
+  let saved;
+  try {
+    saved = await enqueue(storage, scope, member, op, body);
+  } catch {
+    showUnavailable();
+    return false;
+  }
+  if (!saved.ok) {
+    if (saved.reason === 'full') sayInSyncLine(said('msgFull'));
+    return false;
+  }
+  waiting = saved.size;
+  if (row) markPending(row, true);
+  justSent = false;
+  lockTools();
+  showState();
+  scheduleRetry();
+  wake();
+  return true;
+}
+
+/** Shows what an entry of the queue does on a page that was loaded before it was written, without a sound or a move of the focus. */
+function showEntry(entry) {
+  if (entry.op === 'add') {
+    const same = rowOfText(entry.text);
+    if (!same) markPending(addRow({ id: `q${++localSeq}`, version: 0, text: entry.text, note: entry.note, done: false }), true);
+    else if (same.dataset.done === '1') {
+      place(same, false, true);
+      markPending(same, true);
+    }
+    return;
+  }
+  const row = entry.itemId === null ? rowOfText(entry.text) : rowOfId(entry.itemId) ?? rowOfText(entry.text);
+  if (!row) return;
+  const done = entry.op === 'check';
+  if (row.dataset.done !== (done ? '1' : '0')) place(row, done, true);
+  markPending(row, true);
+}
+
+/** Rebuilds both lists from what the server holds, after the queue was sent: the rows made on the device get their real ids and versions. */
+async function reconcile() {
+  const result = await call('GET', '/api/list');
+  if (result.status !== 200 || !Array.isArray(result.data?.items)) return;
+  // Putting the rows back detaches them, and the focus falls to the page. Remember which control had it, and give it back.
+  const focused = document.activeElement;
+  const heldRow = focused?.closest?.('[data-id]') ?? null;
+  const held = heldRow ? { act: focused.dataset?.act, id: heldRow.dataset.id, text: heldRow.dataset.text } : null;
+  const rows = { open: [], done: [] };
+  const wanted = new Set();
+  for (const item of result.data.items) {
+    wanted.add(String(item.id));
+    const row = rowOfId(item.id) ?? makeRow(item);
+    fill(row, item);
+    (item.done ? rows.done : rows.open).push(row);
+  }
+  openList.replaceChildren(...rows.open);
+  doneList.replaceChildren(...rows.done);
+  if (!editForm.hidden && !wanted.has(editForm.dataset.id)) editForm.hidden = true;
+  refresh();
+  if (held?.act) {
+    // A row made on the device (id q<n>) got a real id: it is found by its text.
+    const back = (rowOfId(held.id) ?? rowOfText(held.text))?.querySelector(`[data-act="${held.act}"]`);
+    if (back && document.activeElement !== back) back.focus();
+  }
+}
+
+/** Sends what waits. One run at a time. */
+async function sendQueue() {
+  if (!storage || sending) return;
+  sending = true;
+  lockTools();
+  showState();
+  let outcome;
+  try {
+    outcome = await flush({ storage, fetch: timedFetch, scope, member, locks: navigator.locks, onStep: left => { waiting = left; showState(); } });
+  } catch {
+    outcome = { state: 'waiting', sent: 0, dropped: [], left: waiting };
+  }
+  sending = false;
+  waiting = outcome.left;
+  if (outcome.state === 'waiting') {
+    setOffline(true);
+    scheduleRetry();
+    return;
+  }
+  if (outcome.state === 'busy') {
+    // Another tab is sending this queue. It is no sign of a lost connection: look again later.
+    lockTools();
+    showState();
+    scheduleRetry();
+    return;
+  }
+  reachable();
+  if (outcome.state === 'denied') {
+    waiting = 0;
+    for (const row of allRows()) markPending(row, false);
+    if (droppedLine) {
+      droppedLine.textContent = said('msgDenied');
+      droppedLine.hidden = false;
+    }
+    lockTools();
+    showState();
+    return;
+  }
+  if (outcome.sent || outcome.dropped.length) await reconcile();
+  const names = droppedNames(outcome.dropped);
+  if (droppedLine) {
+    droppedLine.textContent = names.length ? (root.dataset.msgDropped ?? '').replace('{names}', () => names.join(', ')) : '';
+    droppedLine.hidden = names.length === 0;
+  }
+  // A change made while the replay ran waits in the queue, and the replay did not see it: show it and send it.
+  let rest = [];
+  try {
+    rest = await pendingOf(storage, scope, member);
+  } catch {
+    // The queue cannot be read now; the retry timer or the next event looks again.
+  }
+  waiting = rest.length;
+  for (const entry of rest) showEntry(entry);
+  justSent = outcome.sent > 0 && rest.length === 0;
+  clearTimeout(sentTimer);
+  if (justSent) {
+    sentTimer = setTimeout(() => {
+      justSent = false;
+      showState();
+    }, SENT_SHOWN_MS);
+  }
+  lockTools();
+  showState();
+  if (rest.length) void sendQueue();
 }
 
 /** Takes an item off the list, and shows the page with the undo line. */
@@ -140,11 +443,18 @@ function edit(row) {
   field.scrollLeft = 0;
 }
 
-/** Puts a new item at the end of the open list, from the template the server wrote. */
-function addRow(item) {
+/** A new row for an item, from the template the server wrote. It is in no list yet. */
+function makeRow(item) {
   const row = rowTemplate.content.firstElementChild.cloneNode(true);
   fill(row, item);
+  return row;
+}
+
+/** Puts a new item at the end of the open list. Returns its row. */
+function addRow(item) {
+  const row = makeRow(item);
   openList.append(row);
+  return row;
 }
 
 /** The item the add form made: a new row, or the row that was listed already (a checked one goes back to open). */
@@ -163,11 +473,29 @@ function added(item) {
   addForm.querySelector('[name="text"]').focus();
 }
 
+/** An item added with no connection: its row is on the page at once, marked as not sent. */
+function addedHere(input) {
+  const same = rowOfText(input.text);
+  if (!same) markPending(addRow({ id: `q${++localSeq}`, version: 0, text: input.text, note: input.note, done: false }), true);
+  else if (same.dataset.done === '1') {
+    place(same, false, true);
+    markPending(same, true);
+  }
+  refresh();
+  addForm.querySelector('[name="text"]').value = '';
+  addForm.querySelector('[name="note"]').value = '';
+  if (noteMore) noteMore.open = false;
+  announce('msgAdded', input.text);
+  addForm.querySelector('[name="text"]').focus();
+}
+
 if (root) {
   root.addEventListener('click', event => {
     const control = event.target.closest('[data-act]');
     const row = control?.closest('[data-id]');
     if (!control || !row) return;
+    // Edit and delete need the server; the buttons are disabled too, this is for a tap that got through.
+    if (control.dataset.act !== 'toggle' && (locked() || row.dataset.pending === '1')) return;
     if (control.dataset.act === 'toggle') void toggle(row);
     else if (control.dataset.act === 'edit') edit(row);
     else if (control.dataset.act === 'remove') void remove(row);
@@ -175,12 +503,28 @@ if (root) {
 
   addForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const result = await send(addForm, 'POST', '/api/list', values(addForm, ['text', 'note']));
+    const input = values(addForm, ['text', 'note']);
+    const tried = direct();
+    const result = tried ? await send(addForm, 'POST', '/api/list', input) : { status: 0, data: null };
     if (result.busy) return;
     if (result.status === 200 || result.status === 201) {
+      reachable();
       added(result.data);
       return;
     }
+    // No answer: keep the item on the device. An empty or too long text is no item, offline or not.
+    if (unanswered(result.status) && storage) {
+      if (await keep('add', null, input)) {
+        addedHere({ text: input.text.trim(), note: input.note.trim() });
+        if (tried) setOffline(true);
+        return;
+      }
+      if (!input.text.trim() || [...input.text.trim()].length > 80 || [...input.note.trim()].length > 80) {
+        report(addForm, { status: 400, data: { field: [...input.note.trim()].length > 80 ? 'note' : 'text', error: said('msgInvalid') } });
+        return;
+      }
+    }
+    if (!storage && unanswered(result.status)) showUnavailable();
     // The note sits in a closed <details>, which cannot take the focus an error asks for.
     if (result.data?.field === 'note' && noteMore) noteMore.open = true;
     report(addForm, result);
@@ -212,7 +556,8 @@ if (root) {
 
   document.getElementById('list-edit-cancel').addEventListener('click', closeEdit);
 
-  document.getElementById('list-clear').addEventListener('click', async () => {
+  clearButton.addEventListener('click', async () => {
+    if (locked()) return;
     const result = await call('POST', '/api/list/clear-done', {});
     if (result.status === 200) {
       go('/list');
@@ -233,3 +578,33 @@ document.getElementById('undo')?.addEventListener('click', async () => {
   }
   report(undoBox, result);
 });
+
+// Sending what waits: when the browser says the connection is back, when the
+// service worker wakes the page after a Background Sync, and once at the start
+// (the queue of an earlier visit, shown first on the page it belongs to).
+if (root && storage) {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      retryDelay = 10_000;
+      setOffline(false);
+      void sendQueue();
+    });
+    window.addEventListener('offline', () => setOffline(true));
+  }
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data?.type === 'hushaut-flush') void sendQueue();
+  });
+  void (async () => {
+    let entries;
+    try {
+      entries = await pendingOf(storage, scope, member);
+    } catch {
+      return;
+    }
+    waiting = entries.length;
+    for (const entry of entries) showEntry(entry);
+    refresh();
+    showState();
+    if (waiting > 0 && !offline) void sendQueue();
+  })();
+}

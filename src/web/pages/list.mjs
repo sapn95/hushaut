@@ -12,6 +12,7 @@ import { banner, button, card, field, formAttrs } from './parts.mjs';
 
 const TICK = '<path d="m5 12 5 5 9-10"></path>';
 const PENCIL = '<path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="m13.5 6.5 4 4"></path>';
+const CLOUD_OFF = '<path d="m3 3 18 18"></path><path d="M5.8 5.8A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.3-.2"></path><path d="M21.5 16.5A4.5 4.5 0 0 0 17.5 10h-1.8A7 7 0 0 0 10 5.1"></path>';
 const BIN = '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"></path>';
 
 /**
@@ -22,8 +23,10 @@ const BIN = '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"></path>';
 function itemRow(item, language) {
   const text = key => t(language, key, { name: item.text });
   const note = `<span class="shop-note"${item.note ? '' : ' hidden'}>${esc(item.note)}</span>`;
+  // Shown by the script while a change of this item waits on the device; the words are there, colour is never the only sign.
+  const pending = `<span class="shop-pending" hidden>${esc(t(language, 'list.pending'))}</span>`;
   return `<li class="shop-item" data-id="${item.id}" data-version="${item.version}" data-text="${esc(item.text)}" data-note="${esc(item.note)}" data-done="${item.done ? 1 : 0}">
-<button type="button" class="shop-tick" data-act="toggle" aria-pressed="${item.done}"><span class="shop-box" aria-hidden="true">${icon(TICK, 16)}</span><span class="shop-body"><span class="shop-text">${esc(item.text)}</span>${note}</span></button>
+<button type="button" class="shop-tick" data-act="toggle" aria-pressed="${item.done}"><span class="shop-box" aria-hidden="true">${icon(TICK, 16)}</span><span class="shop-body"><span class="shop-text">${esc(item.text)}</span>${note}${pending}</span></button>
 <button type="button" class="shop-tool" data-act="edit" aria-label="${esc(text('list.edit_item'))}">${icon(PENCIL, 20)}</button>
 <button type="button" class="shop-tool" data-act="remove" aria-label="${esc(text('list.remove_item'))}">${icon(BIN, 20)}</button>
 </li>`;
@@ -83,9 +86,13 @@ ${button({ label: text('list.clear_done'), kind: 'secondary', id: 'list-clear' }
 <p class="hint">${esc(text('list.record_hint'))}</p>`,
   });
   // The status line and the row template sit outside the grid, so that neither takes a cell.
+  // One small box says what the device holds (role="status", so a screen reader hears each change); the script fills the text, and adds the sentence about what needs a connection while that is locked. The controls it locks point to it with aria-describedby.
+  const sync = `<p class="sync-line" id="list-sync" role="status" hidden>${icon(CLOUD_OFF, 20)}<span id="list-sync-text"></span></p>
+<p class="hint" id="list-dropped" role="status" hidden></p>`;
   const body = `${removed ? `${undoBox({ item: removed, language })}\n` : ''}<p class="sr-only" id="list-status" role="status" aria-live="polite"></p>
 <template id="list-row">${itemRow({ id: 0, version: 1, text: '', note: '', done: false }, language)}</template>
-<div class="page-cols" id="list-root" data-base="${esc(base)}" data-msg-edit="${esc(t(language, 'list.edit_item', { name: '{name}' }))}" data-msg-remove="${esc(t(language, 'list.remove_item', { name: '{name}' }))}" data-msg-added="${esc(t(language, 'list.added', { name: '{name}' }))}" data-msg-saved="${esc(t(language, 'list.saved', { name: '{name}' }))}" data-msg-cart="${esc(t(language, 'list.in_cart', { name: '{name}' }))}" data-msg-open="${esc(t(language, 'list.to_buy', { name: '{name}' }))}">
+${sync}
+<div class="page-cols" id="list-root" data-base="${esc(base)}" data-member="${esc(member.id)}" data-msg-edit="${esc(t(language, 'list.edit_item', { name: '{name}' }))}" data-msg-remove="${esc(t(language, 'list.remove_item', { name: '{name}' }))}" data-msg-added="${esc(t(language, 'list.added', { name: '{name}' }))}" data-msg-saved="${esc(t(language, 'list.saved', { name: '{name}' }))}" data-msg-cart="${esc(t(language, 'list.in_cart', { name: '{name}' }))}" data-msg-open="${esc(t(language, 'list.to_buy', { name: '{name}' }))}" data-msg-online-only="${esc(text('list.online_only'))}" data-msg-offline="${esc(text('list.sync_offline'))}" data-msg-waiting-one="${esc(text('list.sync_waiting_one'))}" data-msg-waiting="${esc(t(language, 'list.sync_waiting', { count: '{count}' }))}" data-msg-sending="${esc(text('list.sync_sending'))}" data-msg-sent="${esc(text('list.sync_done'))}" data-msg-denied="${esc(text('list.sync_denied'))}" data-msg-dropped="${esc(t(language, 'list.sync_dropped', { names: '{names}' }))}" data-msg-invalid="${esc(t(language, 'error.list.text'))}" data-msg-full="${esc(text('list.sync_full'))}" data-msg-unavailable="${esc(text('list.sync_unavailable'))}">
 <div class="col">
 ${card({ title: text('list.add_title'), body: addForm })}
 ${editForm}

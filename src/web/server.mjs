@@ -88,6 +88,9 @@ const FAILURES = {
   500: { key: 'error.server', kind: 'server' },
 };
 
+/** The header that names the household and member ids of the person who asked, for the service worker (public/sw.js reads the same name). */
+export const MEMBERSHIPS_HEADER = 'x-hushaut-memberships';
+
 /** Sends a complete response with the headers every response carries. */
 function send(res, status, type, body, extra = {}) {
   const payload = body ?? '';
@@ -452,7 +455,9 @@ export function createApp(deps) {
       // nothing about where the person was.
       const cookie = inside && req.method === 'GET' && isAnswer(answer) && answer.kind === 'page' && answer.status === 200;
       // The share target's body was not read, so the connection must not be reused.
-      return deliver(res, answer, cookie ? { 'set-cookie': hintCookie(inside.household.id) } : sharing ? { connection: 'close' } : {});
+      // The service worker reads the memberships off a page it has just fetched: it keeps the shopping list page of a household for use without a connection, and drops a copy that does not belong to the person who is signed in now. Ids only, the same ones the page carries in its links.
+      const headers = cookie ? { 'set-cookie': hintCookie(inside.household.id), [MEMBERSHIPS_HEADER]: mine.map(m => `${m.household}.${m.member}`).join(',') } : sharing ? { connection: 'close' } : {};
+      return deliver(res, answer, headers);
     } catch (err) {
       const mapped = mapStoreError(err);
       if (!mapped) throw err;

@@ -1,0 +1,481 @@
+// The offline queue of the shopping list: the pure module over a memory
+// storage and a fake fetch, and the same replay against the real server to
+// prove that sending an entry twice leaves the list as it was.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { LUCA, MARA, withHome } from './fixtures/app.mjs';
+import { token } from './fixtures/access.mjs';
+import { CLAIM_MS, QUEUE_DB, QUEUE_LIMIT, QUEUE_STORE, SYNC_TAG, clearQueue, droppedNames, enqueue, flush, makeEntry, memoryStorage, pendingOf } from '../public/lib/offline-queue.js';
+
+const SCOPE = '/h/1';
+const ME = 7;
+
+/** A fetch that answers from `handler(method, path, body)`: `{ status, data }`, a thrown error for no network, or `'redirect'`. Records every request. */
+function fakeNetwork(handler) {
+  const sent = [];
+  const fetch = async (url, init) => {
+    const body = init.body === undefined ? undefined : JSON.parse(init.body);
+    sent.push({ method: init.method, url, body, redirect: init.redirect, headers: init.headers, credentials: init.credentials });
+    const answer = await handler(init.method, url, body);
+    if (answer === 'redirect') return { type: 'opaqueredirect', status: 0, json: async () => { throw new Error('no body'); } };
+    return { type: 'basic', status: answer.status, json: async () => { if (answer.data === undefined) throw new Error('not json'); return answer.data; } };
+  };
+  return { sent, fetch };
+}
+
+/** Answers the read of the list that an add starts with (the list holds `items`), and everything else with `handler`. */
+const withList = (items, handler) => (method, url, body) => (method === 'GET' ? { status: 200, data: { items, suggestions: [] } } : handler(method, url, body));
+
+const item = (id, text, extra = {}) => ({ id, text, note: '', done: false, version: 1, removed: false, ...extra });
+
+test('makeEntry: the three writes, trimmed and bounded like the server, and nothing else', () => {
+  assert.deepEqual(makeEntry('add', { text: '  Example_Milk ', note: ' 2 l ' }), { op: 'add', text: 'Example_Milk', note: '2 l' });
+  assert.deepEqual(makeEntry('check', { text: 'Example_Milk', itemId: 3, version: 2 }), { op: 'check', text: 'Example_Milk', itemId: 3, version: 2 });
+  assert.deepEqual(makeEntry('uncheck', { text: 'Example_Milk' }), { op: 'uncheck', text: 'Example_Milk', itemId: null, version: null });
+  assert.equal(makeEntry('add', { text: '   ' }), null);
+  assert.equal(makeEntry('add', { text: 'x'.repeat(81) }), null);
+  assert.equal(makeEntry('add', { text: 'x'.repeat(80) }).text.length, 80);
+  assert.equal(makeEntry('add', { text: 'Example_Milk', note: 'n'.repeat(81) }), null);
+  assert.equal(makeEntry('add', { text: 7 }), null);
+  assert.equal(makeEntry('remove', { text: 'Example_Milk' }), null, 'delete stays online-only');
+  assert.equal(makeEntry('clear-done', {}), null);
+  assert.equal(makeEntry('check', { text: 'a', itemId: 0, version: 1 }), null);
+  assert.equal(makeEntry('check', { text: 'a', itemId: 3 }), null, 'an id needs the version that was seen');
+  assert.equal(makeEntry('check', { text: 'a', itemId: 1.5, version: 1 }), null);
+  assert.equal(makeEntry('add', null), null);
+});
+
+test('enqueue keeps the order, numbers the entries, refuses a bad household, a bad person and a full queue', async () => {
+  const storage = memoryStorage();
+  const first = await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+  const second = await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk' });
+  assert.deepEqual([first.ok, first.entry.id, first.size, second.entry.id, second.size], [true, 1, 1, 2, 2]);
+  assert.deepEqual((await pendingOf(storage, SCOPE, ME)).map(e => [e.id, e.op]), [[1, 'add'], [2, 'check']]);
+  for (const bad of ['/h/x', '/h/1/', 'https://other.example.com/h/1', '', '/h/1?x']) assert.equal((await enqueue(storage, bad, ME, 'add', { text: 'a' })).reason, 'scope', bad);
+  assert.equal((await enqueue(storage, SCOPE, 0, 'add', { text: 'a' })).reason, 'scope');
+  assert.equal((await enqueue(storage, SCOPE, ME, 'add', { text: '' })).reason, 'invalid');
+  const full = memoryStorage();
+  for (let n = 0; n < QUEUE_LIMIT; n += 1) assert.equal((await enqueue(full, SCOPE, ME, 'add', { text: `Example_${n}` })).ok, true);
+  assert.deepEqual(await enqueue(full, SCOPE, ME, 'add', { text: 'one too many' }), { ok: false, reason: 'full' });
+  assert.equal((await pendingOf(full, SCOPE, ME)).length, QUEUE_LIMIT);
+});
+
+test('the queue is per household and per person: another person finds nothing and replaces nothing they did not write', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, '/h/1', ME, 'add', { text: 'Example_Milk' });
+  await enqueue(storage, '/h/2', ME, 'add', { text: 'Example_Bread' });
+  assert.deepEqual((await pendingOf(storage, '/h/2', ME)).map(e => e.text), ['Example_Bread']);
+  // Another person on the same device: nothing of the first person's is theirs, and it is deleted, not kept for later.
+  assert.deepEqual(await pendingOf(storage, '/h/1', 8), []);
+  assert.equal(storage.records.has('/h/1'), false);
+  assert.equal(storage.records.has('/h/2'), true, 'the other household is untouched');
+  // Writing as another person starts a queue of their own.
+  await enqueue(storage, '/h/2', 9, 'add', { text: 'Example_Eggs' });
+  assert.deepEqual((await pendingOf(storage, '/h/2', 9)).map(e => e.text), ['Example_Eggs']);
+  assert.deepEqual(await pendingOf(storage, '/h/2', ME), []);
+});
+
+test('what the store holds is checked on the way out: a hand-edited record cannot send anything the queue would not make', async () => {
+  const storage = memoryStorage();
+  storage.records.set(SCOPE, { member: ME, next: 9, entries: [
+    { id: 1, op: 'add', text: 'Example_Milk', note: '' },
+    { id: 2, op: 'remove', text: 'Example_Milk', itemId: 1, version: 1 },
+    { id: 3, op: 'add', text: '   ' },
+    { id: 'x', op: 'add', text: 'Example_Bread', note: '' },
+    { id: 4, op: 'check', text: 'Example_Milk', itemId: '../x', version: 1 },
+    null,
+  ] });
+  assert.deepEqual((await pendingOf(storage, SCOPE, ME)).map(e => e.id), [1]);
+  storage.records.set(SCOPE, { member: ME, entries: 'nonsense' });
+  assert.deepEqual(await pendingOf(storage, SCOPE, ME), []);
+  assert.deepEqual(await pendingOf(storage, 'https://other.example.com', ME), []);
+  const net = fakeNetwork(() => ({ status: 200, data: item(1, 'x') }));
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: 'https://other.example.com/h/1', member: ME })).state, 'empty');
+  assert.deepEqual(net.sent, [], 'a scope that is not a path of this site sends nothing');
+  await clearQueue(storage, 'https://other.example.com');
+});
+
+test('flush sends the entries in order against this household only, each after the one before, and removes each after the answer', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk', note: '2 l' });
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk' });
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Bread', itemId: 5, version: 3 });
+  const stepped = [];
+  const net = fakeNetwork(withList([], async (method, url, body) => {
+    // While an entry is on its way it is still stored: it leaves only after the answer.
+    stepped.push((await pendingOf(storage, SCOPE, ME)).length);
+    if (url === '/h/1/api/list') return { status: 201, data: item(11, body.text, { note: body.note }) };
+    if (url === '/h/1/api/list/11/check') return { status: 200, data: item(11, 'Example_Milk', { done: true, version: 2 }) };
+    if (url === '/h/1/api/list/5/check') return { status: 200, data: item(5, 'Example_Bread', { done: true, version: 4 }) };
+    return { status: 500, data: null };
+  }));
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.deepEqual([result.state, result.sent, result.dropped, result.left], ['done', 3, [], 0]);
+  assert.deepEqual(stepped, [3, 2, 1]);
+  assert.deepEqual(net.sent.map(r => [r.method, r.url, r.body]), [
+    ['GET', '/h/1/api/list', undefined],
+    ['POST', '/h/1/api/list', { text: 'Example_Milk', note: '2 l' }],
+    // An item added on the device has no id: the id the server gave it, and its version, are used.
+    ['POST', '/h/1/api/list/11/check', { version: 1 }],
+    ['POST', '/h/1/api/list/5/check', { version: 3 }],
+  ]);
+  for (const request of net.sent) {
+    assert.match(request.url, /^\/h\/1\/api\/list/, 'a path of this site, under the household');
+    assert.equal(request.redirect, 'manual', 'a redirect is never followed, so a body cannot reach another origin');
+    assert.equal(request.credentials, 'same-origin');
+    assert.equal(request.headers['x-requested-with'], 'XMLHttpRequest');
+  }
+  assert.equal(storage.records.has(SCOPE), false);
+  assert.deepEqual(await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME }), { state: 'empty', sent: 0, dropped: [], left: 0 });
+});
+
+test('a later entry on an item quotes the version the earlier one produced', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk', itemId: 3, version: 1 });
+  await enqueue(storage, SCOPE, ME, 'uncheck', { text: 'Example_Milk', itemId: 3, version: 1 });
+  const net = fakeNetwork((method, url) => ({ status: 200, data: item(3, 'Example_Milk', { done: url.endsWith('/check'), version: url.endsWith('/check') ? 2 : 3 }) }));
+  await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.deepEqual(net.sent.map(r => r.body.version), [1, 2]);
+});
+
+test('a network error, a 5xx, a rate limit, a redirect and an answer that is not the app keep the entry and stop the replay', async () => {
+  const cases = {
+    'no network': () => { throw new TypeError('Failed to fetch'); },
+    'a 503': () => ({ status: 503, data: null }),
+    'a 429': () => ({ status: 429, data: null }),
+    'a redirect to the sign-in': () => 'redirect',
+    'a 200 that is not JSON (a login page answered in place)': () => ({ status: 200 }),
+    'a 200 whose JSON is not an item': () => ({ status: 200, data: { ok: true } }),
+  };
+  for (const [name, handler] of Object.entries(cases)) {
+    const storage = memoryStorage();
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Bread' });
+    const net = fakeNetwork(handler);
+    const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+    assert.deepEqual([result.state, result.sent, result.left], ['waiting', 0, 2], name);
+    assert.equal(net.sent.length, 1, `${name}: the second entry waits behind the first`);
+    assert.deepEqual((await pendingOf(storage, SCOPE, ME)).map(e => e.text), ['Example_Milk', 'Example_Bread'], name);
+  }
+});
+
+test('a 401, 403 or 404 on the list clears that household\'s queue and nothing else, and sends no more', async () => {
+  for (const status of [401, 403, 404]) {
+    const storage = memoryStorage();
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Bread' });
+    await enqueue(storage, '/h/2', ME, 'add', { text: 'Example_Eggs' });
+    const net = fakeNetwork(() => ({ status, data: null }));
+    const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+    assert.deepEqual([result.state, result.left], ['denied', 0], String(status));
+    assert.equal(net.sent.length, 1);
+    assert.equal(storage.records.has(SCOPE), false);
+    assert.equal(storage.records.has('/h/2'), true, 'another household keeps its queue');
+  }
+});
+
+test('a refusal of the entry itself (a bad text, a full list) drops it, names it, and the replay goes on', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Full' });
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Bread' });
+  const net = fakeNetwork(withList([], (method, url, body) => (body.text === 'Example_Full' ? { status: 400, data: { field: 'text', key: 'error.list.full' } } : { status: 201, data: item(2, body.text) })));
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.deepEqual([result.state, result.sent, result.dropped.map(d => d.text)], ['done', 1, ['Example_Full']]);
+  assert.equal(storage.records.has(SCOPE), false);
+  assert.deepEqual(droppedNames([{ text: 'Example_Milk' }, { text: 'example_milk' }, { text: 'Example_Bread' }]), ['Example_Milk', 'Example_Bread']);
+});
+
+test('a stale version: the item is read again; when it is in the wanted state that is the end, else the intent is sent with the current version', async () => {
+  const run = async (stored, { second = 200 } = {}) => {
+    const storage = memoryStorage();
+    await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk', itemId: 3, version: 1 });
+    let posts = 0;
+    const net = fakeNetwork((method, url, body) => {
+      if (method === 'GET') return { status: 200, data: { items: stored === null ? [] : [stored], suggestions: [] } };
+      posts += 1;
+      if (posts === 1 || second === 409) return { status: 409, data: { field: 'version', current: 4 } };
+      return { status: 200, data: { ...stored, done: true, version: body.version + 1 } };
+    });
+    return { result: await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME }), net };
+  };
+  // Somebody else checked it already: nothing more to do, and the entry is done.
+  const same = await run(item(3, 'Example_Milk', { done: true, version: 4 }));
+  assert.deepEqual([same.result.state, same.result.sent, same.result.dropped], ['done', 1, []]);
+  assert.equal(same.net.sent.filter(r => r.method === 'POST').length, 1, 'no second write');
+  // Somebody changed its text: the intent still makes sense, so it is sent once more with the current version.
+  const open = await run(item(3, 'Example_Milk_Organic', { done: false, version: 4 }));
+  assert.deepEqual([open.result.sent, open.net.sent.at(-1).body], [1, { version: 4 }]);
+  // The item is gone (deleted): dropped, and named.
+  const gone = await run(null);
+  assert.deepEqual([gone.result.sent, gone.result.dropped], [0, [{ op: 'check', text: 'Example_Milk', reason: 'gone' }]]);
+  // Changed again and again: dropped after one retry.
+  const busy = await run(item(3, 'Example_Milk', { version: 4 }), { second: 409 });
+  assert.deepEqual(busy.result.dropped.map(d => d.reason), ['changed']);
+  assert.equal(busy.net.sent.filter(r => r.method === 'POST').length, 2);
+});
+
+test('an item that was deleted is a 404 or a conflict on the write, and either way the entry is dropped, unless the household itself is gone', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'uncheck', { text: 'Example_Milk', itemId: 3, version: 1 });
+  const net = fakeNetwork(method => (method === 'GET' ? { status: 200, data: { items: [], suggestions: [] } } : { status: 404, data: null }));
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.deepEqual(result.dropped.map(d => d.reason), ['gone']);
+  const away = memoryStorage();
+  await enqueue(away, SCOPE, ME, 'uncheck', { text: 'Example_Milk', itemId: 3, version: 1 });
+  const none = fakeNetwork(() => ({ status: 404, data: null }));
+  assert.equal((await flush({ storage: away, fetch: none.fetch, scope: SCOPE, member: ME })).state, 'denied');
+  assert.equal(away.records.has(SCOPE), false);
+});
+
+test('a tick on an item made on the device finds it by its text in the list when this replay did not add it, and drops it when it is not there', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'example_milk' });
+  const net = fakeNetwork((method, url, body) => (method === 'GET'
+    ? { status: 200, data: { items: [item(8, 'Example_Milk', { version: 5 })], suggestions: [] } }
+    : { status: 200, data: item(8, 'Example_Milk', { done: true, version: body.version + 1 }) }));
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.equal(result.sent, 1);
+  assert.deepEqual(net.sent.at(-1), { ...net.sent.at(-1), url: '/h/1/api/list/8/check', body: { version: 5 } });
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Nothing' });
+  const empty = fakeNetwork(() => ({ status: 200, data: { items: [], suggestions: [] } }));
+  assert.equal((await flush({ storage, fetch: empty.fetch, scope: SCOPE, member: ME })).dropped[0].reason, 'gone');
+  // A list that cannot be read (a 500) keeps the entry; one that is not the app's answer too.
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Nothing' });
+  for (const answer of [{ status: 500, data: null }, { status: 200, data: { items: 'x' } }, { status: 403, data: null }]) {
+    const broken = fakeNetwork(() => answer);
+    const outcome = await flush({ storage, fetch: broken.fetch, scope: SCOPE, member: ME });
+    assert.equal(outcome.state, answer.status === 403 ? 'denied' : 'waiting');
+    if (answer.status === 403) await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Nothing' });
+  }
+});
+
+test('flush asks of the person on the page: a queue another person wrote is deleted unsent', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+  const net = fakeNetwork(() => ({ status: 201, data: item(1, 'Example_Milk') }));
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME + 1 })).state, 'empty');
+  assert.deepEqual(net.sent, []);
+  assert.equal(storage.records.has(SCOPE), false);
+});
+
+test('onStep is told how many entries are left after each one', async () => {
+  const storage = memoryStorage();
+  for (const text of ['Example_A', 'Example_B', 'Example_C']) await enqueue(storage, SCOPE, ME, 'add', { text });
+  const left = [];
+  const net = fakeNetwork(withList([], (method, url, body) => ({ status: 201, data: item(1, body.text) })));
+  await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME, onStep: n => left.push(n) });
+  assert.deepEqual(left, [2, 1, 0]);
+});
+
+// ---------------------------------------------------------------------------
+// Against the real server: an entry replayed twice changes nothing the second time.
+
+/** The fetch of the module, answered by the test server. A path under `/h/1` is the household's own. */
+function serverFetch(call, jwt) {
+  return async (url, init) => {
+    const answer = await call(url.replace(/^\/h\/1/, ''), { method: init.method, ...(init.body === undefined ? {} : { body: JSON.parse(init.body) }), ...(jwt ? { jwt } : {}) });
+    return { type: 'basic', status: answer.status, json: async () => JSON.parse(answer.body) };
+  };
+}
+
+const state = db => ({
+  items: db.all('SELECT id, text, note, done, done_by, done_at, removed, version FROM list_item ORDER BY id'),
+  history: db.get('SELECT COUNT(*) AS n FROM op').n,
+});
+
+test('the API is idempotent for add, check and uncheck: the same queue sent twice leaves rows, versions and history as the first send left them', () => withHome(async ({ call, members, db }) => {
+  members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+  members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+  const fetch = serverFetch(call);
+  const known = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Eggs' } })).body);
+  const other = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Rice' } })).body);
+  await call(`/api/list/${other.id}/check`, { method: 'POST', body: { version: other.version } });
+  const write = async storage => {
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk', note: '2 l' });
+    await enqueue(storage, SCOPE, ME, 'add', { text: 'example_milk' });
+    await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk' });
+    await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Eggs', itemId: known.id, version: known.version });
+    await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Eggs', itemId: known.id, version: known.version });
+    await enqueue(storage, SCOPE, ME, 'uncheck', { text: 'Example_Rice', itemId: other.id, version: other.version });
+    await enqueue(storage, SCOPE, ME, 'uncheck', { text: 'Example_Rice', itemId: other.id, version: other.version });
+  };
+  const first = memoryStorage();
+  await write(first);
+  const sent = await flush({ storage: first, fetch, scope: SCOPE, member: ME });
+  assert.deepEqual([sent.state, sent.dropped], ['done', []]);
+  const once = state(db);
+  assert.deepEqual(once.items.map(i => [i.text, i.done, i.removed]), [['Example_Eggs', 1, 0], ['Example_Rice', 0, 0], ['Example_Milk', 1, 0]]);
+  // The same entries once more, as after a replay that was cut off before it could remove them.
+  const again = memoryStorage();
+  await write(again);
+  const resent = await flush({ storage: again, fetch, scope: SCOPE, member: ME });
+  assert.equal(resent.state, 'done');
+  assert.deepEqual(resent.dropped, [], 'a stale version after the first send is read as already applied, not as an error');
+  assert.deepEqual(state(db).items.map(i => [i.text, i.done, i.removed]), once.items.map(i => [i.text, i.done, i.removed]), 'the same list');
+  // An add of a text that is checked opens it again by design, so the replay of "add, check" moves the version of that one item; the list the person sees is the same.
+  assert.equal(state(db).items.find(i => i.text === 'Example_Eggs').version, once.items.find(i => i.text === 'Example_Eggs').version, 'the items that were only ticked are not touched by a second send');
+  assert.equal(state(db).items.find(i => i.text === 'Example_Rice').version, once.items.find(i => i.text === 'Example_Rice').version);
+}));
+
+test('a queue sent twice in a row writes nothing the second time', () => withHome(async ({ call, members, db }) => {
+  members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+  const fetch = serverFetch(call);
+  const item1 = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Eggs' } })).body);
+  const entries = [['add', { text: 'Example_Milk' }], ['check', { text: 'Example_Eggs', itemId: item1.id, version: item1.version }]];
+  const run = async () => {
+    const storage = memoryStorage();
+    for (const [op, input] of entries) await enqueue(storage, SCOPE, ME, op, input);
+    return flush({ storage, fetch, scope: SCOPE, member: ME });
+  };
+  await run();
+  const before = state(db);
+  await run();
+  const after = state(db);
+  // The add of a listed open text and the check with a stale version write nothing: same rows, same versions, same history.
+  assert.deepEqual(after, before);
+}));
+
+// The test server's clock stands at 2026-12-05T14:05:09Z: a write stamped before that was written before everything the server did in the test.
+const stamp = (storage, iso, only) => storage.update(SCOPE, record => ({ ...record, entries: record.entries.map(e => (only === undefined || e.text === only ? { ...e, at: Date.parse(iso) } : e)) }));
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const listOf = async call => JSON.parse((await call('/api/list')).body).items;
+
+test('a replayed add does not undo a check somebody made since, and still reopens an item that was checked before it was written', () => withHome(async ({ call, members }) => {
+  members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+  const fetch = serverFetch(call);
+  const eggs = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Eggs' } })).body);
+  const milk = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Milk' } })).body);
+  await call(`/api/list/${milk.id}/check`, { method: 'POST', body: { version: milk.version } });
+  // The adds are written while eggs is open and milk is checked.
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Eggs' });
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+  await stamp(storage, '2026-12-05T14:05:08Z', 'Example_Eggs');
+  await stamp(storage, '2026-12-05T14:05:10Z', 'Example_Milk');
+  // Eggs is checked afterwards, as by a second person, before the entries are sent (or sent a second time).
+  await call(`/api/list/${eggs.id}/check`, { method: 'POST', body: { version: eggs.version } });
+  const result = await flush({ storage, fetch, scope: SCOPE, member: ME });
+  assert.equal(result.state, 'done');
+  const byText = Object.fromEntries((await listOf(call)).map(i => [i.text, i.done]));
+  assert.deepEqual(byText, { Example_Eggs: true, Example_Milk: false }, 'eggs stays checked; milk was checked before the add and is reopened');
+}));
+
+test('an add after a check of the same replay reopens the item, and an add that times out after the server took it is not sent again', () => withHome(async ({ call, members, db }) => {
+  members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+  const base = serverFetch(call);
+  const known = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Rice' } })).body);
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Rice', itemId: known.id, version: known.version });
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Rice' });
+  await flush({ storage, fetch: base, scope: SCOPE, member: ME });
+  assert.deepEqual((await listOf(call)).map(i => [i.text, i.done]), [['Example_Rice', false]], 'the later add wins over the earlier check');
+  // The request is answered by the server but the answer never reaches the page.
+  const lost = memoryStorage();
+  await enqueue(lost, SCOPE, ME, 'add', { text: 'Example_Pasta' });
+  await stamp(lost, '2026-12-05T14:05:08Z');
+  let drop = true;
+  const flaky = async (url, init) => {
+    const response = await base(url, init);
+    if (drop && init.method === 'POST') { drop = false; throw new TypeError('timed out'); }
+    return response;
+  };
+  assert.equal((await flush({ storage: lost, fetch: flaky, scope: SCOPE, member: ME })).state, 'waiting');
+  const pasta = (await listOf(call)).find(i => i.text === 'Example_Pasta');
+  await call(`/api/list/${pasta.id}/check`, { method: 'POST', body: { version: pasta.version } });
+  assert.equal((await flush({ storage: lost, fetch: base, scope: SCOPE, member: ME })).state, 'done');
+  assert.equal((await listOf(call)).find(i => i.text === 'Example_Pasta').done, true, 'the second send of the add left the check alone');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM list_item WHERE text = ?', 'Example_Pasta').n, 1);
+}));
+
+/** A stand-in for `navigator.locks`: requests with the same name run one after the other. */
+function fakeLocks() {
+  const tails = new Map();
+  return {
+    request: (name, task) => {
+      const run = (tails.get(name) ?? Promise.resolve()).then(task);
+      tails.set(name, run.catch(() => {}));
+      return run;
+    },
+  };
+}
+
+for (const mode of ['a lock', 'a claim in the record']) {
+  test(`two tabs sending one queue at once end with the last intent (${mode})`, () => withHome(async ({ call, members }) => {
+    members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+    const base = serverFetch(call);
+    const bread = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Bread' } })).body);
+    const storage = memoryStorage();
+    await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Bread', itemId: bread.id, version: bread.version });
+    await enqueue(storage, SCOPE, ME, 'uncheck', { text: 'Example_Bread', itemId: bread.id, version: bread.version });
+    const posts = [];
+    const slow = async (url, init) => {
+      await pause(40);
+      if (init.method === 'POST') posts.push(url);
+      return base(url, init);
+    };
+    const quick = async (url, init) => {
+      if (init.method === 'POST') posts.push(url);
+      return base(url, init);
+    };
+    const locks = mode === 'a lock' ? fakeLocks() : undefined;
+    const [slowTab, quickTab] = await Promise.all([
+      flush({ storage, fetch: slow, scope: SCOPE, member: ME, locks }),
+      pause(1).then(() => flush({ storage, fetch: quick, scope: SCOPE, member: ME, locks })),
+    ]);
+    assert.equal((await listOf(call))[0].done, false, 'the last queued intent was uncheck');
+    assert.equal(posts.length, 2, 'each entry went out once');
+    assert.equal(storage.records.has(SCOPE), false);
+    assert.deepEqual([slowTab.state, quickTab.state].sort(), mode === 'a lock' ? ['done', 'empty'] : ['busy', 'done']);
+  }));
+}
+
+test('a claim that nobody renews goes stale, and a claim is gone when the replay ends', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+  await storage.update(SCOPE, record => ({ ...record, flushing: { token: 'dead-tab', at: Date.now() } }));
+  const net = fakeNetwork(withList([], (method, url, body) => ({ status: 201, data: item(1, body.text) })));
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME })).state, 'busy');
+  assert.deepEqual(net.sent, []);
+  await storage.update(SCOPE, record => ({ ...record, flushing: { token: 'dead-tab', at: Date.now() - CLAIM_MS - 1 } }));
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME })).state, 'done');
+  // A replay that stops half way (no network) lets go of the claim.
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Bread' });
+  const down = fakeNetwork(() => { throw new TypeError('offline'); });
+  assert.equal((await flush({ storage, fetch: down.fetch, scope: SCOPE, member: ME })).state, 'waiting');
+  assert.equal('flushing' in storage.records.get(SCOPE), false);
+});
+
+test('a stale version is sent again only while the entry is still the head of the queue', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk', itemId: 3, version: 1 });
+  const net = fakeNetwork(async (method) => {
+    if (method === 'GET') {
+      // Another tab sends and drops the entry while this one reads the list.
+      await storage.update(SCOPE, () => undefined);
+      return { status: 200, data: { items: [item(3, 'Example_Milk', { done: false, version: 4 })], suggestions: [] } };
+    }
+    return { status: 409, data: { field: 'version', current: 4 } };
+  });
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.deepEqual([result.state, result.sent, result.dropped], ['empty', 0, []]);
+  assert.equal(net.sent.filter(r => r.method === 'POST').length, 1, 'no second send');
+});
+
+test('a person who is not in the household gets a 404 on the list API, and the queue is cleared, not sent on', () => withHome(async ({ call, members }) => {
+  members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' });
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk' });
+  const stranger = token({ email: 'nora@example.com' });
+  const result = await flush({ storage, fetch: serverFetch(call, stranger), scope: SCOPE, member: ME });
+  assert.deepEqual([result.state, result.left], ['denied', 0]);
+  assert.equal(storage.records.has(SCOPE), false);
+}));
+
+test('the names the service worker repeats are the ones in the module', () => {
+  const worker = readFileSync(join(import.meta.dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.match(worker, new RegExp(`const QUEUE_DB = '${QUEUE_DB}';`));
+  assert.match(worker, new RegExp(`const QUEUE_STORE = '${QUEUE_STORE}';`));
+  assert.match(worker, new RegExp(`const SYNC_TAG = '${SYNC_TAG}';`));
+});

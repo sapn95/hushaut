@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { fakeIndexedDb } from './fixtures/idb.mjs';
 
 const ORIGIN = 'https://hushaut.example.com';
 const VERSION = '1.2.3';
@@ -15,7 +16,7 @@ const OFFLINE = `${ORIGIN}${BASE}offline.html`;
  * own listeners. `refused` names the cache operations the browser rejects
  * ('open', 'match', 'put'), as it does with storage switched off or over quota.
  */
-function loadWorker({ network = async () => new Response('from the network'), version = VERSION, refused = [] } = {}) {
+function loadWorker({ network = async () => new Response('from the network'), version = VERSION, refused = [], pages = [] } = {}) {
   const stores = new Map();
   const listeners = {};
   const absolute = request => (typeof request === 'string' ? new URL(request, ORIGIN).href : request.url);
@@ -27,6 +28,8 @@ function loadWorker({ network = async () => new Response('from the network'), ve
       match: async request => { refuse('match'); return store.get(absolute(request))?.clone(); },
       put: async (request, response) => { refuse('put'); store.set(absolute(request), response); },
       addAll: async urls => { for (const url of urls) store.set(absolute(url), await network(absolute(url))); },
+      keys: async () => [...store.keys()].map(url => ({ url })),
+      delete: async request => store.delete(absolute(request)),
     };
   };
   const caches = {
@@ -40,35 +43,43 @@ function loadWorker({ network = async () => new Response('from the network'), ve
     },
   };
   const fetched = [];
+  const posted = [];
+  const idb = fakeIndexedDb();
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type, fn) => { listeners[type] = fn; },
     skipWaiting: () => { fetched.push('skipWaiting'); },
-    clients: { claim: async () => { fetched.push('claim'); } },
+    clients: {
+      claim: async () => { fetched.push('claim'); },
+      matchAll: async () => pages.map((name, at) => ({ postMessage: message => posted.push({ name, at, message }) })),
+    },
   };
   const tracked = async request => {
     fetched.push(typeof request === 'string' ? request : request.url);
     return network(typeof request === 'string' ? request : request.url);
   };
-  runInNewContext(`const VERSION = ${JSON.stringify(version)};\n${SOURCE}`, { self, caches, fetch: tracked, Response, URL, Date });
+  runInNewContext(`const VERSION = ${JSON.stringify(version)};\n${SOURCE}`, { self, caches, fetch: tracked, Response, URL, Date, indexedDB: idb });
 
   /** Fires an event; resolves with what the worker answered, or `undefined` when it did not respond. */
+  // `waitUntil` can be called after the listener returned (a page load learns from the answer once it came), so every promise is kept and `idle()` waits for all of them.
+  const waiting = [];
   const dispatch = async (type, event) => {
     let answer;
     const waits = [];
-    listeners[type]({ ...event, respondWith: p => { answer = p; }, waitUntil: p => { waits.push(p); } });
+    listeners[type]({ ...event, respondWith: p => { answer = p; }, waitUntil: p => { waits.push(p); waiting.push(p); } });
     await Promise.all(waits);
     return answer === undefined ? undefined : answer;
   };
+  const idle = async () => { while (waiting.length) await waiting.shift(); };
   const fetchEvent = (path, { method = 'GET', mode = 'no-cors', origin = ORIGIN, formData, site } = {}) => dispatch('fetch', { request: { method, mode, url: `${origin}${path}`, formData, headers: { get: name => (name === 'sec-fetch-site' ? site ?? null : null) } } });
-  return { stores, fetched, dispatch, fetchEvent, caches };
+  return { stores, fetched, dispatch, fetchEvent, caches, idle, posted, idb, get deleted() { return idb.log.filter(line => line.startsWith('delete ')).map(line => line.slice(7)); } };
 }
 
-test('install keeps the offline page and the stylesheet under this version, and takes over at once', async () => {
+test('install keeps the offline page, its script and the stylesheet under this version, and takes over at once', async () => {
   const worker = loadWorker();
   await worker.dispatch('install', {});
   assert.deepEqual([...worker.stores.keys()], [`hushaut-${VERSION}`]);
-  assert.deepEqual([...worker.stores.get(`hushaut-${VERSION}`).keys()], [OFFLINE, `${ORIGIN}${BASE}app.css`]);
+  assert.deepEqual([...worker.stores.get(`hushaut-${VERSION}`).keys()], [OFFLINE, `${ORIGIN}${BASE}app.css`, `${ORIGIN}${BASE}offline.js`]);
   assert.ok(worker.fetched.includes('skipWaiting'));
 });
 
@@ -120,7 +131,7 @@ test('versioned static files are kept on first use and then served from the cach
 test('a version with characters a URL does not allow is matched as the server writes it, percent-encoded', async () => {
   const worker = loadWorker({ version: 'a+b/c' });
   await worker.dispatch('install', {});
-  assert.deepEqual([...worker.stores.get('hushaut-a+b/c').keys()], [`${ORIGIN}/static/a%2Bb%2Fc/offline.html`, `${ORIGIN}/static/a%2Bb%2Fc/app.css`]);
+  assert.deepEqual([...worker.stores.get('hushaut-a+b/c').keys()], [`${ORIGIN}/static/a%2Bb%2Fc/offline.html`, `${ORIGIN}/static/a%2Bb%2Fc/app.css`, `${ORIGIN}/static/a%2Bb%2Fc/offline.js`]);
   assert.equal(await (await worker.fetchEvent('/static/a%2Bb%2Fc/app.css')).text(), 'from the network');
   assert.equal(await worker.fetchEvent('/static/a+b/c/app.css'), undefined, 'the raw version is another path');
 });
@@ -162,11 +173,13 @@ test('a page of a household is a navigation like any other: the network first, a
   assert.notEqual(await up.fetchEvent('/h/x/api/y', { mode: 'navigate' }), undefined, 'not a household id');
 });
 
-test('the worker file never answers a page load from the cache: its only cache lookup for one is the offline page', () => {
-  const navigate = SOURCE.slice(SOURCE.indexOf("request.mode === 'navigate'"), SOURCE.indexOf('if (url.pathname.startsWith(BASE))'));
-  assert.match(navigate, /caches\.match\(OFFLINE\)/);
-  assert.equal([...navigate.matchAll(/caches\.match\(/g)].length, 1);
-  assert.doesNotMatch(navigate, /match\(request\)/);
+test('the worker file answers a page load from the cache only when the network gave none: the kept list page or the offline page', () => {
+  const load = SOURCE.slice(SOURCE.indexOf('async function pageLoad'), SOURCE.indexOf("self.addEventListener('sync'"));
+  // The network is asked first, and a kept copy is read in the catch of that call and for a gateway answer, nowhere else.
+  assert.match(load, /answer = await fetch\(request\);\n\s*\} catch \{\n\s*return whenOffline\(url\);/);
+  assert.equal([...load.matchAll(/keptList\(|whenOffline\(/g)].length, 2);
+  assert.doesNotMatch(load, /match\(request\)/);
+  assert.match(SOURCE, /\(await caches\.match\(OFFLINE\)\) \?\? Response\.error\(\)/);
 });
 
 test('a picture is never kept by the worker, so none outlives a sign-out; the page that shows it is not kept either', async () => {
@@ -331,4 +344,253 @@ test('a sweep that read an old description does not delete the hand-over a share
   await Promise.all([sweeping, sharing]);
   const meta = await worker.stores.get(SHARE_CACHE)?.get(META)?.json();
   assert.equal(meta?.title, 'Example_new', 'the new hand-over survived');
+});
+
+// ---------------------------------------------------------------------------
+// The shopping list without a connection: the worker keeps the last list page
+// of a household and serves it only when the network gives no answer.
+
+const LISTED = `${ORIGIN}/h/1/list`;
+const PAGE_HTML = `<!doctype html><link rel="stylesheet" href="${BASE}app.css"><link rel="preload" href="${BASE}fonts/f.woff2" as="font"><script type="module" src="${BASE}frame.js"></script><script type="module" src="${BASE}list.js"></script><script src="https://other.example.com/x.js"></script><script src="/static/9.9.9/evil.js"></script>`;
+
+/** A response with the properties of a real fetch answer, which `new Response` does not have, and which survive `clone()`. */
+function answer(body, { type = 'basic', url = '', redirected = false, status = 200, headers = {} } = {}) {
+  const make = response => {
+    for (const [name, value] of Object.entries({ type, url, redirected })) Object.defineProperty(response, name, { value });
+    const clone = response.clone.bind(response);
+    response.clone = () => make(clone());
+    return response;
+  };
+  return make(new Response(body, { status, headers }));
+}
+
+/** The app's own list page, as the server answers it: HTML and the header with the ids. */
+const listPage = (url = LISTED, pairs = '1.5', extra = {}) => answer(PAGE_HTML, { url, headers: { 'content-type': 'text/html; charset=utf-8', 'x-hushaut-memberships': pairs, 'cache-control': 'no-store', 'content-security-policy': "default-src 'self'" }, ...extra });
+
+/** A network that answers the list page and the static files, and can be switched off. */
+function shopNetwork({ page = () => listPage(), up = () => true } = {}) {
+  return async url => {
+    if (!up()) throw new TypeError('offline');
+    const { pathname } = new URL(url);
+    if (/^\/h\/[0-9]+\/list$/.test(pathname)) return page(url);
+    if (pathname === `${BASE}list.js`) return new Response("import { call } from './lib/api.js';\nimport('./never.js');\nexport {};");
+    if (pathname === `${BASE}lib/api.js`) return new Response("import { x } from '../outside.js';\nexport {};");
+    if (pathname === `${BASE}outside.js`) return new Response('// escapes one folder up but stays under the version');
+    return new Response(`file ${pathname}`);
+  };
+}
+
+const kept = worker => [...(worker.stores.get(`hushaut-${VERSION}`)?.keys() ?? [])];
+
+test('a list page the network answers is passed on as it came and kept, with the files it needs; a copy is never taken from another host or version', async () => {
+  const worker = loadWorker({ network: shopNetwork() });
+  const first = await worker.fetchEvent('/h/1/list', { mode: 'navigate' });
+  const shown = await first;
+  assert.equal(await shown.text(), PAGE_HTML, 'the page itself is the network\'s');
+  await worker.idle();
+  const keys = kept(worker);
+  assert.ok(keys.includes(LISTED));
+  for (const file of ['app.css', 'fonts/f.woff2', 'frame.js', 'list.js', 'lib/api.js', 'outside.js']) assert.ok(keys.includes(`${ORIGIN}${BASE}${file}`), file);
+  assert.ok(!keys.some(k => k.includes('other.example.com') || k.includes('9.9.9') || k.includes('never.js')), 'only files of this version, and no dynamic imports');
+  // The kept copy is the answer with every header it had, the policy included.
+  const copy = await (await worker.caches.match(LISTED));
+  assert.equal(copy.headers.get('content-security-policy'), "default-src 'self'");
+  assert.equal(copy.headers.get('cache-control'), 'no-store');
+});
+
+test('with no network the kept list page opens, with or without a query; any other page, another household and a list never seen get the offline page', async () => {
+  let up = true;
+  const worker = loadWorker({ network: shopNetwork({ up: () => up }) });
+  await worker.dispatch('install', {});
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await worker.idle();
+  up = false;
+  const offline = async path => (await worker.fetchEvent(path, { mode: 'navigate' })).text();
+  assert.equal(await offline('/h/1/list'), PAGE_HTML);
+  assert.equal(await offline('/h/1/list?removed=3'), PAGE_HTML, 'the undo address shows the kept page without the undo line');
+  for (const path of ['/h/2/list', '/h/1/more', '/h/1/list/extra', '/h/1/lists', '/']) assert.equal(await offline(path), `file ${BASE}offline.html`, path);
+  // The page that was served from the copy can be read again and again.
+  assert.equal(await offline('/h/1/list'), PAGE_HTML);
+});
+
+test('a copy is kept only of the app\'s own plain 200: not a redirect, not an error, not a login page answered in place, not another household\'s page, not one with a query', async () => {
+  const html = { 'content-type': 'text/html' };
+  const cases = {
+    'an opaque redirect (the Access login)': () => answer('', { type: 'opaqueredirect' }),
+    'a redirected answer': () => listPage(LISTED, '1.5', { redirected: true }),
+    'a 404': () => listPage(LISTED, '1.5', { status: 404 }),
+    'a 500': () => listPage(LISTED, '1.5', { status: 500 }),
+    'a 204': () => answer(null, { status: 204, url: LISTED, headers: { ...html, 'x-hushaut-memberships': '1.5' } }),
+    'a login page answered in place, with no header': () => answer('<form>sign in</form>', { url: LISTED, headers: html }),
+    'a cors answer': () => listPage(LISTED, '1.5', { type: 'cors' }),
+    'an answer from another address': () => listPage('https://login.example.com/h/1/list'),
+    'an answer that is not HTML': () => answer('{}', { url: LISTED, headers: { 'content-type': 'application/json', 'x-hushaut-memberships': '1.5' } }),
+    'a header for another household': () => listPage(LISTED, '2.5'),
+    'a header that is not ids': () => listPage(LISTED, '1.5; drop table'),
+    'an empty header': () => listPage(LISTED, ''),
+    'a header with a sign-in address in it': () => listPage(LISTED, 'luca@example.com'),
+  };
+  for (const [name, page] of Object.entries(cases)) {
+    const worker = loadWorker({ network: shopNetwork({ page }) });
+    await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+    await worker.idle();
+    assert.equal(kept(worker).includes(LISTED), false, name);
+  }
+  const worker = loadWorker({ network: shopNetwork({ page: url => listPage(url) }) });
+  await (await worker.fetchEvent('/h/1/list?removed=3', { mode: 'navigate' }));
+  await worker.idle();
+  assert.equal(kept(worker).includes(LISTED), false, 'the page with the undo line is never the copy');
+  assert.equal(kept(worker).some(k => k.includes('/list')), false);
+});
+
+test('a redirect, a 401, a 403 and a 404 reach the person as they came, and never the kept copy, even when there is one; a 401 or 403 takes the copy away, a 404 does not', async () => {
+  for (const [name, reply] of Object.entries({
+    redirect: () => answer('', { type: 'opaqueredirect' }),
+    401: () => answer('no', { status: 401 }),
+    403: () => answer('no', { status: 403 }),
+    404: () => answer('no', { status: 404 }),
+    500: () => answer('broken', { status: 500 }),
+  })) {
+    let page = () => listPage();
+    const worker = loadWorker({ network: shopNetwork({ page: url => page(url) }) });
+    await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+    await worker.idle();
+    page = reply;
+    const shown = await worker.fetchEvent('/h/1/list', { mode: 'navigate' });
+    const result = await shown;
+    assert.notEqual(await result.text?.().catch(() => ''), PAGE_HTML, name);
+    await worker.idle();
+    // A refusal of this household takes the copy away: the person is not let in any more. A 404 is also a mistyped id, so it keeps everything.
+    assert.equal(kept(worker).includes(LISTED), !['401', '403'].includes(name), name);
+  }
+});
+
+test('a 401 or 403 for one household deletes that household\'s copy and queue record only; a 404 for any list deletes nothing', async () => {
+  const OTHER = `${ORIGIN}/h/2/list`;
+  const queues = [['/h/1', { member: 5 }], ['/h/2', { member: 8 }]];
+  const setup = async () => {
+    let page = url => listPage(url, '1.5,2.8');
+    const worker = loadWorker({ network: shopNetwork({ page: url => page(url) }) });
+    for (const id of [1, 2]) await (await worker.fetchEvent(`/h/${id}/list`, { mode: 'navigate' }));
+    await worker.idle();
+    // The page's own database: one record per household.
+    await new Promise(resolve => {
+      const opening = worker.idb.open('hushaut-list-queue', 1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore('queues');
+      opening.onsuccess = () => {
+        const tx = opening.result.transaction('queues', 'readwrite');
+        for (const [key, value] of queues) tx.objectStore('queues').put(value, key);
+        tx.oncomplete = resolve;
+      };
+    });
+    return { worker, set: next => { page = next; } };
+  };
+  const records = worker => [...worker.idb.databases.get('hushaut-list-queue').get('queues').keys()];
+  for (const status of [401, 403]) {
+    const { worker, set } = await setup();
+    assert.deepEqual(records(worker), ['/h/1', '/h/2']);
+    set(() => answer('no', { status }));
+    await worker.fetchEvent('/h/1/list', { mode: 'navigate' });
+    await worker.idle();
+    assert.equal(kept(worker).includes(LISTED), false, `${status}: the household's copy goes`);
+    assert.equal(kept(worker).includes(OTHER), true, `${status}: another household's copy stays`);
+    assert.deepEqual(records(worker), ['/h/2'], `${status}: only the household's queue record goes`);
+    assert.deepEqual(worker.deleted, [], 'the database itself is never deleted for one household');
+  }
+  const { worker, set } = await setup();
+  set(() => answer('no', { status: 404 }));
+  for (const id of [1, 99]) await worker.fetchEvent(`/h/${id}/list`, { mode: 'navigate' });
+  await worker.idle();
+  assert.deepEqual([kept(worker).includes(LISTED), kept(worker).includes(OTHER), records(worker)], [true, true, ['/h/1', '/h/2']], 'a mistyped household id costs nothing');
+  // No database yet: the worker makes the same empty one the page would, and the delete is a no-op.
+  const fresh = loadWorker({ network: shopNetwork({ page: () => answer('no', { status: 403 }) }) });
+  await fresh.fetchEvent('/h/3/list', { mode: 'navigate' });
+  await fresh.idle();
+  assert.deepEqual(records(fresh), []);
+});
+
+test('a gateway that says the app is down (502, 503, 504) shows the kept list page, and another error does not', async () => {
+  let page = () => listPage();
+  const worker = loadWorker({ network: shopNetwork({ page: url => page(url) }) });
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await worker.idle();
+  for (const status of [502, 503, 504]) {
+    page = () => answer('bad gateway', { status });
+    assert.equal(await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), PAGE_HTML, String(status));
+  }
+  page = () => answer('boom', { status: 500 });
+  assert.equal(await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), 'boom');
+  const bare = loadWorker({ network: shopNetwork({ page: () => answer('bad gateway', { status: 502 }) }) });
+  assert.equal(await (await bare.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), 'bad gateway', 'nothing kept, so the gateway answer stands');
+});
+
+test('the network always wins: a newer page replaces the kept one, and what is served is what the network answered', async () => {
+  let text = 'first';
+  const worker = loadWorker({ network: shopNetwork({ page: url => answer(text, { url, headers: { 'content-type': 'text/html', 'x-hushaut-memberships': '1.5' } }) }) });
+  assert.equal(await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), 'first');
+  await worker.idle();
+  text = 'second';
+  assert.equal(await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), 'second');
+  await worker.idle();
+  assert.equal(await (await worker.caches.match(LISTED)).text(), 'second');
+});
+
+test('a copy of another person is deleted by the next page of the app the signed-in person gets: another member, another household, a household they left', async () => {
+  const answerWith = pairs => async url => (/\/list$/.test(url) ? listPage(url, '1.5,2.8') : answer('page', { url, headers: { 'content-type': 'text/html', 'x-hushaut-memberships': pairs } }));
+  const reload = async pairs => {
+    const w = loadWorker({ network: answerWith(pairs) });
+    const store = new Map();
+    for (const url of [LISTED, `${ORIGIN}/h/2/list`]) store.set(url, listPage(url, '1.5,2.8'));
+    w.stores.set(`hushaut-${VERSION}`, store);
+    await (await w.fetchEvent('/h/2/more', { mode: 'navigate' }));
+    await w.idle();
+    return kept(w).filter(k => k.endsWith('/list')).sort();
+  };
+  assert.deepEqual(await reload('1.5,2.8'), [LISTED, `${ORIGIN}/h/2/list`], 'same person');
+  assert.deepEqual(await reload('2.8'), [`${ORIGIN}/h/2/list`], 'a person who is not in household 1 (another person, or one who left)');
+  assert.deepEqual(await reload('1.6,2.8'), [`${ORIGIN}/h/2/list`], 'another member of household 1 on the same device');
+  assert.deepEqual(await reload('9.9'), [], 'a person of no household we kept');
+});
+
+test('signing out deletes the kept lists and the queue of unsent changes, and leaves the request to Access', async () => {
+  const worker = loadWorker({ network: shopNetwork() });
+  await worker.dispatch('install', {});
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await worker.idle();
+  assert.ok(kept(worker).includes(LISTED));
+  const reply = await worker.fetchEvent('/cdn-cgi/access/logout', { mode: 'navigate' });
+  assert.equal(reply, undefined, 'the worker does not answer it: the request goes to the edge');
+  await worker.idle();
+  assert.equal(kept(worker).includes(LISTED), false);
+  assert.ok(kept(worker).includes(`${ORIGIN}${BASE}app.css`), 'static files are no personal data and stay');
+  assert.deepEqual(worker.deleted, ['hushaut-list-queue']);
+  // With the page deleted, a page load with no network is the offline page again.
+  const down = loadWorker({ network: async () => { throw new TypeError('offline'); } });
+  assert.equal((await (await down.fetchEvent('/h/1/list', { mode: 'navigate' }))).type, 'error');
+});
+
+test('a cache the browser refuses costs no page: the network answer still goes out, and offline is the plain offline page', async () => {
+  const worker = loadWorker({ refused: ['open', 'match', 'put'], network: shopNetwork() });
+  assert.equal(await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' })).text(), PAGE_HTML);
+  await worker.idle();
+  const dead = loadWorker({ refused: ['open'], network: async () => { throw new TypeError('offline'); } });
+  assert.equal((await (await dead.fetchEvent('/h/1/list', { mode: 'navigate' }))).type, 'error');
+});
+
+test('Background Sync wakes every open page to send its queue, fails when no page is open so the browser tries again, and ignores other tags', async () => {
+  const worker = loadWorker({ pages: ['a', 'b'] });
+  await worker.dispatch('sync', { tag: 'hushaut-list-sync' });
+  assert.deepEqual(JSON.parse(JSON.stringify(worker.posted.map(p => p.message))), [{ type: 'hushaut-flush' }, { type: 'hushaut-flush' }]);
+  const none = loadWorker();
+  await assert.rejects(() => none.dispatch('sync', { tag: 'hushaut-list-sync' }), /no page is open/);
+  await none.dispatch('sync', { tag: 'something-else' });
+  assert.deepEqual(none.posted, []);
+});
+
+test('the worker file touches no header of what it serves: it never builds a Response from a kept page or sets a header', () => {
+  const listing = SOURCE.slice(SOURCE.indexOf('/** The address the list page of a household is kept under'));
+  assert.doesNotMatch(listing, /new Response\(/, 'a kept page is returned as it was stored');
+  assert.doesNotMatch(listing, /headers\.(?:set|append|delete)|new Headers/);
+  // Only the ids go into a decision, and no address or name is read off a page.
+  assert.doesNotMatch(listing, /document|localStorage|email|cookie/i);
 });

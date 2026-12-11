@@ -7,9 +7,13 @@
 // files under /static/<VERSION>/, which never change under their URL, and one
 // small page to show when a page cannot be fetched.
 //
-// It must never answer a page load from the cache. Once the Access session
-// has expired, a page served from the cache would mean no request reaches
-// Access, and nobody could sign in again.
+// It must never answer a page load from the cache while the network answers.
+// Once the Access session has expired, a page served from the cache would
+// mean no request reaches Access, and nobody could sign in again. The one
+// exception is the shopping list, which has to open in a shop without
+// reception: its page is kept, per household, and served only when the
+// network gives no answer at all (see "The shopping list without a
+// connection" below).
 
 const CACHE = `hushaut-${VERSION}`;
 // The server writes the version into a URL with encodeURIComponent, so the
@@ -20,6 +24,21 @@ const OFFLINE = `${BASE}offline.html`;
 // /api/ and /h/<id>/api/. The household's pages need nothing else: a page is
 // always fetched from the network, and /static/ is the same for every household.
 const API = /^\/(h\/[0-9]+\/)?api\//;
+
+// The shopping list without a connection. These names are the same as in
+// public/lib/offline-queue.js (the worker cannot import it); a test compares them.
+const QUEUE_DB = 'hushaut-list-queue';
+const QUEUE_STORE = 'queues';
+const SYNC_TAG = 'hushaut-list-sync';
+// The household page of the list, with the household's id in it.
+const LIST_PAGE = /^\/h\/([0-9]{1,15})\/list$/;
+// Written by the server on every page of a household: the household and member ids of the person who asked, `2.5,7.9`. Ids only.
+const MEMBERSHIPS = 'x-hushaut-memberships';
+const PAIR = /^[0-9]{1,15}\.[0-9]{1,15}$/;
+// Cloudflare Access answers this path on its own edge; the worker only sees the request go by.
+const SIGN_OUT = '/cdn-cgi/access/logout';
+// How many files of one page the worker fetches ahead (scripts, styles, fonts, icons and what the scripts import).
+const PRECACHE_MAX = 60;
 
 // Sharing to the app (the share_target of the manifest). The worker takes the
 // POST on the device: it reads the form, keeps one picture or PDF and the
@@ -103,7 +122,7 @@ async function keepShare(form) {
 }
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([OFFLINE, `${BASE}app.css`])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([OFFLINE, `${BASE}app.css`, `${BASE}offline.js`])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -133,6 +152,209 @@ async function versioned(request) {
   return fresh;
 }
 
+/** The address the list page of a household is kept under: no query, no fragment. */
+const listKey = id => `${self.location.origin}/h/${id}/list`;
+
+/** The `<household>.<member>` pairs a header names, or null when it is not a well-formed list of at most 50. */
+function pairsOf(header) {
+  if (typeof header !== 'string') return null;
+  const pairs = header.split(',').map(part => part.trim());
+  return pairs.length >= 1 && pairs.length <= 50 && pairs.every(pair => PAIR.test(pair)) ? pairs : null;
+}
+
+/** The pair of household `id` in a header, or null. */
+const pairFor = (header, id) => pairsOf(header)?.find(pair => pair.startsWith(`${id}.`)) ?? null;
+
+/**
+ * True for an answer that is the app's own list page for `url`: a plain 200
+ * of this site that was not redirected, HTML, and carrying the header only
+ * the app writes, with a member of the household in the address. A redirect
+ * (the Access login), an error, a login page answered in place, or a page of
+ * another host is none of that, and is never kept.
+ */
+function isOwnListPage(response, url) {
+  if (!response || response.status !== 200 || response.type !== 'basic' || response.redirected) return false;
+  if (response.url && response.url !== url.href) return false;
+  if (!String(response.headers.get('content-type') ?? '').toLowerCase().startsWith('text/html')) return false;
+  return pairFor(response.headers.get(MEMBERSHIPS), LIST_PAGE.exec(url.pathname)?.[1]) !== null;
+}
+
+/** Deletes every kept list page the person who is signed in now has no membership for: another person's, or one of a household they left. */
+async function dropForeignLists(allowed) {
+  const cache = await caches.open(CACHE);
+  for (const request of await cache.keys()) {
+    const match = LIST_PAGE.exec(new URL(request.url).pathname);
+    if (!match) continue;
+    const kept = await cache.match(request);
+    const pair = pairFor(kept?.headers.get(MEMBERSHIPS), match[1]);
+    if (!pair || !allowed.includes(pair)) await cache.delete(request);
+  }
+}
+
+/** Deletes every kept list page and the queue of unsent changes: the person signed out. */
+async function forgetLists() {
+  try {
+    const cache = await caches.open(CACHE);
+    for (const request of await cache.keys()) if (LIST_PAGE.test(new URL(request.url).pathname)) await cache.delete(request);
+  } catch {
+    // A cache the browser refuses holds nothing to forget.
+  }
+  try {
+    // The page closes its connection when it hears of this (`onversionchange`), so the delete is not held up.
+    if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(QUEUE_DB);
+  } catch {
+    // No IndexedDB, no queue.
+  }
+}
+
+/**
+ * Deletes the kept list page and the queue record of one household: the
+ * server refused this person that household (401 or 403). The other
+ * households' copies and unsent changes are not touched, so a mistyped
+ * address or a link to a household the person left costs nothing else.
+ */
+async function forgetHousehold(id) {
+  try {
+    await (await caches.open(CACHE)).delete(listKey(id));
+  } catch {
+    // A cache the browser refuses holds nothing to forget.
+  }
+  await new Promise(resolve => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve();
+      // The same version and store as the page opens (public/lib/queue-store.js), so a database made here is the one the page expects.
+      const opening = indexedDB.open(QUEUE_DB, 1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore(QUEUE_STORE);
+      opening.onerror = () => resolve();
+      opening.onblocked = () => resolve();
+      opening.onsuccess = () => {
+        const db = opening.result;
+        const finish = () => { try { db.close(); } catch { /* Already closed. */ } resolve(); };
+        try {
+          const tx = db.transaction(QUEUE_STORE, 'readwrite');
+          tx.oncomplete = finish;
+          tx.onerror = finish;
+          tx.onabort = finish;
+          tx.objectStore(QUEUE_STORE).delete(`/h/${id}`);
+        } catch {
+          finish();
+        }
+      };
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** The scripts, styles, fonts and icons under this version that a page names, and what those scripts import. Same origin and this version's folder only. */
+function staticFilesOf(html) {
+  const found = new Set();
+  for (const [, path] of html.matchAll(/(?:src|href)="(\/static\/[^"#?]*)"/g)) if (path.startsWith(BASE)) found.add(path);
+  return [...found];
+}
+
+/** The files a script imports by a relative path, resolved against the script's own address. */
+function importsOf(path, source) {
+  const found = new Set();
+  for (const [, specifier] of source.matchAll(/(?:from|import)\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const target = new URL(specifier, `${self.location.origin}${path}`);
+    if (target.origin === self.location.origin && target.pathname.startsWith(BASE)) found.add(target.pathname);
+  }
+  return [...found];
+}
+
+/** Fetches and keeps the files the kept page needs, so that it opens with its script and style. A failure is no loss: the files are also kept the first time a page asks for them. */
+async function keepPageFiles(html) {
+  const cache = await caches.open(CACHE);
+  const queue = staticFilesOf(html);
+  const seen = new Set(queue);
+  for (let at = 0; at < queue.length && at < PRECACHE_MAX; at += 1) {
+    const path = queue[at];
+    try {
+      let answer = await cache.match(`${self.location.origin}${path}`);
+      if (!answer) {
+        answer = await fetch(`${self.location.origin}${path}`);
+        if (!answer.ok) continue;
+        await cache.put(`${self.location.origin}${path}`, answer.clone());
+      }
+      if (path.endsWith('.js')) {
+        for (const next of importsOf(path, await answer.text())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+      }
+    } catch {
+      // The next file.
+    }
+  }
+}
+
+/** Learns from a page the network has just answered: drops copies that are not this person's and keeps this one when it is a list page. */
+async function learnFromPage(url, copy) {
+  const allowed = pairsOf(copy.headers.get(MEMBERSHIPS));
+  if (!allowed) return;
+  await dropForeignLists(allowed);
+  if (!LIST_PAGE.test(url.pathname) || url.search !== '' || !isOwnListPage(copy, url)) return;
+  const cache = await caches.open(CACHE);
+  const key = listKey(LIST_PAGE.exec(url.pathname)[1]);
+  const html = await copy.clone().text();
+  await cache.put(key, copy);
+  await keepPageFiles(html);
+}
+
+/** The kept list page of the household in `url`, or null. */
+async function keptList(url) {
+  const match = LIST_PAGE.exec(url.pathname);
+  if (!match) return null;
+  try {
+    return (await (await caches.open(CACHE)).match(listKey(match[1]))) ?? null;
+  } catch {
+    // Nothing to read from.
+    return null;
+  }
+}
+
+/** What a page load answers when the network gives none: the kept list page of that household, else the offline page, else a plain failure. */
+async function whenOffline(url) {
+  return (await keptList(url)) ?? (await caches.match(OFFLINE)) ?? Response.error();
+}
+
+/**
+ * A page load: the network always. Only when it gives no answer (or a gateway
+ * says the app is down) does the kept list page of the household stand in. A
+ * redirect to the Access login, a 401, 403 or 404 and everything else passes
+ * through as it came. A 401 or 403 for a list also deletes that household's
+ * kept copy and queue record: the person is not let in any more. A 404 does
+ * not: it is also what a mistyped household id or a passing fault gives, and
+ * it must not cost the unsent changes of anything else.
+ */
+async function pageLoad(event, request, url) {
+  let answer;
+  try {
+    answer = await fetch(request);
+  } catch {
+    return whenOffline(url);
+  }
+  const isList = LIST_PAGE.test(url.pathname);
+  if (isList && answer.status >= 502 && answer.status <= 504) {
+    const kept = await keptList(url);
+    if (kept) return kept;
+  }
+  if (isList && (answer.status === 401 || answer.status === 403)) event.waitUntil(forgetHousehold(LIST_PAGE.exec(url.pathname)[1]).catch(() => {}));
+  // The copy is taken now, before the body is handed to the page.
+  if (answer.status === 200 && answer.type === 'basic' && !answer.redirected && answer.headers.get(MEMBERSHIPS)) {
+    const copy = answer.clone();
+    event.waitUntil(learnFromPage(url, copy).catch(() => {}));
+  }
+  return answer;
+}
+
+// Background Sync, where the browser has it: the page registers the tag when it keeps a change. The worker cannot send the queue itself (it cannot import the shared module), so it wakes an open page, which does. With no page open the event fails, and the browser tries again later.
+self.addEventListener('sync', event => {
+  if (event.tag !== SYNC_TAG) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(pages => {
+    if (!pages.length) throw new Error('no page is open to send the queue');
+    for (const page of pages) page.postMessage({ type: 'hushaut-flush' });
+  }));
+});
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method === 'POST') {
@@ -144,10 +366,13 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   // The API of a household sits under /h/<id>/api/: personal data, never kept.
   if (url.origin !== self.location.origin || API.test(url.pathname)) return;
+  // Signing out: what was kept for the person goes, and the request itself goes on to Access.
+  if (url.pathname.startsWith(SIGN_OUT)) {
+    event.waitUntil(forgetLists());
+    return;
+  }
   if (request.mode === 'navigate') {
-    // The network always; the offline page only when there is none. A
-    // redirect to the Access login passes through as it came.
-    event.respondWith(fetch(request).catch(() => caches.match(OFFLINE).then(page => page ?? Response.error())));
+    event.respondWith(pageLoad(event, request, url));
     return;
   }
   if (url.pathname.startsWith(BASE)) {
