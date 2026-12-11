@@ -49,6 +49,8 @@ const storage = root && /^\/h\/[0-9]+$/.test(scope) && Number.isSafeInteger(memb
 let offline = typeof navigator !== 'undefined' && navigator.onLine === false;
 let waiting = 0;
 let sending = false;
+// False until the queue of an earlier visit has been read (see the start of the script): writes wait for it, or they would pass changes that are stored but not yet known to the page.
+let loaded = !storage;
 let justSent = false;
 let retryTimer = null;
 let retryDelay = 10_000;
@@ -78,10 +80,10 @@ const rowOfId = id => allRows().find(row => row.dataset.id === String(id));
 const rowOfText = text => allRows().find(row => textKey(row.dataset.text) === textKey(text));
 
 /** Whether the next write may go to the server at once. Not while offline, and not while older changes wait or are on their way: they go first, in order. */
-const direct = () => !storage || (!offline && waiting === 0 && !sending);
+const direct = () => !storage || (loaded && !offline && waiting === 0 && !sending);
 
 /** Edit, delete and "empty the cart" need the server, and the server must not see them before the changes that came earlier. One rule for all three, the same one the hint words. */
-const locked = () => offline || waiting > 0 || sending;
+const locked = () => offline || waiting > 0 || sending || !loaded;
 
 /**
  * Marks a control as unavailable. It stays focusable (aria-disabled, not
@@ -345,25 +347,38 @@ async function sendQueue() {
   sending = true;
   lockTools();
   showState();
+  let again;
+  try {
+    again = await sendOnce();
+  } finally {
+    // Only now may a tap go straight to the server: the rows hold the versions the replay left, and what was queued meanwhile has been shown.
+    sending = false;
+    lockTools();
+    showState();
+  }
+  if (again) void sendQueue();
+}
+
+/** One run of the replay, with the page brought up to date after it. Resolves true when changes made meanwhile wait and another run is due. */
+async function sendOnce() {
   let outcome;
   try {
     outcome = await flush({ storage, fetch: timedFetch, scope, member, locks: navigator.locks, onStep: left => { waiting = left; showState(); } });
   } catch {
     outcome = { state: 'waiting', sent: 0, dropped: [], left: waiting };
   }
-  sending = false;
   waiting = outcome.left;
   if (outcome.state === 'waiting') {
     setOffline(true);
     scheduleRetry();
-    return;
+    return false;
   }
-  if (outcome.state === 'busy') {
-    // Another tab is sending this queue. It is no sign of a lost connection: look again later.
+  if (outcome.state === 'busy' || outcome.state === 'foreign') {
+    // Another tab is sending this queue, or the session is another person's. Neither is a sign of a lost connection: look again later.
     lockTools();
     showState();
     scheduleRetry();
-    return;
+    return false;
   }
   reachable();
   if (outcome.state === 'denied') {
@@ -375,7 +390,7 @@ async function sendQueue() {
     }
     lockTools();
     showState();
-    return;
+    return false;
   }
   if (outcome.sent || outcome.dropped.length) await reconcile();
   const names = droppedNames(outcome.dropped);
@@ -402,7 +417,7 @@ async function sendQueue() {
   }
   lockTools();
   showState();
-  if (rest.length) void sendQueue();
+  return rest.length > 0;
 }
 
 /** Takes an item off the list, and shows the page with the undo line. */
@@ -514,7 +529,10 @@ if (root) {
     }
     // No answer: keep the item on the device. An empty or too long text is no item, offline or not.
     if (unanswered(result.status) && storage) {
-      if (await keep('add', null, input)) {
+      // The version of the checked row the person saw: the replay reopens an item only if it is still at that version.
+      const seen = rowOfText(input.text);
+      const base = seen && seen.dataset.done === '1' && serverId(seen) !== null ? Number(seen.dataset.version) : null;
+      if (await keep('add', null, { ...input, base })) {
         addedHere({ text: input.text.trim(), note: input.note.trim() });
         if (tried) setOffline(true);
         return;
@@ -594,13 +612,18 @@ if (root && storage) {
   navigator.serviceWorker?.addEventListener('message', event => {
     if (event.data?.type === 'hushaut-flush') void sendQueue();
   });
+  lockTools();
   void (async () => {
     let entries;
     try {
       entries = await pendingOf(storage, scope, member);
     } catch {
+      // The queue cannot be read: nothing is known to wait, so writes are let through (they are kept or fail visibly, as without a storage).
+      loaded = true;
+      refresh();
       return;
     }
+    loaded = true;
     waiting = entries.length;
     for (const entry of entries) showEntry(entry);
     refresh();

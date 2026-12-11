@@ -83,6 +83,8 @@ const FAILURES = {
   405: { key: 'error.method', kind: 'method' },
   // An old tab of 0.2 writing to a path that moved under /h/<id>/.
   410: { key: 'error.updated', kind: null },
+  // A queued write of one member that reaches the server under another member's session (see WRITER_HEADER).
+  412: { key: 'error.writer_changed', kind: null },
   413: { key: 'error.too_large', kind: null },
   415: { key: 'error.media_type', kind: null },
   500: { key: 'error.server', kind: 'server' },
@@ -90,6 +92,9 @@ const FAILURES = {
 
 /** The header that names the household and member ids of the person who asked, for the service worker (public/sw.js reads the same name). */
 export const MEMBERSHIPS_HEADER = 'x-hushaut-memberships';
+
+/** Sent by the page with a write it replays from its queue: the member who wrote it. A session that belongs to another member refuses the write, so one person's queued change is never recorded as somebody else's. */
+export const WRITER_HEADER = 'x-hushaut-writer';
 
 /** Sends a complete response with the headers every response carries. */
 function send(res, status, type, body, extra = {}) {
@@ -384,6 +389,7 @@ export function createApp(deps) {
       const id = Number(prefix[1]);
       const membership = stores.access.membership(who.email, id);
       if (!membership) return refuse(404);
+      if (!reads && req.headers[WRITER_HEADER] !== undefined && req.headers[WRITER_HEADER] !== String(membership.member.id)) return refuse(412);
       base = `/h/${id}`;
       inside = { member: membership.member, household: membership.household, nav: { ...nav, base, household: membership.household, memberships: mine } };
       hit = lookup(table, req.method, rest, 'household');

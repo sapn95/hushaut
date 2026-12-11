@@ -14,14 +14,20 @@
 // followed, so a body cannot be handed to another origin.
 //
 // An entry is removed only after the server has answered it. A network error,
-// a 5xx and an answer that is not the app's JSON keep it and stop the replay,
-// so the order of the writes is kept. A 401, 403 or 404 on the list API clears
-// the household's queue: the person is not let in any more.
+// a 5xx and any answer that is not the app's own (no JSON with an `error`
+// text, whatever the status: a gateway page, the Access login) keep it and
+// stop the replay, so the order of the writes is kept. A 401, 403 or 404 that
+// the app itself gave on the list API clears the household's queue: the
+// person is not let in any more. Every request names the member who wrote the
+// queue (`x-hushaut-writer`) and the server refuses it with 412 when the
+// session is another member's, so the replay stops and keeps the queue.
 import { textKey } from './list.js';
 
 /** The name of the IndexedDB database and its one store. The service worker deletes the database at sign-out; it cannot import this file, and a test compares the names. */
 export const QUEUE_DB = 'hushaut-list-queue';
 export const QUEUE_STORE = 'queues';
+/** The header that names the member who wrote a replayed change; the server's `WRITER_HEADER` is the same name, and a test compares them. */
+export const WRITER_HEADER = 'x-hushaut-writer';
 /** The tag of the Background Sync registration; the worker listens for the same one. */
 export const SYNC_TAG = 'hushaut-list-sync';
 
@@ -66,7 +72,8 @@ export function memoryStorage() {
 
 /**
  * The entry for a write, or null when the input is not one: `add` needs a
- * text and takes a note; `check` and `uncheck` need the item's text and
+ * text and takes a note and `base`, the version of the checked row the person
+ * saw when they added it again (or null); `check` and `uncheck` need the item's text and
  * either its id with the version the person saw, or no id (an item that was
  * added on the device and has none yet). Texts are trimmed and cut to what the
  * server takes; an empty text is no entry.
@@ -78,7 +85,9 @@ export function makeEntry(op, input) {
   if (op === 'add') {
     const note = typeof input.note === 'string' ? input.note.trim() : '';
     if (chars(note) > NOTE_MAX) return null;
-    return { op, text, note };
+    const base = input.base ?? null;
+    if (base !== null && !isId(base)) return null;
+    return { op, text, note, base };
   }
   const itemId = input.itemId ?? null;
   if (itemId !== null && !isId(itemId)) return null;
@@ -128,8 +137,7 @@ export async function enqueue(storage, scope, member, op, input) {
     const own = current?.member === member ? current : { member, next: 1, entries: [] };
     const entries = entriesOf(own);
     if (entries.length >= QUEUE_LIMIT) return own;
-    // An add carries the time it was written: the replay uses it to tell "checked by somebody after this" from "checked before this".
-    const entry = { id: Math.max(Number.isSafeInteger(own.next) ? own.next : 1, ...entries.map(e => e.id + 1)), ...made, ...(op === 'add' ? { at: Date.now() } : {}) };
+    const entry = { id: Math.max(Number.isSafeInteger(own.next) ? own.next : 1, ...entries.map(e => e.id + 1)), ...made };
     outcome = { ok: true, entry, size: entries.length + 1 };
     return { ...own, next: entry.id + 1, entries: [...entries, entry] };
   });
@@ -181,14 +189,20 @@ async function ask(fetchImpl, scope, method, path, body) {
 /** True for what the list API answers an item with. */
 const isItem = data => Boolean(data) && isId(data.id) && isId(data.version) && typeof data.done === 'boolean' && typeof data.text === 'string';
 
+/** True for the JSON the app answers a refusal with: an object with an `error` text. Anything else (HTML, no body, other JSON) is not the app speaking. */
+const isAppError = data => Boolean(data) && typeof data === 'object' && typeof data.error === 'string' && data.error !== '';
+
 /**
  * What an answer that is not a success means for the entry:
- * `denied` (not let in: clear the queue), `retry` (not answered by the app:
- * keep the entry and stop) or `drop` (the app refused this entry for good).
+ * `denied` (not let in: clear the queue), `foreign` (the session is another
+ * member's: keep the queue and stop), `retry` (not answered by the app: keep
+ * the entry and stop) or `drop` (the app refused this entry for good). Only
+ * an answer the app itself gave can clear or drop anything.
  */
-function judge({ status }) {
+function judge({ status, data }) {
+  if (status === 0 || status === 408 || status === 429 || status >= 500 || !isAppError(data)) return 'retry';
   if (status === 401 || status === 403 || status === 404) return 'denied';
-  if (status === 0 || status === 408 || status === 429 || status >= 500) return 'retry';
+  if (status === 412) return 'foreign';
   return 'drop';
 }
 
@@ -216,29 +230,36 @@ async function readList(fetchImpl, scope, state) {
 
 /**
  * Replays an add. The server reopens a checked item with the same text, so a
- * second send of an add (the page was killed, or the request timed out after
- * the server had answered it) could undo a check made since. The list is read
- * first, once per replay, and the add is not sent when it would change nothing
- * or would undo a later check: the text is open already, or it was checked by
- * somebody after this add was written. A checked item this replay checked
- * itself, or one checked before the add was written, is reopened as asked.
+ * send of an add (a second one after the page was killed, or one from a tab
+ * whose claim ran out) could undo a check made since. The list is read first,
+ * once per replay, and the add says what it may reopen: the request carries
+ * `reopen_version`, and the server reopens a checked item only when it is
+ * still at that version. The version is the one read, and only when the add
+ * was written on that very state (the page saw the item checked at that
+ * version, `entry.base`) or this replay checked the item itself. Anything
+ * else, a check by somebody else since, sends 0: nothing is reopened. Device
+ * time is not used. The condition is the server's, so a list read that is
+ * stale by the time of the request, or a request that arrives late, cannot
+ * undo a newer check either.
  */
-async function replayAdd(fetchImpl, scope, entry, state) {
+async function replayAdd(fetchImpl, scope, entry, state, ready) {
   if (!state.listed) {
     const read = await readList(fetchImpl, scope, state);
     if (read.verdict) return { kind: read.verdict };
   }
   const key = textKey(entry.text);
   const listedItem = state.byKey.get(key);
+  let reopenAt = 0;
   if (listedItem && !listedItem.removed) {
     if (!listedItem.done) return { kind: 'sent' };
-    const checkedAt = Date.parse(listedItem.done_at);
-    if (!state.own.has(key) && Number.isFinite(checkedAt) && Number.isFinite(entry.at) && checkedAt > entry.at) return { kind: 'sent' };
+    // Checked. Reopen it only when this add was written on the state that is stored now, or when this replay checked it.
+    if (state.own.has(key) || listedItem.version === entry.base) reopenAt = listedItem.version;
+    else return { kind: 'sent' };
   }
-  const answer = await ask(fetchImpl, scope, 'POST', '/api/list', { text: entry.text, note: entry.note });
+  if (!(await ready())) return { kind: 'skip' };
+  const answer = await ask(fetchImpl, scope, 'POST', '/api/list', { text: entry.text, note: entry.note, reopen_version: reopenAt });
   if ((answer.status === 200 || answer.status === 201) && isItem(answer.data)) {
     remember(state, answer.data);
-    state.own.add(key);
     return { kind: 'sent' };
   }
   if (answer.status === 200 || answer.status === 201) return { kind: 'retry' };
@@ -253,7 +274,7 @@ async function replayAdd(fetchImpl, scope, entry, state) {
  * the wanted state already, that is the end, and when it is not, the intent is
  * sent once more with the current version.
  */
-async function replayToggle(fetchImpl, scope, entry, state, isHead) {
+async function replayToggle(fetchImpl, scope, entry, state, ready) {
   const wantDone = entry.op === 'check';
   let id = entry.itemId ?? state.byKey.get(textKey(entry.text))?.id ?? null;
   if (id === null) {
@@ -265,6 +286,8 @@ async function replayToggle(fetchImpl, scope, entry, state, isHead) {
   }
   let version = state.versions.get(id) ?? entry.version;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    // Before each send: this tab still holds the queue, and the entry is still its head. A tab whose claim ran out, or one that read the queue before another tab drained it, must not write.
+    if (!(await ready())) return { kind: 'skip' };
     const answer = await ask(fetchImpl, scope, 'POST', `/api/list/${id}/${wantDone ? 'check' : 'uncheck'}`, { version: version ?? 1 });
     if (answer.status === 200 && isItem(answer.data)) {
       remember(state, answer.data);
@@ -272,15 +295,13 @@ async function replayToggle(fetchImpl, scope, entry, state, isHead) {
       return { kind: 'sent' };
     }
     if (answer.status === 200) return { kind: 'retry' };
-    if (answer.status !== 409 && answer.status !== 404) return { kind: judge(answer), reason: 'refused' };
+    if ((answer.status !== 409 && answer.status !== 404) || !isAppError(answer.data)) return { kind: judge(answer), reason: 'refused' };
     // A stale version, a removed item, or an item that is gone: read what is stored.
     const read = await readList(fetchImpl, scope, state);
     if (read.verdict) return { kind: read.verdict };
     const current = read.items.find(item => item.id === id);
     if (!current) return { kind: 'drop', reason: 'gone' };
     if (current.done === wantDone) return { kind: 'sent' };
-    // The intent is sent again only while this entry is still the head of the queue: when another tab has taken it meanwhile, a late send would overrule what that tab wrote last.
-    if (!(await isHead())) return { kind: 'skip' };
     version = current.version;
   }
   return { kind: 'drop', reason: 'changed' };
@@ -291,8 +312,10 @@ async function replayToggle(fetchImpl, scope, entry, state, isHead) {
  * Resolves with `{ state, sent, dropped, left }`:
  *
  * - `state`: `done` (the queue is empty), `waiting` (an entry could not be
- *   answered, the rest stays), `busy` (another tab is sending it), `denied` (the server does not let this person
- *   in: the queue was cleared) or `empty` (there was nothing to ask).
+ *   answered, the rest stays), `busy` (another tab is sending it), `foreign`
+ *   (the session is another member's: nothing was sent, the queue stays),
+ *   `denied` (the server does not let this person in: the queue was cleared)
+ *   or `empty` (there was nothing to ask).
  * - `sent`: how many entries the server answered and accepted.
  * - `dropped`: `[{ op, text, reason }]` for the entries the server refused or
  *   that no longer make sense; they are removed from the queue, and the page
@@ -302,8 +325,9 @@ async function replayToggle(fetchImpl, scope, entry, state, isHead) {
  * `onStep(left)` is called after each entry that left the queue. An entry
  * leaves only after the server answered it, so a replay that is cut off (the
  * page closes, the network drops) repeats at most the entry it was on. A
- * check and an uncheck give the same result when repeated, and an add is
- * checked against the list first (see `replayAdd`).
+ * check and an uncheck give the same result when repeated, and an add only
+ * reopens what the server still finds at the version it was written on (see
+ * `replayAdd`).
  */
 export async function flush(options) {
   const { storage, scope, member } = options;
@@ -334,25 +358,32 @@ export async function flush(options) {
 }
 
 /** The replay itself. `beat()` resolves false when another tab holds the queue; it runs before each entry, which also keeps a claim fresh. */
-async function replay({ storage, fetch: fetchImpl, scope, member, onStep }, beat) {
+async function replay({ storage, fetch: rawFetch, scope, member, onStep }, beat) {
   const result = { state: 'empty', sent: 0, dropped: [], left: 0 };
   const state = replayState();
+  // Every request names the person who wrote the queue, so that the server can refuse it under another member's session.
+  const fetchImpl = (url, init) => rawFetch(url, { ...init, headers: { ...init.headers, [WRITER_HEADER]: String(member) } });
   for (;;) {
-    const entries = await pendingOf(storage, scope, member);
-    result.left = entries.length;
-    if (!entries.length) {
+    if (!(await pendingOf(storage, scope, member)).length) {
       if (result.sent || result.dropped.length) result.state = 'done';
+      result.left = 0;
       return result;
     }
     if (!(await beat())) return { ...result, state: 'busy' };
+    // The head is read again once the claim is ours: another tab may have drained entries between the first read and the claim.
+    const entries = await pendingOf(storage, scope, member);
+    result.left = entries.length;
+    if (!entries.length) continue;
     const [entry] = entries;
-    const isHead = async () => (await pendingOf(storage, scope, member))[0]?.id === entry.id;
-    const outcome = entry.op === 'add' ? await replayAdd(fetchImpl, scope, entry, state) : await replayToggle(fetchImpl, scope, entry, state, isHead);
+    // True while this tab still holds the claim and the entry is still the head of the queue. It is asked right before every write.
+    const ready = async () => (await beat()) && (await pendingOf(storage, scope, member))[0]?.id === entry.id;
+    const outcome = entry.op === 'add' ? await replayAdd(fetchImpl, scope, entry, state, ready) : await replayToggle(fetchImpl, scope, entry, state, ready);
     if (outcome.kind === 'denied') {
       await clearQueue(storage, scope);
       return { ...result, state: 'denied', left: 0 };
     }
     if (outcome.kind === 'retry') return { ...result, state: 'waiting' };
+    if (outcome.kind === 'foreign') return { ...result, state: 'foreign' };
     // Another tab took the entry meanwhile: nothing to drop, read the queue again.
     if (outcome.kind === 'skip') continue;
     if (outcome.kind === 'sent') result.sent += 1;

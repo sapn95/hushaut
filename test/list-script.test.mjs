@@ -523,9 +523,7 @@ test('an item added with no connection is on the page at once, marked, kept, and
   assert.ok(page.add.fields.text.focused);
   assert.equal(page.status.textContent, 'Example_Eggs added');
   const [kept] = plain(await pendingOf(page.storage(), '/h/1', 7));
-  assert.ok(Number.isFinite(kept.at), 'an add carries the time it was written');
-  delete kept.at;
-  assert.deepEqual(kept, { id: 1, op: 'add', text: 'Example_Eggs', note: '12' });
+  assert.deepEqual(kept, { id: 1, op: 'add', text: 'Example_Eggs', note: '12', base: null }, 'no device time is kept');
   assert.equal(off(added.pencil), true, 'a row with no server id cannot be edited');
   // A text that is listed already is not a second row; one that is in the cart opens again, marked.
   for (const text of ['example_milk', 'EXAMPLE_EGGS']) {
@@ -578,7 +576,7 @@ test('when the connection is back the queue is sent in order, the rows get their
   await quiet();
   const replay = plain(page.sent.slice(before)).filter(r => r.method !== 'GET');
   assert.deepEqual(replay, [
-    { url: '/h/1/api/list', method: 'POST', body: { text: 'Example_Eggs', note: '' } },
+    { url: '/h/1/api/list', method: 'POST', body: { text: 'Example_Eggs', note: '', reopen_version: 0 } },
     { url: '/h/1/api/list/1/check', method: 'POST', body: { version: 1 } },
   ]);
   assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), [], 'removed after the answers');
@@ -604,7 +602,7 @@ test('an entry that no longer makes sense is dropped and named in one line; the 
   page.net.up = true;
   page.net.handler = (url, method, body) => {
     if (method === 'GET') return { status: 200, data: { items: [{ id: 2, text: 'Example_Bread', note: '', done: true, version: 5, removed: false }], suggestions: [] } };
-    if (url.endsWith('/1/check')) return { status: 409, data: { field: 'version', current: 3 } };
+    if (url.endsWith('/1/check')) return { status: 409, data: { error: 'Stale.', field: 'version', current: 3 } };
     return { status: 200, data: { id: 2, text: 'Example_Bread', note: '', done: true, version: body.version + 1, removed: false } };
   };
   page.windowEvents.online();
@@ -622,7 +620,7 @@ test('a refusal of the sign-in (401) discards the queue, says so, and leaves no 
   await page.tap(page.rows[0]);
   await quiet();
   page.net.up = true;
-  page.net.handler = () => ({ status: 401, data: null });
+  page.net.handler = () => ({ status: 401, data: { error: 'No access.' } });
   page.windowEvents.online();
   await quiet();
   assert.equal(page.droppedLine.textContent, 'Signed out.');
@@ -863,4 +861,60 @@ test('"All changes sent." goes away after a few seconds', async () => {
   assert.ok(timer, 'a timer ends the line');
   timer.fn();
   assert.equal(page.syncLine.hidden, true);
+});
+
+test('writes wait for the first read of the queue: a tap at the start goes behind the changes of an earlier visit', async () => {
+  const idb = fakeIndexedDb();
+  await enqueue(indexedStorage(idb), '/h/1', 7, 'check', { text: 'Example_Milk', itemId: 1, version: 1 });
+  const page = shop({ indexedDB: idb });
+  // The queue has not been read yet: edit and delete are off, and the tap is kept, not sent.
+  assert.equal(off(page.rows[0].pencil), true);
+  await page.tap(page.rows[1]);
+  await quiet();
+  const posts = plain(page.sent).filter(r => r.method === 'POST').map(r => r.url);
+  assert.deepEqual(posts, ['/h/1/api/list/1/check', '/h/1/api/list/2/check'], 'the stored change first, then the tap');
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+});
+
+test('a tap while the page reads the list again after the replay is kept, not sent with the old version', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  page.net.up = true;
+  const start = page.sent.length;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let reading = false;
+  page.net.handler = async (url, method, body) => {
+    if (method === 'GET') {
+      reading = true;
+      await gate;
+      return { status: 200, data: { items: [{ id: 1, text: 'Example_Milk', note: '2 l', done: true, version: 2, removed: false }, { id: 2, text: 'Example_Bread', note: '', done: false, version: 1, removed: false }], suggestions: [] } };
+    }
+    return { status: 200, data: { id: Number(/\/(\d+)\//.exec(url)[1]), text: 'x', note: '', done: true, version: body.version + 1, removed: false } };
+  };
+  page.windowEvents.online();
+  while (!reading) await settle();
+  // The replay sent its entry and the page rebuilds the rows: a tap now must wait.
+  const before = plain(page.sent.slice(start)).filter(r => r.method === 'POST').length;
+  await page.tap(page.rows[1]);
+  assert.equal(plain(page.sent.slice(start)).filter(r => r.method === 'POST').length, before, 'no direct write while the replay is not finished');
+  assert.match(page.syncText.textContent, /Sending/);
+  release();
+  await quiet();
+  const posts = plain(page.sent.slice(start)).filter(r => r.method === 'POST').map(r => r.url);
+  assert.deepEqual(posts, ['/h/1/api/list/1/check', '/h/1/api/list/2/check']);
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+});
+
+test('an add of a text that is in the cart keeps the version of the row the person saw, and one for a new text keeps none', async () => {
+  const page = shop({ up: false, rows: [], doneRows: [{ ...MILK, version: 6 }] });
+  await quiet();
+  for (const text of ['example_milk', 'Example_Eggs']) {
+    page.add.fields.text.value = text;
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+  }
+  assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base]), [['example_milk', 6], ['Example_Eggs', null]]);
 });

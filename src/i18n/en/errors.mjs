@@ -20,6 +20,7 @@ export default {
   'page.admin_only_title': 'Administrators only',
   'page.admin_only_text': 'Only administrators of this household may open this page. Ask one of them if something has to change.',
   'error.updated': 'hushaut was updated. Reload the page and enter it again.',
+  'error.writer_changed': 'This change was written by another person and is not sent under your sign-in.',
   'page.forbidden_title': 'No access',
   'page.forbidden_text': 'This sign-in may not use hushaut. Sign in with another address or ask in the household.',
   'page.not_found_title': 'Page not found',

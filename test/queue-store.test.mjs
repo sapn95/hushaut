@@ -24,8 +24,17 @@ test('the queue works over it: enqueue, read back, send, and the record is gone 
   // A second adapter on the same database (another tab) sees the same entries.
   const other = indexedStorage(factory);
   assert.deepEqual((await pendingOf(other, '/h/1', 7)).map(e => e.text), ['Example_Milk', 'Example_Bread']);
-  const fetch = async () => ({ type: 'basic', status: 201, json: async () => ({ id: 1, text: 'x', done: false, version: 1 }) });
-  assert.equal((await flush({ storage, fetch, scope: '/h/1', member: 7 })).state, 'done');
+  // An add starts with a read of the list (items and suggestions), then posts the item.
+  const posted = [];
+  const fetch = async (url, init) => {
+    if (init.method === 'GET') return { type: 'basic', status: 200, json: async () => ({ items: [], suggestions: [] }) };
+    const { text } = JSON.parse(init.body);
+    posted.push(text);
+    return { type: 'basic', status: 201, json: async () => ({ id: posted.length, text, note: '', done: false, version: 1, removed: false }) };
+  };
+  const result = await flush({ storage, fetch, scope: '/h/1', member: 7 });
+  assert.deepEqual([result.state, result.sent, result.dropped], ['done', 2, []], 'both adds were sent, none dropped');
+  assert.deepEqual(posted, ['Example_Milk', 'Example_Bread']);
   assert.equal(factory.databases.get(QUEUE_DB).get(QUEUE_STORE).has('/h/1'), false);
 });
 

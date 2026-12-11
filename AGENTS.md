@@ -297,14 +297,27 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   record per household prefix, change in one transaction). Only add, check and
   uncheck are queued; each entry is sent in order and removed after the
   server's answer, by one tab at a time (`navigator.locks`, else a claim in
-  the record that goes stale after `CLAIM_MS`). An add is checked against the
-  list first, because the server reopens a checked item: it is not sent when
-  the text is open already or was checked after the add was written. A queue
+  the record that goes stale after `CLAIM_MS`; the claim and the head of the
+  queue are checked again right before every request). An add is checked
+  against the list first, and carries `reopen_version` (optional on
+  `POST /api/list`, 0 or a version): the server reopens a checked item only
+  at that version, so a check made since, a late request of a tab whose claim
+  ran out and a stale list read cannot be undone, and no device time is
+  compared. The entry holds `base`, the version of the checked row the page
+  saw. Only an answer the app itself gave (JSON with an `error` text) drops an
+  entry or clears the queue; HTML or anything else, of any status, keeps it.
+  Every replayed request carries `x-hushaut-writer` (`WRITER_HEADER`, same
+  name in `server.mjs` and the module) and the dispatcher answers 412 when it
+  is not the session's member: the replay stops with state `foreign` and keeps
+  the queue. The worker numbers each page request (`issued`) and writes or
+  drops a copy only when no newer sign-in state (`newest`, set also at
+  sign-out start) has been seen, in the order of `inCacheOrder`. A queue
   is the person's: a record of another member is deleted
   unsent. `public/list.js` shows queued rows (`data-pending`, the words "not sent
   yet"), switches edit, delete and "empty the cart" off (`aria-disabled`, not
   `disabled`, pointing at the state line) while offline, while changes wait and
-  while they are sent, keeps a write for the queue on no answer, a 408, a 429 or
+  while they are sent (until the list is rebuilt) and until the queue was read
+  at the start, keeps a write for the queue on no answer, a 408, a 429 or
   any 5xx, and sends on `online`, on a message from the worker after a
   Background Sync, at the start, and by a retry timer. The names `QUEUE_DB` and
   `SYNC_TAG` are written in both `sw.js` and the module, and a test compares
