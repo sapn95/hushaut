@@ -364,3 +364,18 @@ test('the touch targets of the calendar are 44px and its filter, badges and bars
   assert.doesNotMatch(rule('.cal-today'), /background/);
   assert.match(rule('#cal-live'), /gap: 16px;/);
 });
+
+test('the list tools that need the server stay readable when they are off, and a row that waits has a bar that shows', () => {
+  const [light, changes] = blocks;
+  const themes = { light, dark: { ...light, ...changes } };
+  const opacity = Number(/\.shop-tool\[aria-disabled="true"\] \{ opacity: ([0-9.]+);/.exec(CSS)?.[1]);
+  assert.ok(opacity > 0 && opacity < 1, 'the off tools are dimmed by an opacity');
+  const mix = (a, b, share) => `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * share + parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+  for (const [name, theme] of Object.entries(themes)) {
+    const dimmed = mix(theme['--muted'], theme['--card'], opacity);
+    assert.ok(contrast(dimmed, theme['--card']) >= 3, `${name} theme: an off tool is ${contrast(dimmed, theme['--card']).toFixed(2)}:1`);
+  }
+  // The bar is the control colour, not the hairline of the row, which is 1.3:1 on the card.
+  assert.match(CSS, /\.shop-item\[data-pending\] \{ box-shadow: inset 3px 0 0 var\(--control\);/);
+  assert.doesNotMatch(CSS, /\.shop-tool:disabled/, 'the tools are aria-disabled, never disabled');
+});

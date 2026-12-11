@@ -276,6 +276,40 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   of the More page and in a card on the overview, with the count of open
   items. The card is on the overview of a household of one person too, since
   the list needs nobody to split with. The export holds it as `list`.
+- The shopping list without a connection. `public/sw.js` keeps the list page
+  `/h/<id>/list` (no query) in the versioned cache `hushaut-<VERSION>`, with the
+  files it names and what its scripts import, and serves it only when `fetch`
+  fails or a gateway answers 502 to 504. What may be kept is decided by
+  `isOwnListPage()`: a 200, `type` basic, not redirected, same address, HTML, and
+  the header `x-hushaut-memberships` (`<household>.<member>,...`, ids only, written
+  by the dispatcher on every household page it answers 200 to a GET) with a pair
+  for that household. Any page of the app the network answers drops the kept
+  copies the header does not allow (`dropForeignLists`), so another person or
+  another member on the same device never sees a copy, and a 401 or 403 for a
+  list deletes that household's copy and its queue record (`forgetHousehold`),
+  nothing else; a 404 deletes nothing, because a mistyped id gives one too. A
+  request to `/cdn-cgi/access/logout` deletes all copies and the queue's
+  database (`QUEUE_DB`). The cache name carries the
+  version, so a release drops the copies with the files they point at. Writes
+  queue in `public/lib/offline-queue.js` (shared, pure, over an injected storage
+  with `get` and `update` and an injected `fetch`; in the shared-modules block
+  and the coverage include) and `public/lib/queue-store.js` (IndexedDB, one
+  record per household prefix, change in one transaction). Only add, check and
+  uncheck are queued; each entry is sent in order and removed after the
+  server's answer, by one tab at a time (`navigator.locks`, else a claim in
+  the record that goes stale after `CLAIM_MS`). An add is checked against the
+  list first, because the server reopens a checked item: it is not sent when
+  the text is open already or was checked after the add was written. A queue
+  is the person's: a record of another member is deleted
+  unsent. `public/list.js` shows queued rows (`data-pending`, the words "not sent
+  yet"), switches edit, delete and "empty the cart" off (`aria-disabled`, not
+  `disabled`, pointing at the state line) while offline, while changes wait and
+  while they are sent, keeps a write for the queue on no answer, a 408, a 429 or
+  any 5xx, and sends on `online`, on a message from the worker after a
+  Background Sync, at the start, and by a retry timer. The names `QUEUE_DB` and
+  `SYNC_TAG` are written in both `sw.js` and the module, and a test compares
+  them. The worker cannot import the module, so a Background Sync only wakes an
+  open page; with none open the event fails and the browser tries again.
 - A select has its own chevron, two files in `public/` (`chevron-light.svg`,
   `chevron-dark.svg`) chosen by the colour scheme, with the browser's control
   back in forced colours. The month view of the calendar passes `wide: true`
@@ -361,8 +395,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
-| `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item), fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
+| `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item and keeps the shopping list page for offline use), fonts, icon source |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the offline queue of the shopping list (`offline-queue.js`, with `queue-store.js` for IndexedDB, which is not shared), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `docs/adr/` | Decision records |
 
@@ -372,8 +406,10 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   into the commit that added the finding.
 - Hygiene takes `user:password@host` for an e-mail address. Build such a URL
   from parts in a test.
-- The service worker must never answer a page load from its cache. An expired
-  Access session has to reach the network to be renewed.
+- The service worker must never answer a page load from its cache while the
+  network answers (the kept list page is the one exception, and only when
+  there is no answer). An expired Access session has to reach the network to
+  be renewed.
 - Access answers an expired session to an `XMLHttpRequest` with 401 and to
   anything else with a redirect. API calls send `X-Requested-With`.
 - `PRAGMA user_version` is the migration counter. A database newer than the

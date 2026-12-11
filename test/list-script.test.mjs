@@ -5,6 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { element, fakeForm, plain, run, settle } from './fixtures/dom.mjs';
+import { fakeIndexedDb } from './fixtures/idb.mjs';
+import { enqueue, pendingOf } from '../public/lib/offline-queue.js';
+import { indexedStorage } from '../public/lib/queue-store.js';
 
 /** A list element that moves a row the way the DOM does: a row is in one list only. */
 function listOf(name, all) {
@@ -15,6 +18,7 @@ function listOf(name, all) {
   list.append = row => { take(row); list.children.push(row); };
   list.prepend = row => { take(row); list.children.unshift(row); };
   list.insertBefore = (row, before) => { take(row); list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row); };
+  list.replaceChildren = (...rows) => { for (const row of rows) take(row); list.children.splice(0, list.children.length, ...rows); };
   return list;
 }
 
@@ -32,8 +36,9 @@ function rowOf({ id, text, note = '', version = 1, done = false }) {
   const bin = control('remove');
   const label = element({ textContent: text });
   const noteSpan = element({ textContent: note, hidden: !note });
-  const row = element({ dataset: { id: String(id), version: String(version), text, note, done: done ? '1' : '0' }, tick, pencil, bin, label, noteSpan });
-  const parts = { '[data-act="toggle"]': tick, '[data-act="edit"]': pencil, '[data-act="remove"]': bin, '.shop-text': label, '.shop-note': noteSpan };
+  const tag = element({ hidden: true });
+  const row = element({ dataset: { id: String(id), version: String(version), text, note, done: done ? '1' : '0' }, tick, pencil, bin, label, noteSpan, tag });
+  const parts = { '[data-act="toggle"]': tick, '[data-act="edit"]': pencil, '[data-act="remove"]': bin, '.shop-text': label, '.shop-note': noteSpan, '.shop-pending': tag };
   row.querySelector = selector => parts[selector] ?? null;
   row.cloneNode = () => rowOf({ id: 0, text: '', version: 1 });
   return row;
@@ -50,7 +55,7 @@ const click = (row, act) => {
 function network(answer) {
   const sent = [];
   const fetch = async (url, options) => {
-    sent.push({ url, method: options.method, body: JSON.parse(options.body) });
+    sent.push({ url, method: options.method, body: options.body === undefined ? undefined : JSON.parse(options.body) });
     const { status, data } = await answer(url, options);
     return { status, json: async () => data };
   };
@@ -58,7 +63,7 @@ function network(answer) {
 }
 
 /** The list page with `rows` open and `doneRows` in the cart, the script loaded. */
-function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, data: { version: 2 } }), undo = false, base = '/h/1' } = {}) {
+function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, data: { version: 2 } }), undo = false, base = '/h/1', offline = null } = {}) {
   const lists = [];
   const openList = listOf('open', lists);
   const doneList = listOf('done', lists);
@@ -75,7 +80,16 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
   // As on the page: the edit form's fields have ids of their own, so each error slot is found by its own field.
   for (const name of ['text', 'note']) edit.fields[name].id = `edit_${name}`;
   for (const field of Object.values(edit.fields)) field.focus = () => { field.focused = true; field.setSelectionRange = (a, b) => { field.selection = [a, b]; }; };
-  const root = element({ dataset: { msgEdit: 'Edit {name}', msgRemove: 'Delete {name}', msgAdded: '{name} added', msgSaved: '{name} saved', msgCart: '{name} in the cart', msgOpen: '{name} to buy' } });
+  // With `offline` the page gets what the offline queue needs: a person, IndexedDB, the browser's online state, the status lines and a clock that does not run.
+  const syncLine = element({ hidden: true });
+  const droppedLine = element({ hidden: true });
+  const syncText = element();
+  const timers = [];
+  const registered = [];
+  const windowEvents = {};
+  const workerEvents = {};
+  const navigator = offline ? { onLine: offline.onLine ?? true, serviceWorker: { addEventListener: (type, fn) => { workerEvents[type] = fn; }, ready: Promise.resolve({ sync: { register: async tag => { registered.push(tag); } } }) } } : undefined;
+  const root = element({ dataset: { ...(offline ? { member: String(offline.member ?? 7), msgOffline: 'Offline.', msgOnlineOnly: 'Needs a connection.', msgUnavailable: 'Cannot keep changes.', msgWaitingOne: 'One change waits.', msgWaiting: '{count} changes wait.', msgSending: 'Sending.', msgSent: 'All sent.', msgDenied: 'Signed out.', msgDropped: 'Not sent: {names}.', msgFull: 'Too many.', msgInvalid: 'Write 1 to 80 characters.' } : {}), msgEdit: 'Edit {name}', msgRemove: 'Delete {name}', msgAdded: '{name} added', msgSaved: '{name} saved', msgCart: '{name} in the cart', msgOpen: '{name} to buy' } });
   const status = element();
   const rowTemplate = { content: { firstElementChild: rowOf({ id: 0, text: '' }) } };
   const noteMore = element({ open: true });
@@ -89,18 +103,33 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
   const elements = {
     'list-root': root, 'list-status': status, 'edit_text-error': edit.slots['text-error'], 'edit_note-error': edit.slots['note-error'], 'list-note-more': noteMore, 'list-row': rowTemplate, 'list-add': add.form, 'list-edit': edit.form, 'list-open': openList, 'list-done': doneList, 'list-empty': emptyNote,
     'list-done-wrap': doneWrap, 'list-expense': expenseLink, 'list-edit-cancel': cancel, 'list-clear': clear,
+    ...(offline ? { 'list-sync': syncLine, 'list-sync-text': syncText, 'list-dropped': droppedLine } : {}),
     ...(undo ? { 'undo-box': undoBox.form, undo: undoButton } : {}),
   };
   const byId = id => elements[id] ?? add.slots[id] ?? null;
   const net = network(answer);
   const location = { assigned: [], assign(url) { this.assigned.push(url); } };
-  run(['lib/api.js', 'lib/form.js', 'lib/list.js', 'list.js'], { document: { body: { dataset: { base } }, getElementById: byId, createElement: add.document.createElement, activeElement: null }, fetch: net.fetch, location });
+  const globals = { document: { body: { dataset: { base } }, getElementById: byId, createElement: add.document.createElement, activeElement: null }, fetch: net.fetch, location };
+  if (offline) {
+    Object.assign(globals, {
+      navigator,
+      window: { addEventListener: (type, fn) => { windowEvents[type] = fn; } },
+      indexedDB: offline.indexedDB,
+      // The time limit of each fetch is a timer too; only the retry timers are of interest.
+      setTimeout: (fn, ms) => { if (ms !== 15_000) timers.push({ fn, ms }); return timers.length; },
+      clearTimeout: () => {},
+    });
+  }
+  run(['lib/api.js', 'lib/form.js', 'lib/list.js', 'lib/offline-queue.js', 'lib/queue-store.js', 'list.js'], globals);
   const tap = async (row, act = 'toggle') => {
     root.listeners.click(click(row, act));
     await settle();
   };
-  return { root, status, noteMore, rowTemplate, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
+  return { document: globals.document, syncLine, syncText, droppedLine, timers, registered, windowEvents, workerEvents, navigator, root, status, noteMore, rowTemplate, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
 }
+
+/** Whether a control is switched off the way the page does it: still focusable, so a screen reader reads why. */
+const off = control => control.attributes['aria-disabled'] === 'true';
 
 const MILK = { id: 1, text: 'Example_Milk', note: '2 l' };
 const BREAD = { id: 2, text: 'Example_Bread', version: 4 };
@@ -409,4 +438,429 @@ test('a household prefix other than 1 is kept on every call and every move', asy
   assert.equal(page.expenseLink.href, '/h/4/expenses/new?purpose=Example_Milk&category=groceries');
   await page.tap(page.rows[0], 'remove');
   assert.deepEqual(page.location.assigned, ['/h/4/list?removed=1']);
+});
+
+// ---------------------------------------------------------------------------
+// Without a connection: the queue on the device.
+
+/** Lets the promises of the script, the fake database and the replay run to the end. */
+const quiet = async () => { for (let n = 0; n < 40; n += 1) await settle(); };
+
+/** A page with a fake IndexedDB and a network the test switches. */
+function shop({ up = true, rows = [MILK, BREAD], doneRows = [], onLine, indexedDB = fakeIndexedDb(), member = 7, serverRows = null, ...rest } = {}) {
+  const net = { up, items: serverRows, nextId: 20 };
+  const answer = (url, options) => {
+    if (!net.up) throw new TypeError('Failed to fetch');
+    const body = options.body === undefined ? undefined : JSON.parse(options.body);
+    if (net.handler) return net.handler(url, options.method, body);
+    if (options.method === 'GET') return { status: 200, data: { items: net.items ?? [], suggestions: [] } };
+    if (url.endsWith('/api/list')) return { status: 201, data: { id: net.nextId += 1, text: body.text, note: body.note, done: false, version: 1, removed: false } };
+    const [, id, op] = /\/api\/list\/(\d+)\/(check|uncheck)$/.exec(url);
+    return { status: 200, data: { id: Number(id), text: 'x', note: '', done: op === 'check', version: body.version + 1, removed: false } };
+  };
+  const page = listPage({ rows, doneRows, answer, offline: { onLine, indexedDB, member }, ...rest });
+  return { ...page, net, indexedDB, storage: () => indexedStorage(indexedDB), member };
+}
+
+test('a tap with no connection keeps the change on the device, leaves the row where the tap put it and marks it "not sent yet"', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.deepEqual(page.doneList.children, [page.rows[0]], 'in the cart at once');
+  assert.equal(page.rows[0].dataset.pending, '1');
+  assert.equal(page.rows[0].tag.hidden, false);
+  assert.equal(page.add.banner.hidden, true, 'no error: nothing is lost');
+  assert.deepEqual(plain(await pendingOf(page.storage(), '/h/1', 7)), [{ id: 1, op: 'check', text: 'Example_Milk', itemId: 1, version: 1 }]);
+  assert.match(page.syncText.textContent, /Offline\. One change waits\./);
+  assert.equal(page.syncLine.hidden, false);
+  // Edit, delete and "empty the cart" need the server: off, with the hint.
+  for (const row of [...page.rows]) {
+    assert.deepEqual([off(row.pencil), off(row.bin)], [true, true]);
+    assert.equal(row.pencil.attributes['aria-describedby'], 'list-sync', 'the reason is what the control points to');
+  }
+  assert.equal(off(page.clear), true);
+  assert.match(page.syncText.textContent, /Needs a connection\.$/, 'the hint is the last sentence of the one line');
+  assert.ok(page.timers.length > 0, 'a retry is planned for a connection the browser does not report');
+  assert.deepEqual(page.registered, ['hushaut-list-sync'], 'Background Sync is asked for');
+  // The next tap does not even try the network.
+  const calls = page.sent.length;
+  await page.tap(page.rows[1]);
+  await quiet();
+  assert.equal(page.sent.length, calls);
+  assert.match(page.syncText.textContent, /2 changes wait\./);
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.op, e.itemId]), [['check', 1], ['check', 2], ['uncheck', 1]]);
+});
+
+test('edit and delete do nothing while offline or while changes wait, and "empty the cart" neither', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  const calls = page.sent.length;
+  await page.tap(page.rows[1], 'remove');
+  await page.tap(page.rows[1], 'edit');
+  page.clear.listeners.click();
+  await quiet();
+  assert.equal(page.sent.length, calls, 'no call');
+  assert.deepEqual(page.location.assigned, []);
+  assert.equal(page.edit.form.hidden, true);
+  assert.equal(page.rows[1].dataset.editing, undefined);
+});
+
+test('an item added with no connection is on the page at once, marked, kept, and the field is empty and focused for the next one', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  page.add.fields.text.value = '  Example_Eggs ';
+  page.add.fields.note.value = '12';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  const added = page.openList.children.at(-1);
+  assert.deepEqual([added.dataset.text, added.dataset.note, added.dataset.pending, added.tag.hidden], ['Example_Eggs', '12', '1', false]);
+  assert.equal(page.add.fields.text.value, '');
+  assert.ok(page.add.fields.text.focused);
+  assert.equal(page.status.textContent, 'Example_Eggs added');
+  const [kept] = plain(await pendingOf(page.storage(), '/h/1', 7));
+  assert.ok(Number.isFinite(kept.at), 'an add carries the time it was written');
+  delete kept.at;
+  assert.deepEqual(kept, { id: 1, op: 'add', text: 'Example_Eggs', note: '12' });
+  assert.equal(off(added.pencil), true, 'a row with no server id cannot be edited');
+  // A text that is listed already is not a second row; one that is in the cart opens again, marked.
+  for (const text of ['example_milk', 'EXAMPLE_EGGS']) {
+    page.add.fields.text.value = text;
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+  }
+  assert.deepEqual(page.openList.children.map(r => r.dataset.text), ['Example_Milk', 'Example_Bread', 'Example_Eggs']);
+  // A tap on the new row is kept by text, because it has no id.
+  await page.tap(added);
+  await quiet();
+  assert.deepEqual(plain((await pendingOf(page.storage(), '/h/1', 7)).at(-1)), { id: 4, op: 'check', text: 'Example_Eggs', itemId: null, version: null });
+});
+
+test('an empty or a too long text is refused with the same words offline and online; nothing is kept', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  for (const text of ['   ', 'x'.repeat(81)]) {
+    page.add.fields.text.value = text;
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+  }
+  assert.equal(page.add.slots['text-error'].textContent, 'Write 1 to 80 characters.');
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.equal(page.openList.children.length, 2);
+});
+
+test('when the connection is back the queue is sent in order, the rows get their real ids, and the line says all sent', async () => {
+  const page = shop({ up: false, rows: [MILK], serverRows: null });
+  await quiet();
+  page.add.fields.text.value = 'Example_Eggs';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.equal((await pendingOf(page.storage(), '/h/1', 7)).length, 2);
+  page.net.up = true;
+  // The server holds milk, open, until the replay has written: the add of eggs is then not on the list yet, and is sent.
+  let held = [{ id: 1, text: 'Example_Milk', note: '2 l', done: false, version: 1, removed: false }];
+  page.net.handler = (url, method, body) => {
+    if (method === 'GET') return { status: 200, data: { items: held, suggestions: [] } };
+    if (url.endsWith('/api/list')) {
+      held = [...held, { id: 21, text: body.text, note: body.note, done: false, version: 1, removed: false }];
+      return { status: 201, data: held.at(-1) };
+    }
+    held = held.map(i => (i.id === 1 ? { ...i, done: true, version: 2 } : i));
+    return { status: 200, data: held[0] };
+  };
+  const before = page.sent.length;
+  page.windowEvents.online();
+  await quiet();
+  const replay = plain(page.sent.slice(before)).filter(r => r.method !== 'GET');
+  assert.deepEqual(replay, [
+    { url: '/h/1/api/list', method: 'POST', body: { text: 'Example_Eggs', note: '' } },
+    { url: '/h/1/api/list/1/check', method: 'POST', body: { version: 1 } },
+  ]);
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), [], 'removed after the answers');
+  assert.deepEqual(page.doneList.children.map(r => r.dataset.id), ['1']);
+  assert.deepEqual(page.openList.children.map(r => r.dataset.id), ['21'], 'the row made on the device has the server\'s id now');
+  assert.equal(page.openList.children[0].dataset.pending, undefined);
+  assert.equal(page.openList.children[0].tag.hidden, true);
+  assert.equal(page.syncText.textContent, 'All sent.');
+  assert.equal(page.droppedLine.hidden, true);
+  assert.deepEqual([off(page.rows[0].pencil), off(page.clear), page.rows[0].pencil.attributes['aria-describedby']], [false, false, undefined]);
+  // Back to normal: the next tap goes straight to the server.
+  const calls = page.sent.length;
+  await page.tap(page.doneList.children[0]);
+  assert.equal(page.sent.length, calls + 1);
+});
+
+test('an entry that no longer makes sense is dropped and named in one line; the rest is sent', async () => {
+  const page = shop({ up: false, rows: [MILK, BREAD] });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await page.tap(page.rows[1]);
+  await quiet();
+  page.net.up = true;
+  page.net.handler = (url, method, body) => {
+    if (method === 'GET') return { status: 200, data: { items: [{ id: 2, text: 'Example_Bread', note: '', done: true, version: 5, removed: false }], suggestions: [] } };
+    if (url.endsWith('/1/check')) return { status: 409, data: { field: 'version', current: 3 } };
+    return { status: 200, data: { id: 2, text: 'Example_Bread', note: '', done: true, version: body.version + 1, removed: false } };
+  };
+  page.windowEvents.online();
+  await quiet();
+  assert.equal(page.droppedLine.textContent, 'Not sent: Example_Milk.');
+  assert.equal(page.droppedLine.hidden, false);
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.deepEqual(page.doneList.children.map(r => r.dataset.id), ['2'], 'what the server holds');
+  assert.deepEqual(page.openList.children, []);
+});
+
+test('a refusal of the sign-in (401) discards the queue, says so, and leaves no row marked', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  page.net.up = true;
+  page.net.handler = () => ({ status: 401, data: null });
+  page.windowEvents.online();
+  await quiet();
+  assert.equal(page.droppedLine.textContent, 'Signed out.');
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.equal(page.rows[0].dataset.pending, undefined);
+});
+
+test('a network that is still down after the online event keeps the queue and tries again later', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  page.windowEvents.online();
+  await quiet();
+  assert.equal((await pendingOf(page.storage(), '/h/1', 7)).length, 1);
+  assert.match(page.syncText.textContent, /Offline\./);
+  assert.equal(page.timers.length, 1, 'one retry is planned, not one per failure');
+  assert.ok(page.timers[0].ms >= 10_000);
+  page.net.up = true;
+  page.timers[0].fn();
+  await quiet();
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.equal(page.syncText.textContent, 'All sent.');
+});
+
+test('a page opened while changes wait shows them marked at once, and sends them when it is online; offline it only shows them', async () => {
+  const indexedDB = fakeIndexedDb();
+  const storage = indexedStorage(indexedDB);
+  await enqueue(storage, '/h/1', 7, 'add', { text: 'Example_Eggs' });
+  await enqueue(storage, '/h/1', 7, 'check', { text: 'Example_Milk', itemId: 1, version: 1 });
+  const away = shop({ onLine: false, indexedDB });
+  await quiet();
+  assert.deepEqual(away.openList.children.map(r => r.dataset.text), ['Example_Bread', 'Example_Eggs']);
+  assert.deepEqual(away.doneList.children.map(r => r.dataset.text), ['Example_Milk']);
+  assert.deepEqual(away.openList.children.map(r => r.dataset.pending), [undefined, '1']);
+  assert.equal(away.doneList.children[0].dataset.pending, '1');
+  assert.match(away.syncText.textContent, /Offline\. 2 changes wait\./);
+  assert.deepEqual(away.sent, [], 'offline, nothing is sent');
+  const near = shop({ onLine: true, indexedDB });
+  await quiet();
+  assert.deepEqual(plain(near.sent.filter(r => r.method === 'POST')).map(r => r.url), ['/h/1/api/list', '/h/1/api/list/1/check']);
+  assert.deepEqual(await pendingOf(storage, '/h/1', 7), []);
+});
+
+test('a queue another person wrote is not shown and not sent; this person starts with nothing', async () => {
+  const indexedDB = fakeIndexedDb();
+  await enqueue(indexedStorage(indexedDB), '/h/1', 7, 'add', { text: 'Example_Eggs' });
+  const page = shop({ indexedDB, member: 8 });
+  await quiet();
+  assert.deepEqual(page.sent, []);
+  assert.deepEqual(page.openList.children.map(r => r.dataset.text), ['Example_Milk', 'Example_Bread']);
+  assert.deepEqual(await pendingOf(indexedStorage(indexedDB), '/h/1', 7), [], 'deleted, not kept for later');
+});
+
+test('the worker\'s message after a Background Sync sends the queue; other messages do nothing', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  page.net.up = true;
+  page.workerEvents.message({ data: { type: 'something else' } });
+  page.workerEvents.message({ data: null });
+  await quiet();
+  assert.equal((await pendingOf(page.storage(), '/h/1', 7)).length, 1);
+  page.workerEvents.message({ data: { type: 'hushaut-flush' } });
+  await quiet();
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+});
+
+test('the browser going offline switches the tools off, and online sends nothing when nothing waits', async () => {
+  const page = shop({});
+  await quiet();
+  page.windowEvents.offline();
+  assert.deepEqual([off(page.rows[0].pencil), page.syncText.textContent], [true, 'Offline. Needs a connection.']);
+  const calls = page.sent.length;
+  page.windowEvents.online();
+  await quiet();
+  assert.deepEqual([off(page.rows[0].pencil), page.syncLine.hidden], [false, true]);
+  assert.equal(page.sent.length, calls, 'an empty queue sends nothing');
+});
+
+test('a browser that keeps nothing (IndexedDB refused) shows the error and puts the row back, as before', async () => {
+  const page = shop({ up: false, indexedDB: fakeIndexedDb({ failOpen: true }) });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.deepEqual(page.openList.children, page.rows);
+  assert.equal(page.add.banner.textContent, 'No connection.');
+  const bare = shop({ up: false, indexedDB: null });
+  await quiet();
+  await bare.tap(bare.rows[0]);
+  assert.equal(bare.add.banner.textContent, 'No connection.');
+  assert.deepEqual(bare.openList.children, bare.rows);
+});
+
+test('a full queue says so and does not take the tap', async () => {
+  const indexedDB = fakeIndexedDb();
+  const storage = indexedStorage(indexedDB);
+  for (let n = 0; n < 200; n += 1) await enqueue(storage, '/h/1', 7, 'add', { text: `Example_${n}` });
+  const page = shop({ up: false, onLine: false, indexedDB });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.equal(page.syncText.textContent, 'Too many.');
+  assert.deepEqual(page.openList.children.filter(r => r.dataset.pending === undefined), page.rows, 'the tapped row went back');
+});
+
+test('a gateway that says the app is down (502, 503, 504), a timeout (408) and a rate limit (429) keep the tap and the add on the device, like no answer at all', async () => {
+  for (const status of [408, 429, 500, 502, 503, 504]) {
+    const page = shop({});
+    await quiet();
+    page.net.handler = () => ({ status, data: null });
+    await page.tap(page.rows[0]);
+    await quiet();
+    assert.deepEqual([page.doneList.children.length, page.rows[0].dataset.pending, page.add.banner.hidden], [1, '1', true], `${status}: kept, marked, no error`);
+    page.add.fields.text.value = 'Example_Eggs';
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+    assert.equal(page.openList.children.at(-1).dataset.text, 'Example_Eggs', `${status}: the add is on the page`);
+    assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => e.op), ['check', 'add'], String(status));
+    assert.match(page.syncText.textContent, /Offline\./, `${status}: the page is offline now`);
+  }
+  // A 4xx that is the app's own refusal is not kept.
+  const page = shop({});
+  await quiet();
+  page.net.handler = () => ({ status: 400, data: { error: 'Bad.' } });
+  await page.tap(page.rows[0]);
+  await quiet();
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.equal(page.add.banner.hidden, false);
+});
+
+test('a device that keeps nothing says so in the state line, with no storage and when storing fails', async () => {
+  for (const indexedDB of [null, fakeIndexedDb({ failOpen: true })]) {
+    const page = shop({ up: false, indexedDB });
+    await quiet();
+    await page.tap(page.rows[0]);
+    await quiet();
+    assert.equal(page.syncText.textContent, 'Cannot keep changes.');
+    assert.equal(page.syncLine.hidden, false);
+    assert.equal(page.add.banner.hidden, false, 'the error still shows, as before');
+    page.syncLine.hidden = true;
+    page.add.fields.text.value = 'Example_Eggs';
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+    assert.equal(page.syncText.textContent, 'Cannot keep changes.');
+    assert.equal(page.syncLine.hidden, false);
+  }
+});
+
+test('while the queue is on its way a tap is queued behind it, edit and delete are off, and the line carries the hint', async () => {
+  const indexedDB = fakeIndexedDb();
+  await enqueue(indexedStorage(indexedDB), '/h/1', 7, 'check', { text: 'Example_Milk', itemId: 1, version: 1 });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const page = shop({ onLine: true, indexedDB });
+  let held = [{ id: 1, text: 'Example_Milk', note: '', done: false, version: 1, removed: false }, { id: 2, text: 'Example_Bread', note: '', done: false, version: 4, removed: false }];
+  page.net.handler = async (url, method, body) => {
+    if (method === 'GET') return { status: 200, data: { items: held, suggestions: [] } };
+    if (url.endsWith('/1/check')) await gate;
+    const id = Number(/\/api\/list\/(\d+)\//.exec(url)[1]);
+    held = held.map(i => (i.id === id ? { ...i, done: true, version: body.version + 1 } : i));
+    return { status: 200, data: held.find(i => i.id === id) };
+  };
+  await quiet();
+  assert.match(page.syncText.textContent, /^Sending\. Needs a connection\.$/);
+  for (const row of page.rows) assert.deepEqual([off(row.pencil), off(row.bin)], [true, true], 'locked while sending, the hint says so');
+  assert.equal(off(page.clear), true);
+  await page.tap(page.rows[1]);
+  await quiet();
+  assert.deepEqual(plain(page.sent).filter(r => r.method === 'POST').map(r => r.url), ['/h/1/api/list/1/check'], 'no direct call while the queue is on its way');
+  release();
+  await quiet();
+  assert.deepEqual(plain(page.sent).filter(r => r.method === 'POST').map(r => r.url), ['/h/1/api/list/1/check', '/h/1/api/list/2/check'], 'the tap was sent after it');
+  assert.deepEqual(await pendingOf(indexedStorage(indexedDB), '/h/1', 7), []);
+  assert.equal(page.syncText.textContent, 'All sent.', 'nothing is locked any more, so no hint');
+  assert.deepEqual(page.doneList.children.map(r => r.dataset.id).sort(), ['1', '2']);
+});
+
+test('a tap on a row made on the device never reaches the server under its local id, even when the page looks online', async () => {
+  const page = shop({ up: false, rows: [MILK] });
+  await quiet();
+  page.add.fields.text.value = 'Example_Eggs';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  const local = page.openList.children.at(-1);
+  assert.match(local.dataset.id, /^q/);
+  // The queue is sent, but the read that would give the row its real id fails: the page is online, nothing waits, and the row still has its local id.
+  page.net.up = true;
+  let reads = 0;
+  page.net.handler = (url, method, body) => (method === 'GET' ? (reads += 1) === 1 ? { status: 200, data: { items: [], suggestions: [] } } : { status: 500, data: null } : { status: 201, data: { id: 21, text: body.text, note: '', done: false, version: 1, removed: false } });
+  page.windowEvents.online();
+  await quiet();
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+  assert.match(local.dataset.id, /^q/);
+  page.net.handler = (url, method) => ({ status: 200, data: { id: 21, text: 'Example_Eggs', note: '', done: true, version: 2, removed: false, method } });
+  const calls = plain(page.sent).length;
+  await page.tap(local);
+  await quiet();
+  assert.equal(plain(page.sent).slice(calls).some(r => r.url.includes('/q')), false, 'no call under a local id');
+});
+
+test('the keyboard focus stays on the row it was on when the sent queue puts the rows back, a row made on the device included', async () => {
+  const page = shop({ up: false, rows: [MILK] });
+  await quiet();
+  page.add.fields.text.value = 'Example_Eggs';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  const local = page.openList.children.at(-1);
+  // The person is on the tick of the row made on the device.
+  page.document.activeElement = Object.assign(local.tick, { closest: selector => (selector === '[data-id]' ? local : null) });
+  page.net.up = true;
+  let held = [{ id: 1, text: 'Example_Milk', note: '2 l', done: false, version: 1, removed: false }];
+  page.net.handler = (url, method, body) => {
+    if (method === 'GET') return { status: 200, data: { items: held, suggestions: [] } };
+    held = [...held, { id: 21, text: body.text, note: body.note, done: false, version: 1, removed: false }];
+    return { status: 201, data: held.at(-1) };
+  };
+  const before = local.tick.focused;
+  page.windowEvents.online();
+  await quiet();
+  const real = page.openList.children.find(r => r.dataset.id === '21');
+  assert.ok(real, 'the row has its real id');
+  assert.ok(real.tick.focused > 0, 'the focus went to the tick of the new row');
+  assert.equal(before, 0);
+});
+
+test('"All changes sent." goes away after a few seconds', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  await page.tap(page.rows[0]);
+  await quiet();
+  page.net.up = true;
+  page.windowEvents.online();
+  await quiet();
+  assert.equal(page.syncText.textContent, 'All sent.');
+  const timer = page.timers.find(t => t.ms === 5000);
+  assert.ok(timer, 'a timer ends the line');
+  timer.fn();
+  assert.equal(page.syncLine.hidden, true);
 });

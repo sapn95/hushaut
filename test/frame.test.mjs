@@ -144,7 +144,10 @@ test('the welcome page stays a bare page with the form, and offline and error pa
   }
   const offline = offlinePage('1.0.0', 'en');
   assert.match(offline, /No connection/);
-  assert.doesNotMatch(offline, /@|<script/);
+  assert.doesNotMatch(offline, /@/);
+  // The one script reads the worker's cache for the lists kept on the device and writes links; nothing personal is in the page.
+  assert.deepEqual([...offline.matchAll(/<script[^>]*src="([^"]+)"/g)].map(m => m[1]), ['/static/1.0.0/offline.js']);
+  assert.match(offline, /<ul class="offline-lists" id="offline-lists" hidden data-label="Open the shopping list/);
 });
 
 test('parts: escape what a person typed, and refuse what could carry a script or a style', () => {

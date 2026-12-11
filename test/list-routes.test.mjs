@@ -4,7 +4,7 @@
 // page, the prefill of the new-expense form and the export.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LUCA, MARA, NORA, withHome } from './fixtures/app.mjs';
+import { LUCA, MARA, NORA, withApp, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 import { purposeOf } from '../public/lib/list.js';
 
@@ -301,3 +301,42 @@ test('purposeOf: distinct texts in order, cut at an item, an ellipsis, and nothi
   assert.ok(long.endsWith('…'));
   assert.equal(purposeOf(['ä'.repeat(100)]).length, 80, 'counted in characters');
 });
+
+test('the page: it carries what the offline script needs (the person, the status lines, the words for "not sent yet") in both languages, and no row leaves the "not sent" word out', () => withHome(async ({ call, members }) => {
+  people(members);
+  const list = api(call);
+  await list.add('Example_Milk');
+  for (const [jwt, language, words] of [[undefined, 'de', 'noch nicht gesendet'], [MARA_JWT(), 'en', 'not sent yet']]) {
+    const html = (await call('/list', { jwt })).body;
+    assert.match(html, /<p class="sync-line" id="list-sync" role="status" hidden><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span id="list-sync-text"><\/span><\/p>/, 'one status box with an icon, which the script fills');
+    assert.match(html, /id="list-dropped" role="status" hidden/);
+    assert.doesNotMatch(html, /list-online-only/, 'the hint is the last sentence of the one state line');
+    assert.match(html, /data-msg-online-only="[^"]+"/);
+    assert.equal([...html.matchAll(/id="list-sync"/g)].length, 1);
+    assert.match(html, new RegExp(`id="list-root" data-base="/h/1" data-member="${language === 'de' ? 1 : 2}"`));
+    // The row and the template hold the hidden words, so the script only shows them.
+    assert.equal([...html.matchAll(new RegExp(`<span class="shop-pending" hidden>${words}</span>`, 'g'))].length, 2, `${language}: the row and the template`);
+    for (const attr of ['online-only', 'unavailable', 'offline', 'waiting-one', 'waiting', 'sending', 'sent', 'denied', 'dropped', 'full', 'invalid']) assert.match(html, new RegExp(`data-msg-${attr}="[^"]+"`), `${language}: ${attr}`);
+    assert.match(html, /data-msg-waiting="[^"]*\{count\}/);
+    assert.match(html, /data-msg-dropped="[^"]*\{names\}/);
+  }
+}));
+
+test('every page of a household names the ids of the person\'s memberships for the service worker, and nothing else does', () => withApp(async ({ call, stores }) => {
+  const one = stores.access.createHousehold({ email: LUCA, household: 'Example_One', name: 'Luca', short: 'LU', language: 'en' }, new Date('2026-12-05T14:05:09Z'));
+  const two = stores.access.createHousehold({ email: LUCA, household: 'Example_Two', name: 'Luca', short: 'LU', language: 'en' }, new Date('2026-12-05T14:05:09Z'));
+  const expected = `${one.household}.${one.member},${two.household}.${two.member}`;
+  for (const path of [`/h/${one.household}/list`, `/h/${two.household}/list`, `/h/${one.household}/more`]) {
+    const res = await call(path);
+    assert.equal(res.headers['x-hushaut-memberships'], expected, path);
+    assert.equal(res.headers['cache-control'], 'no-store', 'the page stays no-store: the worker keeps its own copy, the browser none');
+    assert.match(res.headers['content-security-policy'], /script-src 'self'/);
+  }
+  // A person who is not a member gets the 404 of any unknown household, with no ids in it.
+  const stranger = await call(`/h/${one.household}/list`, { jwt: token({ email: 'nora@example.com' }) });
+  assert.equal(stranger.status, 404);
+  assert.equal(stranger.headers['x-hushaut-memberships'], undefined);
+  // The API, a redirect and a download carry none.
+  assert.equal((await call(`/h/${one.household}/api/list`)).headers['x-hushaut-memberships'], undefined);
+  assert.equal((await call('/static/0.0.0-test/app.css')).headers['x-hushaut-memberships'], undefined);
+}));

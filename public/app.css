@@ -1660,6 +1660,18 @@ form[hidden] { display: none; }
 .shop-more summary::-webkit-details-marker { display: none; }
 .shop-more summary::after { content: ''; flex: none; width: 0.4rem; height: 0.4rem; margin-bottom: 0.2rem; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .shop-more[open] summary::after { margin-bottom: 0; transform: rotate(-135deg); }
+/* A change that waits on the device: a dashed edge and the words "not sent yet", never colour alone. The bar on the edge is quiet but visible. */
+.shop-pending[hidden] { display: none; }
+.shop-pending { font-size: 0.8125rem; color: var(--muted); font-style: italic; }
+.shop-item[data-pending] { box-shadow: inset 3px 0 0 var(--control); border-bottom-style: dashed; }
+/* What needs the server is dimmed but stays focusable (aria-disabled), so a screen reader reaches it and reads the state line. The opacity keeps the icon at 3:1 or more. */
+.shop-tool[aria-disabled="true"] { opacity: 0.75; cursor: not-allowed; }
+.shop-tool[aria-disabled="true"]:hover { color: var(--muted); background: transparent; }
+#list-clear[aria-disabled="true"] { opacity: 0.6; border-style: dashed; cursor: not-allowed; }
+/* The state of the list on this device: one small box with a neutral icon, so a calm state is not overlooked and the hint is part of it. */
+.sync-line { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); font-size: 0.875rem; }
+.sync-line[hidden] { display: none; }
+.sync-line .icon { flex: none; margin-top: 1px; }
 /* The browser's arrow for the suggestions would be a second chevron next to the app's own. */
 #text::-webkit-calendar-picker-indicator { display: none !important; }
 @media (forced-colors: active) {
