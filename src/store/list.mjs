@@ -120,14 +120,24 @@ export function createList(db, { householdId }) {
    * `created: false`, which also makes a repeated request harmless. A checked
    * item with that text goes back to open, so "milk" typed after the milk was
    * checked is on the list again and not twice. Returns `{ item, created }`.
+   *
+   * `reopen_version` (optional, 0 or a version) makes that reopening
+   * conditional, for a write that was queued on a device: the checked item is
+   * reopened only when it is still at that version, so a check made by
+   * somebody else since the writer looked is never undone, and a late repeat
+   * of the request does nothing. 0 never matches, which means "never reopen".
+   * Without it the item is always reopened, as before.
    */
   function add(input, ctx) {
     checkContext(ctx, db, householdId);
     const text = parseText(input?.text);
     const note = parseNote(input?.note);
+    const reopenAt = input?.reopen_version;
+    if (reopenAt !== undefined && (!Number.isSafeInteger(reopenAt) || reopenAt < 0)) throw new ValidationError('reopen_version', 'error.version.missing');
     return db.transaction(() => {
       const [same] = listedAs(text);
       if (same && !same.done) return { item: same, created: false };
+      if (same && reopenAt !== undefined && same.version !== reopenAt) return { item: same, created: false };
       if (same) {
         db.run('UPDATE list_item SET done = 0, done_by = NULL, done_at = NULL, version = version + 1 WHERE id = ? AND household_id = ?', same.id, householdId);
         const item = load(same.id);

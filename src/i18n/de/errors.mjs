@@ -20,6 +20,7 @@ export default {
   'page.admin_only_title': 'Nur für Administratoren',
   'page.admin_only_text': 'Diese Seite dürfen nur Administratoren dieses Haushalts öffnen. Frage eine von ihnen, wenn sich etwas ändern soll.',
   'error.updated': 'hushaut wurde aktualisiert. Lade die Seite neu und gib es noch einmal ein.',
+  'error.writer_changed': 'Diese Änderung wurde von einer anderen Person geschrieben und wird unter deiner Anmeldung nicht gesendet.',
   'page.forbidden_title': 'Kein Zugriff',
   'page.forbidden_text': 'Mit dieser Anmeldung darfst du hushaut nicht nutzen. Melde dich mit einer anderen Adresse an oder frage im Haushalt nach.',
   'page.not_found_title': 'Seite nicht gefunden',

@@ -191,11 +191,29 @@ async function dropForeignLists(allowed) {
   }
 }
 
+// Which sign-in state a page answer belongs to. Every page request takes a number when it starts; the newest number seen, and the memberships it allowed, say what the person's state is now. An answer that belongs to an older state must neither delete nor write a copy: a slow answer for the household a person left would bring its copy back, and one that finishes after sign-out began would bring back a signed-out person's list.
+let issued = 0;
+let newest = { ticket: 0, allowed: null };
+/** Cache changes run one after the other, so that a write cannot land between the check that it is current and the end of a sign-out clean-up. */
+let cacheQueue = Promise.resolve();
+const inCacheOrder = task => {
+  const run = cacheQueue.then(task);
+  cacheQueue = run.catch(() => {});
+  return run;
+};
+
+/** True when a newer state than the request's `ticket` has been seen and `pair` (the request's own membership of the household, or null) is not part of it. */
+const outdated = (ticket, pair) => ticket < newest.ticket && !(pair !== null && newest.allowed?.includes(pair));
+
 /** Deletes every kept list page and the queue of unsent changes: the person signed out. */
 async function forgetLists() {
+  // Marked at once, before anything is deleted: a page answer still on its way is older than this and is not kept.
+  newest = { ticket: ++issued, allowed: [] };
   try {
-    const cache = await caches.open(CACHE);
-    for (const request of await cache.keys()) if (LIST_PAGE.test(new URL(request.url).pathname)) await cache.delete(request);
+    await inCacheOrder(async () => {
+      const cache = await caches.open(CACHE);
+      for (const request of await cache.keys()) if (LIST_PAGE.test(new URL(request.url).pathname)) await cache.delete(request);
+    });
   } catch {
     // A cache the browser refuses holds nothing to forget.
   }
@@ -286,17 +304,25 @@ async function keepPageFiles(html) {
   }
 }
 
-/** Learns from a page the network has just answered: drops copies that are not this person's and keeps this one when it is a list page. */
-async function learnFromPage(url, copy) {
+/** Learns from a page the network has just answered: drops copies that are not this person's and keeps this one when it is a list page. `ticket` is the number the request took when it started. */
+async function learnFromPage(url, copy, ticket) {
   const allowed = pairsOf(copy.headers.get(MEMBERSHIPS));
   if (!allowed) return;
-  await dropForeignLists(allowed);
-  if (!LIST_PAGE.test(url.pathname) || url.search !== '' || !isOwnListPage(copy, url)) return;
-  const cache = await caches.open(CACHE);
-  const key = listKey(LIST_PAGE.exec(url.pathname)[1]);
+  const own = LIST_PAGE.exec(url.pathname);
+  const pair = own ? pairFor(copy.headers.get(MEMBERSHIPS), own[1]) : null;
+  // An answer older than the newest state seen (a sign-out, or a response that overtook this one) teaches nothing.
+  if (outdated(ticket, pair)) return;
+  if (ticket > newest.ticket) newest = { ticket, allowed };
+  await inCacheOrder(() => dropForeignLists(allowed));
+  if (!own || url.search !== '' || !isOwnListPage(copy, url)) return;
   const html = await copy.clone().text();
-  await cache.put(key, copy);
-  await keepPageFiles(html);
+  // Checked again where the write happens, after the body was read and in the order of the other cache changes: a sign-out or a newer answer may have come in between.
+  const kept = await inCacheOrder(async () => {
+    if (outdated(ticket, pair)) return false;
+    await (await caches.open(CACHE)).put(listKey(own[1]), copy);
+    return true;
+  });
+  if (kept) await keepPageFiles(html);
 }
 
 /** The kept list page of the household in `url`, or null. */
@@ -326,6 +352,7 @@ async function whenOffline(url) {
  * it must not cost the unsent changes of anything else.
  */
 async function pageLoad(event, request, url) {
+  const ticket = ++issued;
   let answer;
   try {
     answer = await fetch(request);
@@ -341,7 +368,7 @@ async function pageLoad(event, request, url) {
   // The copy is taken now, before the body is handed to the page.
   if (answer.status === 200 && answer.type === 'basic' && !answer.redirected && answer.headers.get(MEMBERSHIPS)) {
     const copy = answer.clone();
-    event.waitUntil(learnFromPage(url, copy).catch(() => {}));
+    event.waitUntil(learnFromPage(url, copy, ticket).catch(() => {}));
   }
   return answer;
 }

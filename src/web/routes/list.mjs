@@ -2,7 +2,8 @@
 //
 // - GET  /list                     the page ("?removed=<id>" offers the undo of that removal)
 // - GET  /api/list                 the items and the suggestions
-// - POST /api/list                 add an item (`{ text, note }`); 201 when it is new, 200 when it was listed already
+// - POST /api/list                 add an item (`{ text, note }`); 201 when it is new, 200 when it was listed already.
+//                                  `reopen_version` (optional) reopens a checked item only at that version
 // - PUT  /api/list/:id             change the text and the note (`{ text, note, version }`)
 // - POST /api/list/:id/check       put it in the cart (`{ version }`), and `/uncheck`
 // - POST /api/list/:id/remove      take it off the list (`{ version }`), and `/restore`

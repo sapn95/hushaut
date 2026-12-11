@@ -174,7 +174,9 @@ What is kept is the app's own page only: a plain 200 of this site that carries
 the header the server writes on every page of a household (the household and
 member ids of the person who asked). A redirect to the Access login, an error,
 a login page answered in place, a page with a query and anything from another
-host is never kept. A kept copy is deleted when the person signs out
+host is never kept. An answer that is older than the newest one the worker has
+seen (a slow page for a household the person has left, or one that finishes
+after sign-out began) is not kept either. A kept copy is deleted when the person signs out
 (`/cdn-cgi/access/logout` passes the worker), when the next page of the app
 shows that the person now signed in is not the member the copy was made for
 (another person, or a household they left), and when the server refuses the
@@ -196,15 +198,22 @@ where the browser has none, the online event and a retry timer do the work),
 and after a pause when the browser does not report the connection back. Entries
 go one by one, in order, to the household's own API; each is removed only after
 the server answered it, and a network error, a 5xx or an answer that is not the
-app's own keeps it. Two tabs never send one queue at once (a Web Lock, or a
+app's own (HTML, JSON without an `error` text, whatever the status) keeps it.
+Every request names the member who wrote the queue, and the server refuses it
+with 412 when the session belongs to another member, so one person's changes
+are never recorded as another's: the queue stays and nothing is sent. The page
+sends nothing directly until it has read the queue at the start, and keeps
+"sending" until the list is rebuilt after the replay. Two tabs never send one queue at once (a Web Lock, or a
 claim in the record). A check of an item that is checked already changes
-nothing. An add is not sent when the text is open on the list already, or when
-somebody checked it after the add was written, because the server would
-reopen it. A stale version is answered by
+nothing. An add is not sent when the text is open on the list already. The
+server reopens a checked item, so an add quotes the version it may reopen
+(`reopen_version`): the version the person saw checked when they added it, or
+the one this replay checked itself. If somebody changed the item since, the
+server leaves it alone. No device time is compared. A stale version is answered by
 reading the item again: if it is in the wanted state the entry is done, else
 the intent is sent once more with the current version, and an item that is gone
-is dropped with one line that names it. A 401, 403 or 404 on the list clears
-that household's queue. A queue written by another person is deleted unsent.
+is dropped with one line that names it. A 401, 403 or 404 that the app itself
+gave on the list clears that household's queue. A queue written by another person is deleted unsent.
 
 Not done: the worker cannot send the queue on its own while no page is open
 (it cannot import the shared module), so a Background Sync only wakes an open

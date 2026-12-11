@@ -594,3 +594,71 @@ test('the worker file touches no header of what it serves: it never builds a Res
   // Only the ids go into a decision, and no address or name is read off a page.
   assert.doesNotMatch(listing, /document|localStorage|email|cookie/i);
 });
+
+// ---------------------------------------------------------------------------
+// A page answer that is still being learned from when the person's state moves on.
+
+/** A list page whose copy reads its body only once `gate` opens: the worker is then paused between the check and the write. */
+function slowListPage(gate, pairs = '1.5') {
+  const page = listPage(LISTED, pairs);
+  const clone = page.clone;
+  page.clone = () => {
+    const copy = clone();
+    const again = copy.clone;
+    copy.clone = () => {
+      const body = again();
+      const text = body.text.bind(body);
+      body.text = async () => { await gate; return text(); };
+      return body;
+    };
+    return copy;
+  };
+  return page;
+}
+
+const pauseFor = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('a list page still being learned from when sign-out starts is not written afterwards, so another person never gets it', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const worker = loadWorker({ network: shopNetwork({ page: () => slowListPage(gate) }) });
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await pauseFor(10);
+  assert.equal(await worker.fetchEvent('/cdn-cgi/access/logout', { mode: 'navigate' }), undefined);
+  release();
+  await worker.idle();
+  assert.equal(kept(worker).includes(LISTED), false, 'the copy of the signed-out person did not come back');
+  const down = loadWorker({ network: async () => { throw new TypeError('offline'); } });
+  down.stores.set(`hushaut-${VERSION}`, new Map());
+  assert.equal((await (await down.fetchEvent('/h/1/list', { mode: 'navigate' }))).type, 'error');
+});
+
+test('an older page answer cannot bring back a copy that a newer answer has taken away', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const network = async url => {
+    if (url.endsWith('/h/1/list')) return slowListPage(gate, '1.5,2.8');
+    return answer('page', { url, headers: { 'content-type': 'text/html', 'x-hushaut-memberships': '2.8' } });
+  };
+  const worker = loadWorker({ network });
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await pauseFor(10);
+  // The person left household 1: the newer answer names household 2 only, and the older one (which still names 1.5) is overtaken.
+  await (await worker.fetchEvent('/h/2/more', { mode: 'navigate' }));
+  release();
+  await worker.idle();
+  assert.equal(kept(worker).includes(LISTED), false);
+});
+
+test('an older answer for a household the person still has is kept: only a state that dropped it makes an answer stale', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const network = async url => (url.endsWith('/h/1/list') ? slowListPage(gate, '1.5,2.8') : answer('page', { url, headers: { 'content-type': 'text/html', 'x-hushaut-memberships': '1.5,2.8' } }));
+  const worker = loadWorker({ network });
+  await (await worker.fetchEvent('/h/1/list', { mode: 'navigate' }));
+  await pauseFor(10);
+  await (await worker.fetchEvent('/h/2/more', { mode: 'navigate' }));
+  release();
+  await worker.idle();
+  assert.ok(kept(worker).includes(LISTED));
+});
