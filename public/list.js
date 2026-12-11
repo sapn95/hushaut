@@ -86,6 +86,8 @@ function failed(result) {
 async function toggle(row) {
   if (row.dataset.busy) return;
   const was = row.dataset.done === '1';
+  const home = was ? doneList : openList;
+  const index = [...home.children].indexOf(row);
   row.dataset.busy = '1';
   place(row, !was);
   const result = await call('POST', `/api/list/${row.dataset.id}/${was ? 'uncheck' : 'check'}`, { version: Number(row.dataset.version) });
@@ -95,6 +97,8 @@ async function toggle(row) {
     return;
   }
   place(row, was);
+  // Back to where it was, not to the end the normal move would give it.
+  home.insertBefore(row, [...home.children].filter(other => other !== row)[index] ?? null);
   failed(result);
 }
 
@@ -184,22 +188,26 @@ if (root) {
 
   editForm.addEventListener('submit', async event => {
     event.preventDefault();
+    // The form can be opened for another item while this call is on its way, so the id is kept.
+    const id = editForm.dataset.id;
     const body = { ...values(editForm, ['text', 'note']), version: Number(editForm.dataset.version) };
-    const result = await send(editForm, 'PUT', `/api/list/${editForm.dataset.id}`, body);
+    const result = await send(editForm, 'PUT', `/api/list/${id}`, body);
     if (result.busy) return;
+    const same = editForm.dataset.id === id;
     if (result.status === 200) {
-      const row = rowOfId(editForm.dataset.id);
+      const row = rowOfId(id);
       if (!row) {
         go('/list');
         return;
       }
       fill(row, result.data);
       refresh();
-      closeEdit();
+      if (same) closeEdit();
       announce('msgSaved', result.data.text);
       return;
     }
-    report(editForm, result);
+    if (same) report(editForm, result);
+    else failed(result);
   });
 
   document.getElementById('list-edit-cancel').addEventListener('click', closeEdit);

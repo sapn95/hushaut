@@ -14,6 +14,7 @@ function listOf(name, all) {
   };
   list.append = row => { take(row); list.children.push(row); };
   list.prepend = row => { take(row); list.children.unshift(row); };
+  list.insertBefore = (row, before) => { take(row); list.children.splice(before ? list.children.indexOf(before) : list.children.length, 0, row); };
   return list;
 }
 
@@ -98,7 +99,7 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
     root.listeners.click(click(row, act));
     await settle();
   };
-  return { root, status, noteMore, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
+  return { root, status, noteMore, rowTemplate, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
 }
 
 const MILK = { id: 1, text: 'Example_Milk', note: '2 l' };
@@ -220,7 +221,46 @@ test('add sends the text and the note, puts the row at the end of the open list 
   assert.equal(page.status.textContent, 'Example_Tea added');
   assert.equal(page.emptyNote.hidden, true);
   // The template row is not touched: the next add makes a new one.
-  assert.notEqual(row, rowOf({ id: 0, text: '' }));
+  const template = page.rowTemplate.content.firstElementChild;
+  assert.notEqual(row, template);
+  assert.deepEqual(plain(template.dataset), { id: '0', version: '1', text: '', note: '', done: '0' });
+});
+
+test('two adds on one page make two rows, and the template stays as the server wrote it', async () => {
+  const items = [{ id: 5, text: 'Example_Tea', note: '', version: 1, done: false }, { id: 6, text: 'Example_Rice', note: '', version: 1, done: false }];
+  const page = listPage({ answer: () => ({ status: 201, data: items.shift() }) });
+  for (const text of ['Example_Tea', 'Example_Rice']) {
+    page.add.fields.text.value = text;
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await settle();
+  }
+  assert.deepEqual(page.openList.children.map(row => row.dataset.id), ['5', '6']);
+  assert.notEqual(page.openList.children[0], page.openList.children[1]);
+  assert.equal(page.rowTemplate.content.firstElementChild.dataset.id, '0');
+});
+
+test('a refused check puts the row back in its old place, not at the end', async () => {
+  const page = listPage({ rows: [MILK, BREAD], answer: () => ({ status: 400, data: { error: 'no' } }) });
+  await page.tap(page.rows[0]);
+  assert.deepEqual(page.openList.children, [page.rows[0], page.rows[1]]);
+  assert.deepEqual(page.doneList.children, []);
+});
+
+test('an edit answered after the form was opened for another item fills its own row and leaves the form open', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const page = listPage({ rows: [MILK, BREAD], answer: async () => { await gate; return { status: 200, data: { id: 1, text: 'Example_Oat milk', note: '', version: 2, done: false } }; } });
+  await page.tap(page.rows[0], 'edit');
+  const sending = page.edit.form.listeners.submit({ preventDefault() {} });
+  await page.tap(page.rows[1], 'edit');
+  release();
+  await sending;
+  await settle();
+  assert.equal(page.sent[0].url, '/h/1/api/list/1');
+  assert.deepEqual([page.rows[0].dataset.id, page.rows[0].dataset.text], ['1', 'Example_Oat milk']);
+  assert.deepEqual([page.rows[1].dataset.id, page.rows[1].dataset.text], ['2', 'Example_Bread']);
+  assert.equal(page.edit.form.hidden, false, 'the form for the second item stays open');
+  assert.equal(page.edit.form.dataset.id, '2');
 });
 
 test('add of a thing that is listed already makes no second row; a checked one goes back to the open list', async () => {
