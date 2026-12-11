@@ -1,5 +1,5 @@
 // A member's calendar as the feed serves it: the events that concern them or
-// everybody, from a month before today to a year after, each occurrence of a
+// everybody, their own chores and the waste collection days, from a month before today to a year after, each occurrence of a
 // repeating event written as an entry of its own.
 //
 // A day of a repeating event that is left out has no entry. The feed writes
@@ -16,6 +16,7 @@
 // services keep a copy of a feed on their own servers.
 import { t } from '../i18n/index.mjs';
 import { NAME_KEYS } from './categories.mjs';
+import { KIND_KEYS } from './waste.mjs';
 import { instants, expand } from './occurrences.mjs';
 import { buildCalendar } from './ical.mjs';
 import { addDays, localDate } from './zone.mjs';
@@ -23,8 +24,10 @@ import { addDays, localDate } from './zone.mjs';
 /** How many days before today and after it the feed reaches. */
 export const DAYS_BACK = 31;
 export const DAYS_AHEAD = 366;
-/** The most entries one feed holds. The earliest are kept. */
+/** The most event entries one feed holds. The earliest are kept. Chores and waste days are not counted in it, so they never push an event out: the stores bound them (MAX_CHORES chores a week each, MAX_WASTE entries). */
 export const MAX_ENTRIES = 1000;
+
+const bySort = (a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0);
 
 /**
  * The text of the calendar for `found`, what `stores.feeds.lookup` returned
@@ -44,6 +47,7 @@ export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' 
   const from = addDays(today, -DAYS_BACK);
   const to = addDays(today, DAYS_AHEAD);
   const entries = [];
+  const own = [];
   for (const event of bound.events.listEvents()) {
     // An event with people is for them; one without is for everybody.
     if (event.members.length > 0 && !event.members.includes(found.member)) continue;
@@ -70,6 +74,25 @@ export function memberCalendar({ stores, found, now, timeZone, host = 'hushaut' 
       });
     }
   }
-  entries.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0));
-  return buildCalendar({ name: 'hushaut', events: entries.slice(0, MAX_ENTRIES).map(e => e.entry), stamp: now });
+  entries.sort(bySort);
+  entries.length = Math.min(entries.length, MAX_ENTRIES);
+  // The member's own chores, a whole week each (an all-day entry from its Monday), and the waste collection days of the household. A chore's note and the names of the people stay in the app, as an event's note does; a week that is skipped has no entry, and a handed-over week is the one it was handed to.
+  const chore = t(language, 'chores.feed_category');
+  for (const week of bound.chores.weeksOf(found.member, from, to)) {
+    own.push({
+      sort: `${week.week} `,
+      entry: { uid: `c${week.id}-${week.week.replaceAll('-', '')}@${host}`, summary: week.name, location: '', category: chore, sequence: week.version - 1 + week.state_version, allDay: true, start: week.week, end: addDays(week.week, 7) },
+    });
+  }
+  const waste = t(language, 'waste.feed_category');
+  for (const day of bound.waste.days({ from, to })) {
+    own.push({
+      sort: `${day.day} `,
+      entry: {
+        uid: `w${day.id}-${day.day.replaceAll('-', '')}@${host}`, summary: day.kind === 'other' ? day.label : t(language, KIND_KEYS[day.kind]), location: '', category: waste, sequence: day.version - 1, allDay: true, start: day.day, end: addDays(day.day, 1),
+      },
+    });
+  }
+  const all = [...entries, ...own].sort(bySort);
+  return buildCalendar({ name: 'hushaut', events: all.map(e => e.entry), stamp: now });
 }

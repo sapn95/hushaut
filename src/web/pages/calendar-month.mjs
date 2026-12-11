@@ -16,6 +16,7 @@ import { formatDate } from './dates.mjs';
 import { dayDate, shiftMonth } from './expenses.mjs';
 import { categoryIcon, categoryName, skipIcon } from './calendar-categories.mjs';
 import { applyFilter, filterQuery, filterRow, parseFilter } from './calendar-filter.mjs';
+import { extraLabel, extraMarks, extraPanel } from './calendar-chores.mjs';
 import { badges, byDay, calendarHead, dayHead, dayList, gridOf, hueMap, namesOf, shortsOf, weekdays, weekNumber, weekSlots } from './calendar-parts.mjs';
 
 /** How many event icons a cell shows on a phone, and how many lines of chips on a wide screen. */
@@ -74,15 +75,16 @@ function chip(slot, { day, col, people }) {
 }
 
 /** The small marks of a day's corner: one for each routine kind with how many, and one for days that are left out. */
-function marks({ routine, off }) {
+function marks({ routine, off, extra, language }) {
   const kinds = [...ROUTINE].filter(kind => routine.get(kind));
   const items = kinds.map(kind => `<span class="cal-mark cal-cat-${kind}">${categoryIcon(kind, 12)}<span class="cal-mark-n">${routine.get(kind)}</span></span>`);
+  items.push(...extraMarks(extra, language));
   if (off > 0) items.push(`<span class="cal-mark cal-mark-off">${skipIcon(12)}</span>`);
   return items.length ? `<span class="cal-marks" aria-hidden="true">${items.join('')}</span>` : '';
 }
 
 /** One cell of the grid. */
-function cell(day, { month, today, selected, list, slots, col, language, base, query, people }) {
+function cell(day, { month, today, selected, list, slots, col, language, base, query, people, extra }) {
   const live = list.filter(o => !o.skipped);
   const off = list.length - live.length;
   const routine = new Map();
@@ -91,10 +93,11 @@ function cell(day, { month, today, selected, list, slots, col, language, base, q
   const label = [
     t(language, 'cal.day_label', { date: formatDate(dayDate(day), language, 'UTC', 'full'), count: live.length }),
     ...(kindLabels.length ? [kindLabels.join(', ')] : []),
+    ...extraLabel(extra, language),
     ...(off ? [t(language, 'cal.day_skips', { n: off })] : []),
   ].join(', ');
   const classes = [
-    'cal-cell', day.slice(0, 7) !== month ? 'cal-out' : '', col > 4 ? 'cal-weekend' : '', day === today ? 'cal-today' : '', day === selected ? 'cal-selected' : '', list.length === 0 ? 'cal-empty' : '',
+    'cal-cell', day.slice(0, 7) !== month ? 'cal-out' : '', col > 4 ? 'cal-weekend' : '', day === today ? 'cal-today' : '', day === selected ? 'cal-selected' : '', list.length === 0 && !extra ? 'cal-empty' : '',
   ].filter(Boolean).join(' ');
   const plain = live.filter(o => !ROUTINE.has(o.category));
   // A phone has no room for chips, so a day shows the icon of each kind, which is a shape and not a colour alone. From the fourth event on, two icons and the count of the rest stand there.
@@ -105,7 +108,7 @@ function cell(day, { month, today, selected, list, slots, col, language, base, q
   const hidden = slots.slice(CHIPS).filter(Boolean).length;
   const more = hidden > 0 ? `<span class="cal-more">${esc(t(language, 'cal.more_n', { n: hidden }))}</span>` : '';
   // The link goes to the day's own month, so that a dimmed day of the next month opens that month.
-  return `<td><a class="${classes}" href="${esc(base)}/calendar?month=${day.slice(0, 7)}&amp;day=${day}${query ? `&amp;${query}` : ''}" aria-label="${esc(label)}"${day === selected ? ' aria-current="date"' : ''}><span class="cal-num">${Number(day.slice(8))}</span>${marks({ routine, off })}<span class="cal-dots" aria-hidden="true">${dots}</span><span class="cal-chips" aria-hidden="true">${chips}${more}</span><span class="cal-add" aria-hidden="true">+</span></a></td>`;
+  return `<td><a class="${classes}" href="${esc(base)}/calendar?month=${day.slice(0, 7)}&amp;day=${day}${query ? `&amp;${query}` : ''}" aria-label="${esc(label)}"${day === selected ? ' aria-current="date"' : ''}><span class="cal-num">${Number(day.slice(8))}</span>${marks({ routine, off, extra, language })}<span class="cal-dots" aria-hidden="true">${dots}</span><span class="cal-chips" aria-hidden="true">${chips}${more}</span><span class="cal-add" aria-hidden="true">+</span></a></td>`;
 }
 
 /** Previous and next month with "Today" between them, as one group. A muted mark stands where the calendar ends. */
@@ -126,7 +129,7 @@ function monthNav({ month, language, base, query }) {
  * the event the person just deleted, or null. `query` is the page's query, for
  * the filter.
  */
-export function monthPage({ member, language, version, nav, timeZone, now, base = '', month, selected, occurrences, members, undone = null, query = new URLSearchParams() }) {
+export function monthPage({ member, language, version, nav, timeZone, now, base = '', month, selected, occurrences, members, undone = null, query = new URLSearchParams(), extras = new Map() }) {
   const text = key => t(language, key);
   const grid = gridOf(month);
   const filter = parseFilter(query, members);
@@ -145,7 +148,7 @@ export function monthPage({ member, language, version, nav, timeZone, now, base 
     const slots = weekSlots(drawn, monday);
     for (let i = 0; i < 7; i += 1) {
       const day = addDays(monday, i);
-      cells.push(cell(day, { month, today, selected, list: days.get(day) ?? [], slots: slots.get(day), col: i, language, base, query: kept, people }));
+      cells.push(cell(day, { month, today, selected, list: days.get(day) ?? [], slots: slots.get(day), col: i, language, base, query: kept, people, extra: extras.get(day) }));
     }
     rows.push(`<tr><th class="cal-wk" scope="row"><span class="sr-only">${esc(t(language, 'cal.week_n', { n: weekNumber(monday) }))}</span><span aria-hidden="true">${weekNumber(monday)}</span></th>${cells.join('')}</tr>`);
   }
@@ -159,7 +162,8 @@ ${rows.join('\n')}
   const day = days.get(selected);
   const panel = `<section class="card cal-panel">
 ${dayHead({ day: selected, today, language })}
-${dayList(day, { day: selected, language, base, ...people })}
+${dayList(day, { day: selected, language, base, ...people, quiet: Boolean(extras.get(selected)) })}
+${extraPanel(extras.get(selected), { language, member, members, timeZone, base })}
 ${button({ label: text('cal.new_on_day'), kind: day?.some(o => !o.skipped) ? 'secondary' : 'primary', href: `${base}/calendar/new?day=${selected}`, block: true, extra: { 'aria-label': t(language, 'cal.new_on_day_label', { date: formatDate(dayDate(selected), language, 'UTC', 'header') }) } })}
 </section>`;
   const livePath = `${esc(base)}/calendar?month=${month}&amp;day=${selected}`;

@@ -379,3 +379,12 @@ test('the list tools that need the server stay readable when they are off, and a
   assert.match(CSS, /\.shop-item\[data-pending\] \{ box-shadow: inset 3px 0 0 var\(--control\);/);
   assert.doesNotMatch(CSS, /\.shop-tool:disabled/, 'the tools are aria-disabled, never disabled');
 });
+
+test('chores: on a phone the week\'s chores come first in the overview stack, the disclosures look like the buttons beside them, and the states differ in colour and shape', () => {
+  const phone = /@media not all and \(min-width: 64rem\) \{\s*\.overview-grid > \.col \{ display: contents; \}\s*\.overview-grid \.chores-first \{ order: -1; \}/.exec(CSS);
+  assert.ok(phone, 'the two columns of the overview are one stack below 64rem and the chores card has order -1');
+  assert.match(CSS, /\.chore-hand\[open\] \{ flex: 1 1 100%; \}/, 'an open hand-over takes its own line');
+  assert.doesNotMatch(CSS, /\.chore-hand summary::after \{ content: "\+"/, 'the disclosure has the chevron of the others, not a plus sign');
+  assert.match(CSS, /\.chore-done \{ border-left-color: var\(--positive\); \}/, 'a done row differs from an open one by colour');
+  assert.match(CSS, /\.chore-skipped, \.chore-nobody \{ border-left-color: var\(--muted\); border-left-style: dashed; \}/, 'a skipped one by colour and by shape');
+});

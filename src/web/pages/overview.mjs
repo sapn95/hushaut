@@ -5,12 +5,14 @@
 import { formatAmount } from '../../../public/lib/money.js';
 import { t } from '../../i18n/index.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
+import { weekStart } from '../../cal/week.mjs';
 import { appPage, esc, icon } from './layout.mjs';
 import { CATEGORIES } from '../../store/expenses.mjs';
 import { attrs, button, card, leader, peoplePath, receipt, rule } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 import { categoryText } from './expenses.mjs';
 import { standing } from '../../store/budgets.mjs';
+import { choresCard } from './chores-parts.mjs';
 import { balanceHead, balanceSentence, chf, dayDate, nameOf } from './money.mjs';
 
 /** How many bookings the balance receipt lists. */
@@ -213,13 +215,16 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
   ];
   // Nobody to split with: the card says how to start, and a balance of one person ("you are even") would be a lie.
   const alone = active < 2;
+  // The chores need nobody to split with either, so the card is on the page of a person on their own as well.
+  const chores = choresCard({ language, member, members, board: stores.chores.board(weekStart(today)), base, timeZone });
   // The list needs nobody to split with, so a person on their own gets the way to it too.
-  const body = alone ? `${onboarding({ member, language, steps, base })}\n${listCard({ language, count: stores.list.openCount(), base })}` : `${setUp ? '' : onboarding({ member, language, steps, base })}
-<div class="page-grid">
+  const body = alone ? `${onboarding({ member, language, steps, base })}\n${chores}\n${listCard({ language, count: stores.list.openCount(), base })}` : `${setUp ? '' : onboarding({ member, language, steps, base })}
+<div class="page-grid overview-grid">
 <div class="col">
 ${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
+<div class="chores-first">${chores}</div>
 ${listCard({ language, count: stores.list.openCount(), base })}
 ${monthCard({ member, language, timeZone, now, members, totals, budgets, base })}
 ${changesCard({ member, language, timeZone, members, ops, base })}

@@ -8,7 +8,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'carry', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list']);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'carry', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list', 'chores', 'waste', 'notes']);
   assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.household, { name: 'Home', start_month: '2026-12', open_month: '2026-12' });
@@ -29,7 +29,7 @@ test('the export never holds an address or a client id, however many a member ha
   expense({ client_id: 'Example_client_secret_0001' });
   settlement({ client_id: 'Example_client_secret_0002' });
   const text = JSON.stringify(stores.exporter.data({ includeDeleted: true }));
-  for (const fragment of ['@', 'example.com', 'Example_client', 'client_id', 'email', 'version']) assert.ok(!text.includes(fragment), fragment);
+  for (const fragment of ['@', 'example.com', 'Example_client', 'client_id', 'email', 'token']) assert.ok(!text.includes(fragment), fragment);
 }));
 
 test('a column added later does not leave with the export', () => withLedger(({ db, stores, expense, settlement }) => {
@@ -66,5 +66,8 @@ test('the export of an empty household is empty lists and an empty start', () =>
     budgets: [],
     events: [],
     list: [],
+    chores: [],
+    waste: [],
+    notes: { body: '', version: 0, updated_by: null, updated_at: null },
   });
 }));

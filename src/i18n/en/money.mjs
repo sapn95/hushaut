@@ -60,7 +60,7 @@ export default {
   'export.settlements_hint': 'One line per settlement. CSV with semicolons, UTF-8.',
   'export.settlements_link': 'Download settlements as CSV',
   'export.json_title': 'Everything',
-  'export.json_hint': 'People, start balance, expenses with their shares, settlements and budgets as JSON. Amounts in Rappen.',
+  'export.json_hint': 'People, start balance, expenses with their shares, settlements, budgets, chores, waste collection days and household notes as JSON. The notes are in it as plain text, a password included. Amounts in Rappen.',
   'export.json_link': 'Download everything as JSON',
   'export.col_id': 'No.',
   'export.col_date': 'Date',

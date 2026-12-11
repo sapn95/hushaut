@@ -246,8 +246,9 @@ ${who ? `<span class="cal-who">${who}</span>` : ''}
 }
 
 /** The list of one day's rows, or the calm line that says there are none. */
-export function dayList(list, { day, language, base, shorts, hues, names }) {
-  if (!list?.length) return `<p class="hint">${esc(t(language, 'cal.empty_day'))}</p>`;
+export function dayList(list, { day, language, base, shorts, hues, names, quiet = false }) {
+  // `quiet`: the page writes something else for this day (chores, a collection), so the calm line would contradict it.
+  if (!list?.length) return quiet ? '' : `<p class="hint">${esc(t(language, 'cal.empty_day'))}</p>`;
   return `<ul class="cal-rows">\n${list.map(o => occurrenceRow(o, { day, language, base, shorts, hues, names })).join('\n')}\n</ul>`;
 }
 
@@ -272,6 +273,7 @@ export function calendarHead({ view, day, language, base, filter = '' }) {
   return `<div class="cal-head">
 <div class="segmented cal-views" role="group" aria-label="${esc(t(language, 'cal.views'))}">${tab('month', 'cal.month', link('/calendar', ''))}${tab('agenda', 'cal.agenda', link('/calendar/agenda', ''))}</div>
 <div class="cal-actions">
+${button({ label: t(language, 'chores.title'), kind: 'quiet', href: `${base}/chores` })}
 ${button({ label: t(language, 'cal.feed_link'), kind: 'quiet', href: `${base}/calendar/feed` })}
 ${button({ label: t(language, 'cal.new'), kind: 'primary', href: `${base}/calendar/new${day ? `?day=${day}` : ''}` })}
 </div>

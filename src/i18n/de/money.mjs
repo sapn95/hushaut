@@ -60,7 +60,7 @@ export default {
   'export.settlements_hint': 'Eine Zeile pro Ausgleich. CSV mit Semikolon, UTF-8.',
   'export.settlements_link': 'Ausgleiche als CSV laden',
   'export.json_title': 'Alles',
-  'export.json_hint': 'Personen, Startsaldo, Ausgaben mit Anteilen, Ausgleiche und Budgets als JSON. Beträge in Rappen.',
+  'export.json_hint': 'Personen, Startsaldo, Ausgaben mit Anteilen, Ausgleiche, Budgets, Ämtli, Entsorgungstage und WG-Infos als JSON. Die WG-Infos stehen im Klartext darin, auch ein Passwort. Beträge in Rappen.',
   'export.json_link': 'Alles als JSON laden',
   'export.col_id': 'Nr.',
   'export.col_date': 'Datum',
