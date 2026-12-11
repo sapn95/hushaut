@@ -5,7 +5,6 @@
 // sees it and where it goes. public/notes.js sends the save, and on a stale
 // version shows the stored text next to the person's own.
 import { t } from '../../i18n/index.mjs';
-import { MAX_NOTES } from '../../store/notes.mjs';
 import { appPage, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, formAttrs } from './parts.mjs';
 import { formatDate } from './dates.mjs';
@@ -22,12 +21,14 @@ export function notesPage({ member, language, version, nav, timeZone, notes, mem
     : `<p class="hint" id="notes-text">${esc(text('notes.empty'))}</p>`;
   const view = card({ title: text('notes.title'), body: `${shown}\n<p class="hint" id="notes-last">${esc(last)}</p>` });
   // `method="post"`: a submit before the script runs (or with no script) must not put the text into the address, where history and logs keep it. The route answers a POST with 404 and writes nothing.
+  // The textarea has no native maxlength (it counts UTF-16 units, the store counts characters; the store refuses too much). One newline follows the start tag, because the HTML parser drops the first one and a stored text may begin with one.
   const form = `<form id="notes-form" method="post" data-version="${notes.version}" novalidate${formAttrs(language)}
  data-msg-stale="${esc(text('notes.stale'))}" data-msg-saved="${esc(text('notes.saved'))}" data-msg-last="${esc(text('notes.last_meanwhile'))}" data-msg-empty="${esc(text('notes.empty'))}">
 ${bannerSlot()}
 <div class="field">
 <label for="body">${esc(text('notes.f_body'))}</label>
-<textarea id="body" name="body" rows="12" maxlength="${MAX_NOTES}" aria-describedby="body-hint body-error" spellcheck="true">${esc(notes.body)}</textarea>
+<textarea id="body" name="body" rows="12" aria-describedby="body-hint body-error" spellcheck="true">
+${esc(notes.body)}</textarea>
 <p class="hint" id="body-hint">${esc(text('notes.f_hint'))}</p>
 <p class="field-error" id="body-error" aria-live="polite" hidden></p>
 </div>

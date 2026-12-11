@@ -104,6 +104,21 @@ test('a rotation of one person, and one with nobody left in it, both have an ans
   assert.equal(db.get('SELECT COUNT(*) AS n FROM chore_week').n, 0);
 }, { people: 3 }));
 
+test('a repeated skip after the only holder left is the skip that is stored, not a refusal', () => withLedger(({ stores }) => {
+  make(stores, { members: [2] });
+  const skipped = mark(stores, 1, { week: W1, action: 'skip', version: 0 });
+  stores.members.setActive(2, { active: false, version: 1 }, ctxOf(1));
+  assert.equal(stores.chores.board(W1)[0].status, 'skipped');
+  assert.deepEqual(mark(stores, 1, { week: W1, action: 'skip', version: 1 }), skipped, 'the same answer as the first time');
+}, { people: 3 }));
+
+test('a chore that starts later shows the rotation it was given, not an empty one', () => withLedger(({ stores }) => {
+  const chore = make(stores, { members: [2, 1], start_week: W4 });
+  assert.deepEqual(chore.members, [2, 1]);
+  assert.deepEqual(stores.chores.get(chore.id, { now: NOW }).members, [2, 1]);
+  assert.equal(make(stores, { members: [3], start_week: W1 }).members[0], 3, 'a chore that is current still shows next week');
+}, { people: 3 }));
+
 test('ticking: anybody may tick, with who and when; the same tick again changes nothing; undo takes it back', () => withLedger(({ stores, db }) => {
   const { id } = make(stores);
   const later = on(2, '2026-12-02');

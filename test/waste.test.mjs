@@ -33,7 +33,7 @@ test('a window long after the first day is not walked from the start, and is sti
   const days = wasteDays(entry, '2099-12-01', '2099-12-31');
   assert.ok(days.length >= 1 && days.length <= 2);
   for (const day of days) assert.equal((Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8)) - Date.UTC(2000, 0, 4)) / 86_400_000 % 21, 0, day);
-  assert.deepEqual(wasteDays({ ...entry, every_weeks: 52 }, '2026-01-05', '2026-01-11'), wasteDays({ ...entry, every_weeks: 52 }, '2026-01-05', '2026-01-11'));
+  assert.deepEqual(wasteDays({ day: '2026-01-05', every_weeks: 52, until_day: null }, '2027-01-04', '2027-01-04'), ['2027-01-04'], '52 weeks are 364 days');
 });
 
 test('every kind has a name in both languages', () => {
