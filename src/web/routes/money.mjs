@@ -1,7 +1,7 @@
 // The money routes: the statement page, the settlement API, the export page
 // and the three downloads.
 //
-// - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved")
+// - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved", with `?closed=YYYY-MM` it adds that the payment moved to the open month)
 // - POST /api/settlements                 record one (201, or 200 for a repeat of the same client id)
 // - PUT  /api/settlements/:id             change one
 // - POST /api/settlements/:id/remove      delete one softly
@@ -37,8 +37,14 @@ const writer = ({ member, now }) => ({ by: member.id, now });
 /** The file name of a download: what it is and the day it was made, in the household's zone. */
 const fileName = (what, ext, { now, timeZone }) => `hushaut-${what}-${localDate(now, timeZone)}.${ext}`;
 
+/** The month after `?closed=`, or null: only a valid month before the open one is shown, anything else is ignored. */
+function closedMonth(query, stores) {
+  const month = query.get('closed') ?? '';
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month < stores.household.get().open_month ? month : null;
+}
+
 export const routes = [
-  { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1' })) },
+  { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1', closed: closedMonth(ctx.query, ctx.stores) })) },
   {
     method: 'POST',
     path: '/api/settlements',

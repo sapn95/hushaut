@@ -23,6 +23,8 @@ export default {
   'settle.copy_failed': 'Kopieren geht hier nicht. Schreibe den Betrag ab.',
   'settle.record': 'Ausgleich erfassen',
   'settle.record_hint': 'Ändert nur den Saldo. Die Ausgaben bleiben stehen.',
+  'settle.moved': '{month} ist abgeschlossen. Die Zahlung ist auf den {day} datiert.',
+  'settle.day_hint': 'Monate vor {month} sind abgeschlossen. Ein früheres Datum wird auf den {day} gebucht.',
   'settle.saved': 'Gespeichert.',
   'settle.few_members': 'Zum Ausgleichen braucht der Haushalt mindestens zwei Personen. Füge zuerst eine weitere Person hinzu.',
   'settle.few_members_action': 'Personen verwalten',

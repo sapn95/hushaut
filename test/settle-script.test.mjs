@@ -119,6 +119,18 @@ test('in a household the call and the way back carry its prefix', async () => {
   assert.deepEqual(page.assigned, ['/h/2/settle?saved=1']);
 });
 
+test('a payment stored on another day than the entered one goes to the statement with the entered month, and an equal day does not', async () => {
+  const moved = statementPage({ answer: () => ({ status: 201, json: async () => ({ id: 1, day: '2026-12-01' }) }) });
+  await click(moved.record);
+  moved.controls.day.value = '2026-11-20';
+  await moved.submitForm();
+  assert.deepEqual(moved.assigned, ['/settle?saved=1&closed=2026-11']);
+  const same = statementPage({ answer: () => ({ status: 201, json: async () => ({ id: 1, day: '2026-12-05' }) }) });
+  await click(same.record);
+  await same.submitForm();
+  assert.deepEqual(same.assigned, ['/settle?saved=1']);
+});
+
 test('the form always sends from, to, amount in whole Rappen, day and way, with a client id, and goes to the statement on 201', async () => {
   const page = statementPage({ answer: created });
   await click(page.record);

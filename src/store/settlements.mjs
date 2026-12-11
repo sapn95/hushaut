@@ -51,10 +51,10 @@ export function createSettlements(db, { householdId, timeZone }) {
 
   /**
    * True when a repeated request carries what the stored settlement holds. Only the fields are compared, never the rules.
-   * A day in a closed month was stored on the first day of a later month (see `create`), so an earlier day matches that.
+   * A day in a closed month was stored on the first day of a later month (see `create`), so a valid day in an earlier month matches that.
    */
   const sameBody = (stored, input) => ['from_member', 'to_member', 'amount', 'way'].every(field => input[field] === stored[field])
-    && (input.day === stored.day || (typeof input.day === 'string' && input.day < stored.day && stored.day.endsWith('-01')));
+    && (input.day === stored.day || (isDay(input.day) && stored.day.endsWith('-01') && input.day.slice(0, 7) < stored.day.slice(0, 7)));
 
   /**
    * Books a settlement: `{ client_id, from_member, to_member, amount, day,

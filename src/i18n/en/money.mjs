@@ -23,6 +23,8 @@ export default {
   'settle.copy_failed': 'Copying does not work here. Write the amount down.',
   'settle.record': 'Record settlement',
   'settle.record_hint': 'Only changes the balance. The expenses stay as they are.',
+  'settle.moved': '{month} is closed. The payment is dated {day}.',
+  'settle.day_hint': 'Months before {month} are closed. An earlier date is booked on {day}.',
   'settle.saved': 'Saved.',
   'settle.few_members': 'To settle up the household needs at least two people. Add another person first.',
   'settle.few_members_action': 'Manage people',

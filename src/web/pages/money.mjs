@@ -165,7 +165,7 @@ function settlementRow({ language, timeZone, members, s, base }) {
 }
 
 /** The dialog for a new or an edited settlement. Its script fills the fields; the markup holds the state texts. */
-function settleDialog({ language, today, people }) {
+function settleDialog({ language, timeZone, today, people, open }) {
   const text = key => t(language, key);
   const choices = [{ value: '', label: text('settle.choose') }, ...people.map(m => ({ value: m.id, label: m.name }))];
   const way = ['twint', 'bank', 'cash'].map(key => `<button type="button" aria-pressed="${key === 'twint'}"${attrs({ 'data-way': key })}>${esc(wayLabel(language, key))}</button>`).join('\n');
@@ -176,7 +176,7 @@ function settleDialog({ language, today, people }) {
 ${field({ id: 'from_member', label: text('settle.from'), options: choices })}
 ${field({ id: 'to_member', label: text('settle.to'), options: choices })}
 ${field({ id: 'amount', label: text('settle.amount'), extra: { inputmode: 'decimal', autocomplete: 'off', required: true, class: 'input-amount' } })}
-${field({ id: 'day', label: text('settle.day'), type: 'date', value: today, extra: { required: true } })}
+${field({ id: 'day', label: text('settle.day'), type: 'date', value: today, hint: t(language, 'settle.day_hint', { month: formatDate(dayDate(`${open}-15`), language, timeZone, 'month'), day: formatDate(dayDate(`${open}-01`), language, timeZone, 'row') }), extra: { required: true } })}
 <div class="field" role="group" aria-labelledby="way-label">
 <span class="field-label" id="way-label">${esc(text('settle.way'))}</span>
 <div class="segmented">
@@ -198,10 +198,11 @@ ${button({ label: text('settle.save'), type: 'submit' })}
  * The statement page. `query` may carry `undo=<id>`: after a delete the page
  * is loaded again with it and offers "Deleted. Undo" for that settlement, if
  * it is deleted, and `saved=1`: after a save the page says so. Reading
- * either changes nothing. With fewer than two active members there is nobody
+ * either changes nothing. `closed` is a month (`YYYY-MM`) before the open one, from `?closed=`: the
+ * payment entered for it was dated on the first open day, and the page says so. With fewer than two active members there is nobody
  * to settle with, so the page says that and offers no settlement.
  */
-export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false, base = '' }) {
+export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false, closed = null, base = '' }) {
   const text = key => t(language, key);
   if (stores.members.list().filter(m => m.active === 1).length < 2) {
     return appPage({
@@ -266,7 +267,8 @@ ${live.length
     ? `<ul class="settlements">\n${live.map(s => settlementRow({ language, timeZone, members, s, base })).join('\n')}\n</ul>`
     : empty({ title: text('settle.list_empty_title'), text: text('settle.list_empty') })}
 </section>`;
-  const body = `${saved ? `${banner({ kind: 'info', text: text('settle.saved') })}\n` : ''}<div class="page-grid" id="settle-root"${attrs({ 'data-msg-copied': text('settle.copied'), 'data-msg-copy-failed': text('settle.copy_failed') })}>
+  const moved = saved && closed ? `${banner({ kind: 'info', text: t(language, 'settle.moved', { month: formatDate(dayDate(`${closed}-15`), language, timeZone, 'month'), day: formatDate(dayDate(`${data.open}-01`), language, timeZone, 'row') }) })}\n` : '';
+  const body = `${saved ? `${banner({ kind: 'info', text: text('settle.saved') })}\n` : ''}${moved}<div class="page-grid" id="settle-root"${attrs({ 'data-msg-copied': text('settle.copied'), 'data-msg-copy-failed': text('settle.copy_failed') })}>
 <div class="col">
 ${statementReceipt({ language, viewer: member, timeZone, data })}
 </div>
@@ -277,7 +279,7 @@ ${closing}
 ${list}
 </div>
 </div>
-${settleDialog({ language, today, people })}`;
+${settleDialog({ language, timeZone, today, people, open: data.open })}`;
   return appPage({
     member,
     language,

@@ -84,7 +84,10 @@ async function save(version) {
   if (result.status === 200 || result.status === 201) {
     resetClientId(form);
     // The flag makes the page say "Saved", as ?undo= makes it offer the undo.
-    go('/settle?saved=1');
+    // A payment for a closed month is stored on the first open day: the page then says so.
+    const stored = result.data?.day;
+    const moved = !id && typeof stored === 'string' && stored !== body.day && /^\d{4}-\d{2}-\d{2}$/.test(body.day);
+    go(moved ? `/settle?saved=1&closed=${body.day.slice(0, 7)}` : '/settle?saved=1');
     return;
   }
   if (result.status === 409 && result.data?.field === 'version' && Number.isSafeInteger(result.data.current)) {

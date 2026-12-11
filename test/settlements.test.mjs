@@ -63,6 +63,17 @@ test('a repeat of a client id with another body is a conflict that says the entr
   assert.deepEqual(stores.settlements.get(1), first.settlement);
 }));
 
+test('a replay of a payment that was moved to the first open day matches only a valid day in an earlier month', () => withLedger(ctx => {
+  const { stores } = ctx;
+  const id = 'Example_late_client_01';
+  const first = stores.settlements.create(input({ client_id: id, day: '2026-11-30' }), ctx.ctx(2));
+  assert.equal(first.settlement.day, '2026-12-01');
+  for (const day of ['2026-11-30', '2026-11-01', '2020-01-01', '2026-12-01']) assert.equal(stores.settlements.create(input({ client_id: id, day }), ctx.ctx(2)).created, false, day);
+  for (const day of ['', '0', '-', '2026-02-30', '2026-12-5', '2026-12-02', '2026-11', null, undefined, 5]) {
+    refusal(() => stores.settlements.create(input({ client_id: id, day }), ctx.ctx(2)), ConflictError, 'error.booking.saved_before', 'client_id');
+  }
+}));
+
 test('every field is checked, with a key and a field of its own', () => withLedger(ctx => {
   const { stores, db } = ctx;
   const bad = (over, key, field) => refusal(() => pay(ctx, over), ValidationError, key, field);
