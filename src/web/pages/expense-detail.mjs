@@ -140,7 +140,7 @@ ${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expense
   }
   const notice = [
     saved ? banner({ kind: 'info', text: text('expenses.saved') }) : '',
-    deleted ? banner({ kind: 'info', text: text('expenses.deleted_notice') }) : locked ? banner({ kind: 'info', text: text('expenses.locked_notice') }) : '',
+    deleted ? banner({ kind: 'info', text: text('expenses.deleted_notice') }) : locked ? banner({ kind: 'info', text: text('expenses.locked_notice'), action: { href: `${base}/close`, label: text('close.card_action') } }) : '',
   ].filter(Boolean).join('\n');
 
   const left = `${notice}

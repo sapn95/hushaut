@@ -225,15 +225,15 @@ test('the statement receipt: the result, each person\'s lines, the settlements a
     const text = plain(body);
     assert.match(text, /Abrechnung seit Dez\. 2026/);
     assert.match(text, /Mara schuldet dir CHF 54\.20/);
-    assert.match(text, /Luca \(du\) Bezahlt 236\.30 Anteil minus 159\.22 Startsaldo plus 7\.12 Ausgleiche minus 30\.00/, 'Mara paid Luca, so Luca is owed 30.00 less');
-    assert.match(text, /Mara Bezahlt 82\.15 Anteil minus 159\.23 Startsaldo minus 7\.12 Ausgleiche plus 30\.00/);
+    assert.match(text, /Luca \(du\) Startsaldo plus 7\.12 Bezahlt 236\.30 Anteil minus 159\.22 Ausgleiche minus 30\.00/, 'Mara paid Luca, so Luca is owed 30.00 less');
+    assert.match(text, /Mara Startsaldo minus 7\.12 Bezahlt 82\.15 Anteil minus 159\.23 Ausgleiche plus 30\.00/);
     assert.equal(body.match(/Erfasste Ausgleiche/g).length, 1, 'the settlements are listed once, in their card');
     assert.match(text, /Erfasste Ausgleiche Mara an Luca CHF 30\.00 Sa 5\.12\. · TWINT Bearbeiten/);
     assert.match(text, /Saldo Luca \(du\) plus 54\.20 Mara minus 54\.20/);
     assert.ok(body.indexOf('Luca (du)') < body.indexOf('>Mara<'), 'the viewer comes first');
     const mara = plain((await asMara('/settle')).body);
     assert.match(mara, /Du schuldest Luca CHF 54\.20/);
-    assert.ok(mara.indexOf('Mara (du)') < mara.indexOf('Luca Bezahlt'), 'and for the other person, they come first');
+    assert.ok(mara.indexOf('Mara (du)') < mara.indexOf('Luca Startsaldo'), 'and for the other person, they come first');
   }));
 
 test('how to settle: the open transfer for each side, with "copy amount", and one main button that proposes it', () =>
@@ -358,7 +358,7 @@ test('the statement in English: head, lines and the sentence', () =>
     const text = plain((await asMara('/settle')).body);
     assert.match(text, /Statement since Dec 2026/);
     assert.match(text, /You owe Luca CHF 84\.20/);
-    assert.match(text, /Mara \(you\) Paid 82\.15 Share minus 159\.23 Start balance minus 7\.12 Settlements 0\.00/);
+    assert.match(text, /Mara \(you\) Start balance minus 7\.12 Paid 82\.15 Share minus 159\.23 Settlements 0\.00/);
     assert.match(text, /How to settle Luca is owed|How to settle You pay Luca CHF 84\.20/);
     assert.match(text, /No settlement yet/);
     assert.match(text, /Only changes the balance\. The expenses stay as they are\./);

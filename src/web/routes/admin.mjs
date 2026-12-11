@@ -17,13 +17,13 @@ const by = ({ member, now }) => ({ by: member.id, now });
 
 /**
  * The ids of everybody who appears in a booking, deleted ones included, or in
- * the start balance. The store refuses to remove them, so the page does not
+ * the carry (start balance or a close). The store refuses to remove them, so the page does not
  * offer it. The same rule as on the members page of 0.2, now in the one place
  * that offers removal.
  */
 function usedIds(stores) {
   const data = stores.exporter.data({ includeDeleted: true });
-  const used = new Set(data.start.balances.map(row => row.member));
+  const used = new Set(data.carry.map(row => row.member));
   for (const expense of data.expenses) {
     used.add(expense.paid_by);
     if (expense.created_by !== null) used.add(expense.created_by);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeShares } from '../public/lib/split.js';
-import { ConflictError, StaleError, ValidationError } from '../src/store/errors.mjs';
+import { ConflictError, LockedError, StaleError, ValidationError } from '../src/store/errors.mjs';
 import { clientId, ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
 
 /**
@@ -104,7 +104,7 @@ test('fifty-odd writes of all kinds end with a clean check and balances that add
   assert.ok(thrown(() => stores.expenses.update(coop.id, stale, ctxOf(1, at('05', '21')))) instanceof StaleError);
   assert.ok(thrown(() => stores.expenses.update(odd.id, { ...fieldsOf(odd), version: 2 }, ctxOf(1, at('05', '21')))) instanceof ConflictError);
   assert.ok(thrown(() => stores.expenses.create({ ...body, client_id: clientId(), amount: 0 }, ctxOf(1, at('05', '21')))) instanceof ValidationError);
-  assert.ok(thrown(() => stores.expenses.create({ ...body, client_id: clientId(), day: '2026-11-30' }, ctxOf(1, at('05', '21')))) instanceof ValidationError);
+  assert.ok(thrown(() => stores.expenses.create({ ...body, client_id: clientId(), day: '2026-11-30' }, ctxOf(1, at('05', '21')))) instanceof LockedError);
   assert.ok(thrown(() => stores.members.remove(2, ctxOf(1, at('05', '21')))) instanceof ConflictError);
   assert.equal(ops(), before);
 

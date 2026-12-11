@@ -40,7 +40,7 @@ test('a database filled at version 1 (0.1.1) comes through migrations 2 and 3 un
   version1(dir).close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.deepEqual(db.all('SELECT id, household_id, name, short, active, role FROM member ORDER BY id'), [
       { id: 1, household_id: 1, name: 'Luca', short: 'LU', active: 1, role: 'admin' },
       { id: 2, household_id: 1, name: 'Mara', short: 'MA', active: 0, role: 'member' },
@@ -115,7 +115,7 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1, 'the keys are on again');
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     assert.deepEqual(db.all('SELECT id, name, start_month, open_month, created_at FROM household'), [
@@ -231,7 +231,7 @@ test('running the program again on a migrated database changes nothing', () => w
   openDatabase(dir).close();
   const again = openDatabase(dir);
   try {
-    assert.equal(again.version(), 9);
+    assert.equal(again.version(), 10);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM member').n, 3);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM expense').n, 2);
   } finally {
@@ -474,6 +474,36 @@ test('the day triggers: a booking before the open month cannot be inserted, edit
   }
 }));
 
+test('migration 10: the shares of a closed expense and the carry of a closed month are locked, and the month close can do its own writes, directly in SQL', () => withDir(dir => {
+  const db = ledger(dir);
+  try {
+    const first = expenseRow(db, { day: '2026-11-05' }).lastInsertRowid;
+    db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, 1, 2290), (?, 2, 2290)', first, first);
+    db.run("INSERT INTO carry (household_id, month, member_id, amount, source) VALUES (1, '2026-11', 1, 5, 'start')");
+    // The open month: shares and carry rows are still free to change.
+    assert.equal(db.run('UPDATE share SET amount = 2291 WHERE expense_id = ? AND member_id = 1', first).changes, 1);
+    // The month closes: the carry of the next month is written while it is still ahead of the open one, then the month moves.
+    db.run("INSERT INTO carry (household_id, month, member_id, amount, source) VALUES (1, '2026-12', 1, 7, 'close')");
+    db.run("UPDATE household SET open_month = '2026-12'");
+    assert.match(thrown(() => db.run('DELETE FROM share WHERE expense_id = ?', first)).message, /before the open month/, 'a share is removed');
+    assert.match(thrown(() => db.run('UPDATE share SET amount = 1 WHERE expense_id = ?', first)).message, /before the open month/, 'a share is changed');
+    assert.match(thrown(() => db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, 1, 1)', first)).message, /before the open month/, 'a share is added');
+    assert.match(thrown(() => db.run("UPDATE carry SET amount = 6 WHERE month = '2026-11'")).message, /before the open month/, 'a carry is changed');
+    assert.match(thrown(() => db.run("DELETE FROM carry WHERE month = '2026-11'")).message, /before the open month/, 'a carry is removed');
+    assert.match(thrown(() => db.run("INSERT INTO carry (household_id, month, member_id, amount, source) VALUES (1, '2026-10', 2, 0, 'close')")).message, /before the open month/, 'a carry is added');
+    assert.match(thrown(() => db.run("UPDATE carry SET month = '2026-12' WHERE month = '2026-11'")).message, /before the open month/, 'a carry moves out of a closed month');
+    // The carry of the open month can be taken away again, which is what a reopen does, and the shares of an open expense are free.
+    const open = expenseRow(db, { day: '2026-12-02' }).lastInsertRowid;
+    db.run('INSERT INTO share (expense_id, member_id, amount) VALUES (?, 1, 3)', open);
+    assert.equal(db.run('DELETE FROM share WHERE expense_id = ?', open).changes, 1);
+    assert.equal(db.run("DELETE FROM carry WHERE month = '2026-12' AND source = 'close'").changes, 1);
+    db.run("UPDATE household SET open_month = '2026-11'");
+    assert.equal(db.run('DELETE FROM share WHERE expense_id = ?', first).changes, 2, 'reopened, the shares of November are free again');
+  } finally {
+    db.close();
+  }
+}));
+
 test('a settlement client id is unique per author too, and a NULL author is never a repeat', () => withDir(dir => {
   const db = ledger(dir);
   try {
@@ -526,7 +556,7 @@ test('a 0.3.0 database (version 3) upgrades to the calendar and keeps every row'
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(MIGRATIONS[3].rebuild, undefined, 'the calendar tables are new, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -576,7 +606,7 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(MIGRATIONS[4].rebuild, undefined, 'only columns and tables are added, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -605,7 +635,7 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 }));
 
 test('migration 5 holds the columns, tables, triggers and indexes that are listed, and the versions count up without a gap', () => withDir(dir => {
-  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   const db = openDatabase(dir);
   try {
     const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND (name GLOB '*repeat*' OR name GLOB '*stay*' OR name GLOB '*period*') ORDER BY name", type).map(r => r.name);
@@ -678,7 +708,7 @@ test('a 0.5.0 database (version 5) upgrades to rent paid ahead, the weekend rule
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(MIGRATIONS[5].rebuild, undefined, 'only columns and a table are added, so no table is rebuilt');
     // Every old column keeps its value; the two new ones of an old entry say what 0.5.0 did.
     const added = new Set(['period_of', 'weekend', 'signin_picture']);
@@ -759,7 +789,7 @@ test('a 0.6.0 database (version 6) upgrades to budgets and the sign-in picture, 
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(MIGRATIONS[6].rebuild, undefined, 'only a column and two tables are added, so no table is rebuilt');
     for (const table of tables) {
       const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'signin_picture')));
@@ -807,7 +837,7 @@ test('a 0.8.0 database (version 7) upgrades to categories and left-out days, and
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 9);
+    assert.equal(db.version(), 10);
     assert.equal(MIGRATIONS[7].rebuild, undefined, 'a column and a table are added, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
     // Every old column of every event is what it was; the new one says "other".

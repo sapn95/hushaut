@@ -34,6 +34,8 @@ export function mapStoreError(err) {
       const key = err.key ?? LEGACY_CONFLICT[err.field];
       return KEY.test(key) && FIELD.test(err.field) ? { status: 409, key, field: err.field } : null;
     }
+    case 'LockedError':
+      return KEY.test(err.key) && FIELD.test(err.field) ? { status: 423, key: err.key, field: err.field } : null;
     case 'StaleError':
       return Number.isSafeInteger(err.current) && err.current >= 0 ? { status: 409, key: 'error.stale', field: 'version', current: err.current } : null;
     case 'NotFoundError':

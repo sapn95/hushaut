@@ -27,7 +27,7 @@ export default {
   'error.start.month': 'Choose a month in the form YYYY-MM, for example 2026-12.',
   'error.start.balances': 'Enter an amount for each person. The amounts must be whole Rappen.',
   'error.start.sum': 'The amounts must add up to 0: what some owe, the others are owed.',
-  'error.start.locked': 'A month has been closed already. The start month and the start balance can no longer be changed.',
+  'error.start.locked': 'A month has been closed already. To change the start month or the start balance, undo the close on the Month close page.',
   'error.start.future': 'The start month must not be after the current month.',
   'error.start.past': 'The start month must not be more than 24 months before the current month.',
   'error.start.after_booking': 'There are bookings before this month already. Choose the month of the first booking or an earlier one.',

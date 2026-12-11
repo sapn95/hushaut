@@ -454,10 +454,11 @@ test('a body that grows past the limit without a content-length ends the same wa
 /** Errors as the store will throw them, with the same class names and fields. Defined here, not imported: the web layer tells them apart by name. */
 class ValidationError extends Error { constructor(field, key) { super('Example_Secret_Purpose mara@example.com'); this.field = field; this.key = key; } }
 class ConflictError extends Error { constructor(field, key) { super('Example_Secret_Purpose mara@example.com'); this.field = field; if (key) this.key = key; } }
+class LockedError extends Error { constructor(field, key) { super('Example_Secret_Purpose mara@example.com'); this.field = field; this.key = key; } }
 class StaleError extends Error { constructor(current) { super('Example_Secret_Purpose mara@example.com'); this.current = current; } }
 class NotFoundError extends Error {}
 
-test('store errors become the answers of the plan: 400 and 409 with the field, 409 with the stored version, 404', () => {
+test('store errors become the answers of the plan: 400 and 409 with the field, 423 for a closed month, 409 with the stored version, 404', () => {
   const thrower = (method, path, make) => ({ method, path, handler: () => { throw make(); } });
   const routes = [
     thrower('POST', '/api/validation', () => new ValidationError('name', 'error.name')),
@@ -465,6 +466,7 @@ test('store errors become the answers of the plan: 400 and 409 with the field, 4
     thrower('POST', '/api/conflict', () => new ConflictError('short', 'error.short_taken')),
     thrower('POST', '/api/conflict-old-short', () => new ConflictError('short')),
     thrower('POST', '/api/conflict-old-email', () => new ConflictError('email')),
+    thrower('POST', '/api/locked', () => new LockedError('day', 'error.day.closed')),
     thrower('PUT', '/api/stale/:id', () => new StaleError(7)),
     thrower('PUT', '/api/missing/:id', () => new NotFoundError()),
     thrower('GET', '/missing-page/:id', () => new NotFoundError()),
@@ -481,6 +483,9 @@ test('store errors become the answers of the plan: 400 and 409 with the field, 4
     assert.deepEqual(JSON.parse(conflict.body), { error: de['error.short_taken'], field: 'short' });
     assert.deepEqual(JSON.parse((await send('/api/conflict-old-short')).body), { error: de['error.short_taken'], field: 'short' }, 'the 0.1.1 error has a field and no key');
     assert.deepEqual(JSON.parse((await send('/api/conflict-old-email')).body), { error: de['error.member_exists'], field: 'email' });
+    const locked = await send('/api/locked');
+    assert.equal(locked.status, 423);
+    assert.deepEqual(JSON.parse(locked.body), { error: de['error.day.closed'], field: 'day' });
     const stale = await send('/api/stale/3', 'PUT');
     assert.equal(stale.status, 409);
     assert.deepEqual(JSON.parse(stale.body), { error: de['error.stale'], field: 'version', current: 7 });
@@ -490,7 +495,7 @@ test('store errors become the answers of the plan: 400 and 409 with the field, 4
     const page404 = await call('/missing-page/3');
     assert.equal(page404.status, 404);
     assert.match(page404.body, /data-error="not_found"/, 'on a page route a missing row is the 404 page');
-    for (const res of [validation, conflict, stale, missing, page404]) assertHeaders(res, 'store error');
+    for (const res of [validation, conflict, locked, stale, missing, page404]) assertHeaders(res, 'store error');
     assert.deepEqual(lines, [], 'these are answers, not failures: nothing in the log');
     for (const res of [validation, conflict, stale, missing]) assert.ok(!res.body.includes('Example_Secret_Purpose'), 'the message is never sent');
   }, { routes });

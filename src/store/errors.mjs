@@ -30,6 +30,20 @@ export class ConflictError extends Error {
   }
 }
 
+/**
+ * The booking is in a month that has been closed. It is not a typing mistake
+ * (400) and not a stale page (409): nothing the caller can change about the
+ * request makes it work. The web layer answers 423.
+ */
+export class LockedError extends Error {
+  constructor(field, key) {
+    if (!key) throw new TypeError(`LockedError(${field}) needs an i18n key`);
+    super(`${field} is in a closed month`);
+    this.field = field;
+    this.key = key;
+  }
+}
+
 /** The version the caller edited is not the stored one any more. 409 with `current`. */
 export class StaleError extends Error {
   constructor(current) {
@@ -147,6 +161,12 @@ export const ERROR_KEYS = [...new Set([
   'error.start.future',
   'error.start.past',
   'error.start.after_booking',
+  // month close
+  'error.close.month',
+  'error.close.stale',
+  'error.close.not_ended',
+  'error.reopen.nothing',
+  'error.reopen.booked',
   // repeating entries
   'error.repeat.kind',
   'error.repeat.ended',

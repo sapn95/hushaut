@@ -80,5 +80,5 @@ export default {
   'error.settlement.same_member': 'Wer bezahlt und wer das Geld bekommt, müssen zwei verschiedene Personen sein.',
   'error.settlement.deleted': 'Dieser Ausgleich ist gelöscht. Stelle ihn zuerst wieder her.',
   'error.settlement.not_deleted': 'Dieser Ausgleich ist nicht gelöscht.',
-  'error.settlement.locked': 'Dieser Ausgleich liegt in einem abgeschlossenen Monat und lässt sich nicht mehr ändern.',
+  'error.settlement.locked': 'Dieser Ausgleich liegt in einem abgeschlossenen Monat. Um ihn zu ändern, mach den Abschluss auf der Seite Monatsabschluss rückgängig. Das geht, solange seither nichts gebucht wurde.',
 };

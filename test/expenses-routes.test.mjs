@@ -58,7 +58,7 @@ test('POST /api/expenses books an expense (201 with the row), and the same clien
     assert.deepEqual(stores.ledger.check(), []);
   }));
 
-test('every refusal of the store is a 400 or 409 with the text of the right field, in the language of the person', () =>
+test('every refusal of the store is a 400 with the text of the right field, in the language of the person', () =>
   withHome(async ({ call, members }) => {
     people(members, ['de', 'en']);
     const cases = [
@@ -69,7 +69,6 @@ test('every refusal of the store is a 400 or 409 with the text of the right fiel
       [{ purpose: 'x'.repeat(81) }, 'purpose', 'error.expense.purpose'],
       [{ day: '2026-02-30' }, 'day', 'error.day.invalid'],
       [{ day: '2026-12-07' }, 'day', 'error.day.future'],
-      [{ day: '2026-11-30' }, 'day', 'error.day.closed'],
       [{ category: '' }, 'category', 'error.expense.category'],
       [{ category: 'holiday' }, 'category', 'error.expense.category'],
       [{ paid_by: 9 }, 'paid_by', 'error.expense.paid_by'],
@@ -88,6 +87,10 @@ test('every refusal of the store is a 400 or 409 with the text of the right fiel
       assert.equal(res.status, 400, key);
       assert.deepEqual(data(res), { error: de[key], field }, key);
     }
+    // A day in a month that has been closed is not a typing mistake: 423.
+    const closed = await post(call, '/api/expenses', booking({ day: '2026-11-30' }));
+    assert.equal(closed.status, 423);
+    assert.deepEqual(data(closed), { error: de['error.day.closed'], field: 'day' });
     // The person who signed in with English gets English.
     const english = await post(call, '/api/expenses', booking({ amount: 0 }), MARA_JWT());
     assert.deepEqual(data(english), { error: en['error.expense.amount'], field: 'amount' });
@@ -156,7 +159,7 @@ test('a booking in a closed month cannot be changed, deleted or restored, and it
     const made = data(await post(call, '/api/expenses', booking()));
     const gone = data(await post(call, '/api/expenses', booking()));
     const removed = data(await post(call, `/api/expenses/${gone.id}/remove`, { version: 1 }));
-    // Month close comes later; the lock is already in the store, so move it here.
+    // Move the open month by hand: the close itself is tested in close-routes.test.mjs.
     db.run("UPDATE household SET open_month = '2027-01' WHERE id = 1");
     for (const [method, path, body] of [
       ['PUT', `/api/expenses/${made.id}`, { ...booking(), version: 1 }],
@@ -164,7 +167,7 @@ test('a booking in a closed month cannot be changed, deleted or restored, and it
       ['POST', `/api/expenses/${gone.id}/restore`, { version: removed.version }],
     ]) {
       const res = await call(path, { method, body });
-      assert.equal(res.status, 409, path);
+      assert.equal(res.status, 423, path);
       assert.deepEqual(data(res), { error: de['error.expense.locked'], field: 'day' });
     }
     const page = await call(`/expenses/${gone.id}`);

@@ -45,7 +45,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - A household owns every row. Stores are bound: `stores.forHousehold(id)`
   returns `members`, `household`, `expenses`, `settlements`, `events`,
-  `list`, `feeds` (a member's own link), `repeating`, `ledger` and `exporter` for that one household, and a handler reaches them through
+  `list`, `feeds` (a member's own link), `repeating`, `ledger`, `close` and `exporter` for that one household, and a handler reaches them through
   `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
   household), and `stores.feeds.lookup(token)`, which has no household because
   the request that calls it carries only the token. A new table gets `household_id`, a trigger that refuses a
@@ -74,8 +74,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Handlers return `page()`, `json()`, `redirect()` or `download()` from
   `src/web/answers.mjs`. Only the dispatcher in `src/web/server.mjs` writes
   to the socket. A GET changes nothing.
-- A store error (`src/store/errors.mjs`) becomes 400, 404 or 409 in the
-  dispatcher. A new error key goes into `ERROR_KEYS` and gets a text in both
+- A store error (`src/store/errors.mjs`) becomes 400, 404, 409 or 423 in the
+  dispatcher (`LockedError`, a booking in a closed month, is the 423). A new error key goes into `ERROR_KEYS` and gets a text in both
   languages: the refusals of one feature with that feature's texts, the
   shared ones in `store-errors.mjs`.
 - Period arithmetic lives in `public/lib/period.js` (days, stays, the
@@ -113,6 +113,50 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `public/lib/split.js`. Both run in the browser and on the server.
 - The balance is never stored. `src/store/ledger.mjs` works it out from the
   rows.
+- The month close (`src/store/close.mjs`, `forHousehold(id).close`, page
+  `/close`, API `POST /api/close` and `POST /api/reopen`, texts in
+  `i18n/*/close.mjs`). Closing writes, in one transaction, the balance of every
+  member at the end of the open month as the carry of the next one (source
+  `close`, one row per member with a balance, the sum is 0) and moves `open_month` on by one.
+  The balance at the end of a month is `ledger.balances({ before })` with the
+  first day of the next month: rows dated later (a booking may be dated
+  tomorrow) are not in it, and a balance that counted them would carry them
+  twice. Only the open month can be closed and only when today (the household's
+  zone, `todayIn`) is past its last day. The month the page showed is the
+  version: both writes take `{ month }`, and any other month than the open one
+  is a 409 (`error.close.stale`, field `version`), so a repeat writes nothing.
+  The route books what is due (`bookDue`) before it closes. A reopen needs a
+  closed month (`open_month > start_month`), deletes the `close` carry of the
+  open month and moves back, and is refused (`error.reopen.booked`) while any
+  live booking of a person, one without `repeating_id`, is dated in the open
+  month or after: system bookings and deleted rows do not count. The balance is
+  one number before a close, after it and after a reopen. `test/close.test.mjs`
+  proves it over periods, a fixed split, repeating entries and settlements,
+  from the ledger, the statement, the settle-up, the export and the year view.
+  A new place that shows a balance or a carry must be added to `everything()`
+  in that test.
+- A booking in a closed month is a `LockedError` (423, field `day`): a new or
+  moved day (`checkDay`, `error.day.closed`) and every write on a stored row
+  (`guardStored`, `error.expense.locked`, `error.settlement.locked`). The one
+  exception is a new settlement (`settlements.create`): a payment entered after
+  its month was closed is dated on the first open day, as the plan says, because
+  it happened and the balance has to show it. Moving a settlement into a closed
+  month is still refused. It is not
+  a 400 or a 409, because nothing the caller can change makes it work. SQL says
+  the same behind it: the day triggers of migration 2, and since migration 10
+  the shares of such an expense and the carry rows of a month before the open
+  one. A write that needs a carry row for a month before the open month moves
+  the month first (`setStart`) or writes the row for the month after it
+  (`close`).
+- A repeating booking whose due day lies before the open month is booked on the
+  first open day, for an expense as for a settlement (the rule
+  of a settlement entered late; the plan is silent on an expense, and a dropped
+  expense is money nobody is owed). The bound is the day the entry was made, the
+  start month or its `skip_before`, whichever is latest, so a due day from
+  before the entry existed or before the books began is never booked. Changing
+  the schedule of an entry sets `skip_before` to the open month: the new
+  schedule counts from there. The key stays the nominal `due_day`, and `bookingPeriod` still takes
+  the nominal month. `bookFrom()` in `src/store/repeating.mjs` is the one place.
 - The navigation (`src/web/nav.mjs`) and the links on the More page show an
   item only when the route table has its path. `test/links.test.mjs` follows
   every link.
@@ -403,8 +447,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `bin/hushaut.mjs` | The command. `web` starts both servers. |
 | `src/config.mjs` | Environment to a frozen config, or `ConfigError`. |
 | `src/web/` | Dispatcher (`server.mjs`), route table, Access check (`auth.mjs`), static files, internal server |
-| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view and `list` the shopping list. `choice.mjs` picks the household for a path without one |
-| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, the shopping list (`list.mjs`), feeds, ledger, export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
+| `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view, `list` the shopping list and `close` the month close. `choice.mjs` picks the household for a path without one |
+| `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, the shopping list (`list.mjs`), feeds, ledger, the month close (`close.mjs`), export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
@@ -512,6 +556,15 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - `test/links.test.mjs` needs a repeating entry in its data, or it cannot
   reach `/repeating/:id` and fails on a page that no link leads to.
 - The More page has two cards of links: planning (`PLANNING` in
-  `src/web/pages/more.mjs`, the repeating entries and the year view) and the
+  `src/web/pages/more.mjs`, the repeating entries, the year view, the budgets,
+  the list and the month close) and the
   settings. Both show a link only when the route table has its path. The
   navigation bar did not get a seventh place.
+- The statement's carry line is the first line of each person. Its label comes
+  from `household.carry().source`: `settle.start_balance` in the first month,
+  `settle.carry_close` ("Carried over from {month}") after a close. Reading the
+  start rows alone (`household.start()`) shows nothing after a close.
+- `test/i18n.test.mjs` lists the key prefixes it looks for: `close` is one.
+- The export holds `carry` (every row) and `household.open_month`. The member
+  page of the administration reads `carry` to decide who can be removed,
+  because a carry row, even one of 0, refers to a member.

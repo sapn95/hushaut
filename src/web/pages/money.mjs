@@ -5,6 +5,7 @@
 //
 // Every amount is whole Rappen and is printed through public/lib/money.js.
 import { formatAmount } from '../../../public/lib/money.js';
+import { addMonths } from '../../../public/lib/period.js';
 import { t } from '../../i18n/index.mjs';
 import { localDate } from '../../cal/zone.mjs';
 import { appPage, esc } from './layout.mjs';
@@ -80,10 +81,12 @@ export function statementData(stores) {
     rows.get(s.from_member).sent += s.amount;
     rows.get(s.to_member).received += s.amount;
   }
-  for (const { member, amount: carry } of stores.household.start().balances) rows.get(member).carry = carry;
+  // The carry of the open month: the start balance in the first month, the balances at the end of the month before after a close.
+  const carried = stores.household.carry();
+  for (const { member, amount: carry } of carried.balances) rows.get(member).carry = carry;
   const balances = stores.ledger.balances();
   for (const { member, balance } of balances) rows.get(member).balance = balance;
-  return { open, members, rows: [...rows.values()], balances, settlements };
+  return { open, carrySource: carried.source, members, rows: [...rows.values()], balances, settlements };
 }
 
 /**
@@ -92,7 +95,7 @@ export function statementData(stores) {
  * edit and delete lists them, once.
  */
 function statementReceipt({ language, viewer, timeZone, data }) {
-  const { members, rows, balances, open } = data;
+  const { members, rows, balances, open, carrySource } = data;
   const text = key => t(language, key);
   // Everybody who is active, and anybody with a figure of their own: a person who moved out still owes or is owed.
   const shown = rows
@@ -102,10 +105,12 @@ function statementReceipt({ language, viewer, timeZone, data }) {
     const who = members.find(m => m.id === row.member).name;
     return row.member === viewer.id ? t(language, 'settle.member_you', { name: who }) : who;
   };
+  // The first line of the statement says where the carry comes from: the start balance, or the month that was closed.
+  const carryLabel = carrySource === 'close' ? t(language, 'settle.carry_close', { month: formatDate(dayDate(`${addMonths(open, -1)}-15`), language, timeZone, 'month') }) : text('settle.start_balance');
   const blocks = shown.map(row => `<p class="eyebrow">${esc(label(row))}</p>
+${leader({ label: carryLabel, valueHtml: amountHtml(row.carry, language) })}
 ${leader({ label: text('settle.paid'), valueHtml: amountHtml(row.paid, language, { signed: false }) })}
 ${leader({ label: text('settle.share'), valueHtml: amountHtml(-row.share, language) })}
-${leader({ label: text('settle.start_balance'), valueHtml: amountHtml(row.carry, language) })}
 ${leader({ label: text('settle.settlements'), valueHtml: amountHtml(row.sent - row.received, language) })}`).join(`\n${rule()}\n`);
   const result = shown.map(row => leader({
     label: label(row),
@@ -242,6 +247,13 @@ ${button({ label: text('repeating.settle_action'), kind: 'secondary', href: `${b
 ${button({ label: text('repeating.all'), kind: 'quiet', href: `${base}/repeating` })}
 </div>`,
   });
+  const closing = card({
+    title: text('close.title'),
+    body: `<p>${esc(t(language, 'close.card_text', { month: formatDate(dayDate(`${data.open}-15`), language, timeZone, 'month') }))}</p>
+<div class="btn-row">
+${button({ label: text('close.card_action'), kind: 'secondary', href: `${base}/close` })}
+</div>`,
+  });
   const undoBanner = undo
     ? `<div class="undo" id="undo"${attrs({ 'data-id': undo.id, 'data-version': undo.version })}>${banner({ kind: 'undo', text: text('settle.deleted'), action: { label: text('settle.undo'), id: 'undo-restore' } })}</div>`
     : '';
@@ -261,6 +273,7 @@ ${statementReceipt({ language, viewer: member, timeZone, data })}
 <div class="col">
 ${how}
 ${standing}
+${closing}
 ${list}
 </div>
 </div>

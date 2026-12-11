@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ConflictError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
+import { ConflictError, LockedError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
 import { WAYS } from '../src/store/settlements.mjs';
 import { MAX_AMOUNT } from '../public/lib/money.js';
 import { NOW, clientId, ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
@@ -83,10 +83,10 @@ test('every field is checked, with a key and a field of its own', () => withLedg
   refusal(() => stores.settlements.create(undefined, ctx.ctx()), ValidationError, 'error.booking.client_id');
 }));
 
-test('day: the same rules as an expense, at their edges', () => withLedger(ctx => {
+test('day: the same rules as an expense, at their edges, except that a day before the open month is moved to its first day', () => withLedger(ctx => {
   // 5 December 2026 in Zurich, December open.
   for (const day of ['2026-12-01', '2026-12-05', '2026-12-06']) assert.equal(pay(ctx, { day }).settlement.day, day);
-  refusal(() => pay(ctx, { day: '2026-11-30' }), ValidationError, 'error.day.closed', 'day');
+  assert.equal(pay(ctx, { day: '2026-11-30' }).settlement.day, '2026-12-01');
   refusal(() => pay(ctx, { day: '2026-12-07' }), ValidationError, 'error.day.future', 'day');
   for (const day of ['2026-02-30', '2026-12-5', 'x', null, undefined]) refusal(() => pay(ctx, { day }), ValidationError, 'error.day.invalid', 'day');
 }));
@@ -165,9 +165,9 @@ test('a settlement in a closed month cannot be edited, deleted or restored, and 
   const dead = pay(ctx, { day: '2026-11-21' }).settlement;
   stores.settlements.remove(dead.id, { version: 1 }, ctx.ctx());
   db.run("UPDATE household SET open_month = '2026-12'");
-  refusal(() => stores.settlements.update(old.id, input({ day: '2026-12-02', version: 1 }), ctx.ctx()), ConflictError, 'error.settlement.locked', 'day');
-  refusal(() => stores.settlements.remove(old.id, { version: 1 }, ctx.ctx()), ConflictError, 'error.settlement.locked');
-  refusal(() => stores.settlements.restore(dead.id, { version: 2 }, ctx.ctx()), ConflictError, 'error.settlement.locked');
+  refusal(() => stores.settlements.update(old.id, input({ day: '2026-12-02', version: 1 }), ctx.ctx()), LockedError, 'error.settlement.locked', 'day');
+  refusal(() => stores.settlements.remove(old.id, { version: 1 }, ctx.ctx()), LockedError, 'error.settlement.locked');
+  refusal(() => stores.settlements.restore(dead.id, { version: 2 }, ctx.ctx()), LockedError, 'error.settlement.locked');
   assert.match(thrown(() => db.run("UPDATE settlement SET deleted_at = 't' WHERE id = ?", old.id)).message, /before the open month/);
   assert.match(thrown(() => db.run("INSERT INTO settlement (from_member, to_member, amount, day, way, created_at) VALUES (2, 1, 5, '2026-11-30', 'cash', 't')")).message, /before the open month/);
 }));

@@ -332,5 +332,5 @@ test('the More page links to the budgets, in the planning card', () => withHome(
   people(members);
   const html = (await call('/more')).body;
   assert.match(html, /<a class="menu-row" href="\/h\/1\/budgets"><span class="menu-label">Budgets<\/span>/);
-  assert.deepEqual([...html.matchAll(/class="menu-row" href="([^"]*)"/g)].map(m => m[1]).slice(0, 5), ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/more/profile'], 'in the planning card, after the year view');
+  assert.deepEqual([...html.matchAll(/class="menu-row" href="([^"]*)"/g)].map(m => m[1]).slice(0, 5), ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/close'], 'in the planning card, after the year view');
 }));

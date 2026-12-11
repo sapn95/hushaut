@@ -1,7 +1,8 @@
 // Who owes whom. Read only, and a calculation every time: nothing here is
 // stored, so no edit, delete or restore can leave a balance behind that
-// disagrees with the rows. Only the carry of a closed month will ever be
-// stored (from 0.5.0), and that month is locked.
+// disagrees with the rows. What is stored is the carry of the open month: the
+// start balance, or after a close the balances at the end of the month before
+// (src/store/close.mjs).
 import { buildYear } from '../../public/lib/repeat.js';
 import { computeShares, spreadShares } from '../../public/lib/split.js';
 import { ValidationError } from './errors.mjs';
@@ -16,17 +17,21 @@ export function createLedger(db, { householdId, timeZone }) {
    *           + settlements paid - settlements received
    *
    * over live rows with a day on or after the first day of the open month.
+   * With `before` (a day) only the rows dated before it count: the balance as
+   * it stands at the end of a month, which is what a close carries over.
    */
-  function balances() {
+  function balances({ before } = {}) {
     const { open_month: open } = requireHousehold(db, householdId);
     const from = `${open}-01`;
+    // Without a bound every day counts: a text that sorts after any real day.
+    const until = before ?? '9999-99-99';
     const sums = (sql, ...params) => new Map(db.all(sql, householdId, ...params).map(row => [row.member, row.amount]));
     const carry = sums('SELECT member_id AS member, amount FROM carry WHERE household_id = ? AND month = ?', open);
-    const paid = sums('SELECT paid_by AS member, SUM(amount) AS amount FROM expense WHERE household_id = ? AND deleted_at IS NULL AND day >= ? GROUP BY paid_by', from);
+    const paid = sums('SELECT paid_by AS member, SUM(amount) AS amount FROM expense WHERE household_id = ? AND deleted_at IS NULL AND day >= ? AND day < ? GROUP BY paid_by', from, until);
     const shares = sums(`SELECT s.member_id AS member, SUM(s.amount) AS amount FROM share s JOIN expense e ON e.id = s.expense_id
-                          WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.day >= ? GROUP BY s.member_id`, from);
-    const sent = sums('SELECT from_member AS member, SUM(amount) AS amount FROM settlement WHERE household_id = ? AND deleted_at IS NULL AND day >= ? GROUP BY from_member', from);
-    const received = sums('SELECT to_member AS member, SUM(amount) AS amount FROM settlement WHERE household_id = ? AND deleted_at IS NULL AND day >= ? GROUP BY to_member', from);
+                          WHERE e.household_id = ? AND e.deleted_at IS NULL AND e.day >= ? AND e.day < ? GROUP BY s.member_id`, from, until);
+    const sent = sums('SELECT from_member AS member, SUM(amount) AS amount FROM settlement WHERE household_id = ? AND deleted_at IS NULL AND day >= ? AND day < ? GROUP BY from_member', from, until);
+    const received = sums('SELECT to_member AS member, SUM(amount) AS amount FROM settlement WHERE household_id = ? AND deleted_at IS NULL AND day >= ? AND day < ? GROUP BY to_member', from, until);
     const get = (map, id) => map.get(id) ?? 0;
     return db.all('SELECT id FROM member WHERE household_id = ? ORDER BY id', householdId).map(({ id }) => ({
       member: id,
@@ -216,6 +221,8 @@ export function createLedger(db, { householdId, timeZone }) {
       if (!unbalanced.has(row.id) && (!want.ok || JSON.stringify(want.shares) !== JSON.stringify(plain))) problems.push({ problem: 'shares_differ_from_split', id: row.id });
     }
     if (db.get("SELECT 1 AS found FROM carry WHERE household_id = ? AND source = 'start' GROUP BY month HAVING SUM(amount) <> 0", householdId)) problems.push({ problem: 'start_sum', id: null });
+    // What a close carries over is the balances of the closed month, which add up to zero.
+    if (db.get("SELECT 1 AS found FROM carry WHERE household_id = ? AND source = 'close' GROUP BY month HAVING SUM(amount) <> 0", householdId)) problems.push({ problem: 'close_sum', id: null });
     if (balances().reduce((sum, row) => sum + row.balance, 0) !== 0) problems.push({ problem: 'balance_sum', id: null });
     return problems;
   }

@@ -11,6 +11,7 @@ import { createAccess } from './access.mjs';
 import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
 import { createBudgets } from './budgets.mjs';
+import { createClose } from './close.mjs';
 import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
 import { createFeedLookup, createFeeds } from './feeds.mjs';
@@ -56,6 +57,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       settlements: createSettlements(db, { householdId: id, timeZone }),
       repeating: createRepeating(db, { householdId: id, timeZone }),
       ledger,
+      close: createClose(db, { householdId: id, timeZone, ledger }),
       budgets: createBudgets(db, { householdId: id, timeZone, ledger }),
       events: createEvents(db, { householdId: id }),
       list: createList(db, { householdId: id }),

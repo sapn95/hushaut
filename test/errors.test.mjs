@@ -2,20 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ERROR_KEYS, ConflictError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
+import { ERROR_KEYS, ConflictError, LockedError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 
-test('the four errors carry what the web layer answers with', () => {
+test('the five errors carry what the web layer answers with', () => {
   const validation = new ValidationError('amount', 'error.expense.amount');
   assert.deepEqual([validation.field, validation.key, validation instanceof Error], ['amount', 'error.expense.amount', true]);
   const conflict = new ConflictError('member', 'error.member.has_bookings');
   assert.deepEqual([conflict.field, conflict.key], ['member', 'error.member.has_bookings']);
+  const locked = new LockedError('day', 'error.day.closed');
+  assert.deepEqual([locked.field, locked.key, locked instanceof Error], ['day', 'error.day.closed', true]);
+  assert.throws(() => new LockedError('day'), TypeError);
   const stale = new StaleError(7);
   assert.deepEqual([stale.field, stale.key, stale.current], ['version', 'error.version.stale', 7]);
   assert.ok(new NotFoundError() instanceof Error);
   // Messages say what, never the value: a message can end up in a log.
-  for (const err of [validation, conflict, stale, new NotFoundError()]) assert.doesNotMatch(err.message, /Example|@/);
+  for (const err of [validation, conflict, locked, stale, new NotFoundError()]) assert.doesNotMatch(err.message, /Example|@/);
 });
 
 test('ERROR_KEYS is the list of keys the store and the shared modules write, no more and no fewer', () => {

@@ -24,7 +24,7 @@ export default {
 
   'start.title': 'Startsaldo',
   'start.month': 'Startmonat',
-  'start.month_hint': 'Ab diesem Monat führt hushaut die Buchungen. Sobald ein Monat abgeschlossen ist, lässt er sich nicht mehr ändern.',
+  'start.month_hint': 'Ab diesem Monat führt hushaut die Buchungen. Ein abgeschlossener Monat bleibt, wie er ist, bis der Abschluss rückgängig gemacht wird.',
   'start.intro_two': 'Wer schuldet wem, wenn ihr in hushaut startet? Bei 0 startet ihr quitt.',
   'start.intro_many': 'Gib pro Person einen Betrag ein. Ein Plus bedeutet: Die anderen schulden dieser Person Geld. Ein Minus bedeutet: Die Person schuldet den anderen Geld. Zusammen muss es 0 ergeben.',
   'start.amount': 'Betrag in CHF',
@@ -35,7 +35,7 @@ export default {
   'start.amount_invalid': 'Gib einen Betrag ein, zum Beispiel 84.20.',
   'start.save': 'Speichern',
   'start.saved': 'Gespeichert.',
-  'start.locked': 'Ein Monat wurde schon abgeschlossen. Startmonat und Startsaldo lassen sich nicht mehr ändern.',
+  'start.locked': 'Ein Monat wurde schon abgeschlossen. Um Startmonat oder Startsaldo zu ändern, mach den Abschluss auf der Seite Monatsabschluss rückgängig.',
   'start.alone': 'Mit einer Person gibt es keinen Startsaldo. Füge zuerst die zweite Person hinzu.',
   'start.members_link': 'Mitglieder öffnen',
 

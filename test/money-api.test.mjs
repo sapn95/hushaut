@@ -99,7 +99,6 @@ const REFUSALS = [
   ['no way', { way: undefined }, 'way', 'error.settlement.way'],
   ['a day that does not exist', { day: '2026-02-30' }, 'day', 'error.day.invalid'],
   ['a day as another format', { day: '5.12.2026' }, 'day', 'error.day.invalid'],
-  ['a day before the open month', { day: '2026-11-30' }, 'day', 'error.day.closed'],
   ['a day far ahead', { day: '2026-12-20' }, 'day', 'error.day.future'],
   ['a client id that is too short', { client_id: 'short' }, 'client_id', 'error.booking.client_id'],
   ['no client id', { client_id: undefined }, 'client_id', 'error.booking.client_id'],
@@ -149,10 +148,10 @@ test('an update is refused for a missing or a wrong version, a deleted row, a ro
     const second = json(await post(asLuca, '/api/settlements', body()));
     app.db.run('UPDATE household SET open_month = ?', '2027-01');
     const locked = await put(second.id, {});
-    assert.equal(locked.status, 409);
+    assert.equal(locked.status, 423);
     assert.deepEqual(json(locked), { error: de['error.settlement.locked'], field: 'day' });
-    const late = await post(asLuca, '/api/settlements', body());
-    assert.deepEqual(json(late), { error: de['error.day.closed'], field: 'day' });
+    const moved = await put(second.id, { day: '2026-12-31' });
+    assert.equal(moved.status, 423);
   }));
 
 test('a delete and a restore are refused for a missing or stale version, the wrong state, a closed month and an id that is not there', () =>

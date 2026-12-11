@@ -47,6 +47,21 @@ export function createHousehold(db, { householdId, timeZone }) {
     };
   }
 
+  /**
+   * What the open month starts from: `{ month, source, balances }`, the carry
+   * rows of the open month by member. `source` is `start` while the books are
+   * still in their first month and `close` after a month was closed. Zero
+   * rows are not stored, neither of a start balance nor of a close.
+   */
+  function carry() {
+    const { start_month: first, open_month: month } = requireHousehold(db, householdId);
+    return {
+      month,
+      source: month === first ? 'start' : 'close',
+      balances: db.all('SELECT member_id AS member, amount FROM carry WHERE household_id = ? AND month = ? ORDER BY member_id', householdId, month),
+    };
+  }
+
   /** The balances of `input` as a Map from member id to Rappen, or null when they are malformed. */
   function readBalances(input) {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
@@ -102,15 +117,16 @@ export function createHousehold(db, { householdId, timeZone }) {
 
       const before = snapshot(start());
       db.run("DELETE FROM carry WHERE household_id = ? AND source = 'start'", householdId);
+      // The month moves first: SQL refuses a carry row for a month before the open one.
+      db.run('UPDATE household SET start_month = ?, open_month = ? WHERE id = ?', month, month, householdId);
       for (const [id, amount] of [...table].sort((a, b) => a[0] - b[0])) {
         if (amount !== 0) db.run("INSERT INTO carry (household_id, month, member_id, amount, source) VALUES (?, ?, ?, ?, 'start')", householdId, month, id, amount);
       }
-      db.run('UPDATE household SET start_month = ?, open_month = ? WHERE id = ?', month, month, householdId);
       const result = start();
       writeOp(db, householdId, ctx, { entity: 'start', action: 'set', before, after: snapshot(result) });
       return result;
     });
   }
 
-  return { get, rename, start, setStart };
+  return { get, rename, start, carry, setStart };
 }

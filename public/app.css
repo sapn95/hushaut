@@ -55,6 +55,7 @@
   --info-bg: #e8edf6;
   --error-bg: #fbe9e6;
   --undo-bg: #fdf0d5;
+  --success-bg: #e2f2e9;
   --shade: rgba(20, 33, 61, 0.2);
   /* One hue for each person of the calendar, and the hue of everybody is the ink. Text on a tint is the ink, text on a mark is the "on" colour. */
   --hue-blue-bg: #dbe6f7;
@@ -120,6 +121,7 @@
     --info-bg: #1c2c4d;
     --error-bg: #3a2231;
     --undo-bg: #3a3322;
+    --success-bg: #1d3a2d;
     --shade: rgba(0, 0, 0, 0.35);
     --hue-blue-bg: #1f3358;
     --hue-blue-mark: #8fb4f0;
@@ -899,6 +901,8 @@ a.row-link:hover { background: var(--card); color: inherit; }
 .banner-text { min-width: 0; overflow-wrap: anywhere; }
 .banner-error { border-color: var(--negative); background: var(--error-bg); }
 .banner-undo { border-color: var(--accent); background: var(--undo-bg); }
+/* A done job: green edge and ground, and the text says so, so colour is never the only sign. */
+.banner-success { border-color: var(--positive); background: var(--success-bg); }
 .banner-action {
   flex: none;
   min-height: 44px;
@@ -1074,6 +1078,8 @@ a.row-link:hover { background: var(--card); color: inherit; }
 .history-item:last-child { border-bottom: 0; }
 .history-meta { font-size: 0.75rem; color: var(--muted); }
 .history-lines { display: flex; flex-direction: column; gap: 2px; font-size: 0.875rem; line-height: 1.35; overflow-wrap: anywhere; }
+/* The month close: what closing does, as a short list with room before the button. */
+.plain-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding-left: 1.25rem; list-style: disc; }
 
 /* The chevron of a row sits on the middle of the two lines, not on their top edge. */
 .c-chev { display: flex; align-items: center; }

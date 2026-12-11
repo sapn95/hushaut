@@ -251,11 +251,11 @@ test('check ignores a deleted expense, and finds start rows that do not add up t
 }));
 
 test('check finds balances that do not add up, even when the start rows are fine', () => withLedger(({ stores, db }) => {
-  // A carry row of another kind for the open month: it is no start row, so only the balance sum can tell.
-  db.run("INSERT INTO carry (month, member_id, amount, source) VALUES ('2026-12', 1, 500, 'close')");
+  // A carry row of another kind for the open month: it is no start row and no close row, so only the balance sum can tell.
+  db.run("INSERT INTO carry (month, member_id, amount, source) VALUES ('2026-12', 1, 500, 'adjust')");
   assert.deepEqual(stores.ledger.check(), [{ problem: 'balance_sum', id: null }]);
-  // A start row of an older month that does not add up is found as well.
-  db.run("INSERT INTO carry (month, member_id, amount, source) VALUES ('2026-10', 1, 5, 'start')");
+  // A start row that does not add up is found as well.
+  db.run("INSERT INTO carry (month, member_id, amount, source) VALUES ('2026-12', 2, 5, 'start')");
   assert.deepEqual(stores.ledger.check().map(p => p.problem), ['start_sum', 'balance_sum']);
 }));
 

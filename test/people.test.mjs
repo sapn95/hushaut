@@ -124,7 +124,7 @@ test('start page: two members get one amount and the choice who owes whom, fille
     assert.match(html, /<option value="2" selected>Mara schuldet Luca<\/option>/, 'at 0 the other person is the one who owes');
     assert.match(html, /name="amount"[^>]*value="0\.00"/);
     assert.match(html, /data-msg-saved="Gespeichert\./);
-    assert.match(html, /Ab diesem Monat führt hushaut die Buchungen\. Sobald ein Monat abgeschlossen ist, lässt er sich nicht mehr ändern\./);
+    assert.match(html, /Ab diesem Monat führt hushaut die Buchungen\. Ein abgeschlossener Monat bleibt, wie er ist, bis der Abschluss rückgängig gemacht wird\./);
     assert.match(html, /<button class="btn btn-primary" type="submit">Speichern<\/button>/);
     noMissingKeys(html);
 
@@ -166,7 +166,7 @@ test('start page: once a month is closed the fields are off, there is no save bu
     await household(ctx);
     db.run("UPDATE household SET open_month = '2027-01'");
     const html = (await call('/more/start')).body;
-    assert.match(html, /Ein Monat wurde schon abgeschlossen\. Startmonat und Startsaldo lassen sich nicht mehr ändern\./);
+    assert.match(html, /Ein Monat wurde schon abgeschlossen\. Um Startmonat oder Startsaldo zu ändern, mach den Abschluss auf der Seite Monatsabschluss rückgängig\./);
     assert.doesNotMatch(html, /type="submit"/);
     assert.match(html, /<input id="start_month"[^>]*disabled/);
     assert.match(html, /<input id="amount"[^>]*disabled/);
@@ -267,7 +267,7 @@ test('more page: the links of the settings pages that exist, with what each hold
     await household(ctx);
     const html = (await call('/more')).body;
     const hrefs = [...html.matchAll(/<a class="menu-row" href="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(hrefs, ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/more/profile', '/h/1/more/members', '/h/1/more/start', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the planning pages first, then the settings in the order of the list, the administration last, for an administrator');
+    assert.deepEqual(hrefs, ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/close', '/h/1/more/profile', '/h/1/more/members', '/h/1/more/start', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the planning pages first, then the settings in the order of the list, the administration last, for an administrator');
     const asMember = (await call('/more', { jwt: mara() })).body;
     assert.doesNotMatch(asMember, /\/more\/admin/, 'a member has no administration');
     assert.match(html, /<span class="menu-label">Profil<\/span><span class="menu-value">Luca<\/span>/);
