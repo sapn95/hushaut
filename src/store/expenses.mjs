@@ -144,8 +144,8 @@ export function createExpenses(db, { householdId, timeZone }) {
   /**
    * Changes an expense. `input` is the fields of a create without `client_id`,
    * plus `version`, the one the caller read. A missing version is a
-   * ValidationError, a wrong one a StaleError, and a deleted expense or one in
-   * a closed month a ConflictError. Returns the expense.
+   * ValidationError, a wrong one a StaleError, a deleted expense a ConflictError and one in
+   * a closed month a LockedError. Returns the expense.
    */
   function update(id, input, ctx) {
     checkContext(ctx, db, householdId);

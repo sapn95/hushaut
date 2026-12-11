@@ -6,8 +6,8 @@ import { shownEtagSql } from './pictures.mjs';
 
 export function createExporter(db, { householdId, household }) {
   /**
-   * `{ household, members, start, expenses, settlements, repeating, budgets, events, list }`, oldest booking first.
-   * `household` is `{ name }`, `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
+   * `{ household, members, start, carry, expenses, settlements, repeating, budgets, events, list }`, oldest booking first.
+   * `household` is `{ name, start_month, open_month }`, `carry` is every carry row, `[{ month, member, amount, source }]` (`start` or `close`): the balance of the open month is its carry plus the bookings from its first day on. `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
    * returns, and every expense carries its shares and its parsed split.
    * An expense carries `period_from`, `period_to` (null when it has no period),
    * `repeating_id` and `due_day` (null unless a repeating entry booked it), and
@@ -45,7 +45,7 @@ export function createExporter(db, { householdId, household }) {
       skipped.get(id).push({ day, reason });
     }
     return {
-      household: { name: household.get().name },
+      household: (({ name, start_month, open_month }) => ({ name, start_month, open_month }))(household.get()),
       // Whether a member has a picture, never the picture: it is personal data and bulky. The dump has it, being the database.
       members: db.all(
         `SELECT id, name, short, moved_in, moved_out,
@@ -53,6 +53,7 @@ export function createExporter(db, { householdId, household }) {
            FROM member WHERE household_id = ? ORDER BY id`, householdId,
       ).map(row => ({ ...row, has_picture: row.has_picture === 1 })),
       start: household.start(),
+      carry: db.all('SELECT month, member_id AS member, amount, source FROM carry WHERE household_id = ? ORDER BY month, member_id', householdId),
       expenses: db.all(
         `SELECT id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, created_by, created_at, deleted_at FROM expense WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ).map(row => ({ ...row, split: JSON.parse(row.split), shares: byExpense.get(row.id) ?? [] })),

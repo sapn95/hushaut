@@ -24,7 +24,7 @@ export default {
 
   'start.title': 'Start balance',
   'start.month': 'Start month',
-  'start.month_hint': 'hushaut keeps the books from this month on. Once a month has been closed, it can no longer change.',
+  'start.month_hint': 'hushaut keeps the books from this month on. A month that has been closed stays as it is until the close is undone.',
   'start.intro_two': 'Who owes whom when you start with hushaut? At 0 you start even.',
   'start.intro_many': 'Enter an amount for each person. A plus means the others owe this person money. A minus means this person owes the others money. Together it must come to 0.',
   'start.amount': 'Amount in CHF',
@@ -35,7 +35,7 @@ export default {
   'start.amount_invalid': 'Enter an amount, for example 84.20.',
   'start.save': 'Save',
   'start.saved': 'Saved.',
-  'start.locked': 'A month has been closed already. The start month and the start balance can no longer be changed.',
+  'start.locked': 'A month has been closed already. To change the start month or the start balance, undo the close on the Month close page.',
   'start.alone': 'With one person there is no start balance. Add the second person first.',
   'start.members_link': 'Open members',
 

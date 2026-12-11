@@ -36,7 +36,7 @@ function fakeStores() {
         rename: record('rename', undefined),
         get: record('get', () => ({ id: 2, name: 'Example_Flat', start_month: '2026-12', open_month: '2026-12' })),
       },
-      exporter: { data: record('data', () => ({ start: { balances: [] }, expenses: [], settlements: [] })) },
+      exporter: { data: record('data', () => ({ start: { balances: [] }, carry: [], expenses: [], settlements: [] })) },
     },
   };
 }

@@ -2,6 +2,7 @@
 // direction always comes from the caller. The store never derives it from a
 // balance, because the balance can change while a form is open.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
+import { isDay } from '../../public/lib/period.js';
 import { ConflictError, ValidationError, NotFoundError } from './errors.mjs';
 import {
   checkContext, checkDay, guardStored, isActiveMember, parseOp, requireHousehold, requireId, requireVersion, writeOp,
@@ -48,14 +49,21 @@ export function createSettlements(db, { householdId, timeZone }) {
     return { from_member: from, to_member: to, amount, day, way: fields.way };
   }
 
-  /** True when a repeated request carries what the stored settlement holds. Only the fields are compared, never the rules. */
-  const sameBody = (stored, input) => ['from_member', 'to_member', 'amount', 'day', 'way'].every(field => input[field] === stored[field]);
+  /**
+   * True when a repeated request carries what the stored settlement holds. Only the fields are compared, never the rules.
+   * A day in a closed month was stored on the first day of a later month (see `create`), so an earlier day matches that.
+   */
+  const sameBody = (stored, input) => ['from_member', 'to_member', 'amount', 'way'].every(field => input[field] === stored[field])
+    && (input.day === stored.day || (typeof input.day === 'string' && input.day < stored.day && stored.day.endsWith('-01')));
 
   /**
    * Books a settlement: `{ client_id, from_member, to_member, amount, day,
    * way }`, `from_member` having paid `to_member`. Returns
    * `{ settlement, created }`, and a repeat of the same `client_id` by the
-   * same member returns the stored one with `created: false`.
+   * same member returns the stored one with `created: false`. A payment that
+   * is entered after its month was closed is dated on the first open day: it
+   * happened, and the balance has to show it. An expense in a closed month is
+   * refused, and so is moving a settlement into one.
    */
   function create(input, ctx) {
     checkContext(ctx, db, householdId);
@@ -68,7 +76,9 @@ export function createSettlements(db, { householdId, timeZone }) {
         if (!sameBody(stored, input)) throw new ConflictError('client_id', 'error.booking.saved_before');
         return { settlement: stored, created: false };
       }
-      const f = checkFields(input, ctx, null);
+      const firstOpen = `${requireHousehold(db, householdId).open_month}-01`;
+      const late = isDay(input.day) && input.day < firstOpen;
+      const f = checkFields(late ? { ...input, day: firstOpen } : input, ctx, null);
       const { lastInsertRowid } = db.run(
         `INSERT INTO settlement (household_id, from_member, to_member, amount, day, way, client_id, created_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

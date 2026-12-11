@@ -8,9 +8,11 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list']);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'carry', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list']);
   assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
+  assert.deepEqual(data.household, { name: 'Home', start_month: '2026-12', open_month: '2026-12' });
+  assert.deepEqual(data.carry, [{ month: '2026-12', member: 1, amount: 712, source: 'start' }, { month: '2026-12', member: 2, amount: -712, source: 'start' }]);
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
   assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'period_from', 'period_to', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at', 'shares']);
   assert.deepEqual(data.expenses[1].split, { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } });
@@ -54,9 +56,10 @@ test('deleted bookings are left out, unless asked for, and then they say so', ()
 
 test('the export of an empty household is empty lists and an empty start', () => withLedger(({ stores }) => {
   assert.deepEqual(stores.exporter.data(), {
-    household: { name: 'Home' },
+    household: { name: 'Home', start_month: '2026-12', open_month: '2026-12' },
     members: [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }],
     start: { start_month: '2026-12', balances: [] },
+    carry: [],
     expenses: [],
     settlements: [],
     repeating: [],

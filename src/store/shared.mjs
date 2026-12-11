@@ -1,7 +1,7 @@
 // What the stores have in common: the acting context, the history row, the
 // calendar rules and the text checks. Only the stores import this file.
 import { localDate, addDays } from '../cal/zone.mjs';
-import { ConflictError, ForbiddenError, NotFoundError, StaleError, ValidationError } from './errors.mjs';
+import { ConflictError, ForbiddenError, LockedError, NotFoundError, StaleError, ValidationError } from './errors.mjs';
 
 /**
  * Checks the `{ by, now }` a write is given. A wrong context is a bug in the
@@ -82,11 +82,11 @@ export const todayIn = (now, timeZone) => localDate(now, timeZone);
  * Checks the day of a booking against the lock and the clock: a real day, on
  * or after the first day of `openMonth`, and not later than tomorrow in the
  * household's zone (somebody a few time zones east may book a day ahead).
- * Throws a ValidationError for the field `day`.
+ * A day in a closed month is a LockedError (423), every other fault a ValidationError for the field `day`.
  */
 export function checkDay(day, { openMonth, now, timeZone }) {
   if (!isDay(day)) throw new ValidationError('day', 'error.day.invalid');
-  if (day < `${openMonth}-01`) throw new ValidationError('day', 'error.day.closed');
+  if (day < `${openMonth}-01`) throw new LockedError('day', 'error.day.closed');
   if (day > addDays(todayIn(now, timeZone), 1)) throw new ValidationError('day', 'error.day.future');
   return day;
 }
@@ -167,14 +167,14 @@ export const isLocked = (day, openMonth) => day < `${openMonth}-01`;
 /**
  * The checks every write on a stored booking starts with, in this order: the
  * row exists, it is as deleted as the write needs it to be, it is not in a
- * closed month, and the caller edited the version that is stored. `keys`
- * holds the three conflict keys of the entity.
+ * closed month (LockedError), and the caller edited the version that is
+ * stored. `keys` holds the three refusal keys of the entity.
  */
 export function guardStored({ stored, keys, openMonth, version, wantDeleted }) {
   if (!stored) throw new NotFoundError();
   if (wantDeleted && !stored.deleted_at) throw new ConflictError('id', keys.not_deleted);
   if (!wantDeleted && stored.deleted_at) throw new ConflictError('id', keys.deleted);
-  if (isLocked(stored.day, openMonth)) throw new ConflictError('day', keys.locked);
+  if (isLocked(stored.day, openMonth)) throw new LockedError('day', keys.locked);
   checkVersion(stored.version, version);
 }
 

@@ -53,6 +53,27 @@ export function createRepeating(db, { householdId, timeZone }) {
     return lo;
   }
 
+  /**
+   * The first day a due day may be booked from, by its own day. It reaches
+   * back before the open month, to the day the entry was made, so that a due
+   * day that fell in a month which has been closed since (a person was
+   * inactive then, or the hourly run had not come yet) is not lost: it is
+   * booked on the first open day, see `bookEntry`. A due day from before the
+   * entry existed was never due, one from before the start month is in the
+   * start balance, and one from before a resume or a change of the schedule
+   * is dropped (`skip_before`, see `update`).
+   */
+  function bookFrom(entry) {
+    const { open_month: openMonth, start_month: startMonth } = requireHousehold(db, householdId);
+    const open = `${openMonth}-01`;
+    const created = new Date(entry.created_at);
+    // A row whose creation time does not read starts at the open month, as before this rule.
+    const made = Number.isNaN(created.getTime()) ? open : todayIn(created, timeZone);
+    let lo = made < open ? made : open;
+    if (lo < `${startMonth}-01`) lo = `${startMonth}-01`;
+    return entry.skip_before && entry.skip_before > lo ? entry.skip_before : lo;
+  }
+
   /** The entry with what a page needs: how many days are booked, and the day of the next booking (after the weekend rule) that has none. */
   function withCounts(entry) {
     const booked = bookedDays(entry);
@@ -141,8 +162,10 @@ export function createRepeating(db, { householdId, timeZone }) {
     const have = new Set(bookedDays(entry));
     const endedOn = entry.ended_at ? todayIn(new Date(entry.ended_at), timeZone) : null;
     // `dueDay` is the nominal day and the key of the booking; `day` is where the weekend rule puts it.
-    for (const { due_day: dueDay, day } of dueBookings(entry, earliest(entry), upTo)) {
-      if (have.has(dueDay) || (endedOn && day <= endedOn)) continue;
+    const firstOpen = `${requireHousehold(db, householdId).open_month}-01`;
+    for (const { due_day: dueDay, day: due } of dueBookings(entry, bookFrom(entry), upTo)) {
+      if (have.has(dueDay) || (endedOn && due <= endedOn)) continue;
+      const day = due < firstOpen ? firstOpen : due;
       if (entry.kind === 'expense') {
         const split = entry.split;
         const problem = !isActiveMember(db, householdId, entry.paid_by) ? 'error.expense.paid_by'
@@ -187,8 +210,8 @@ export function createRepeating(db, { householdId, timeZone }) {
    * Books every due day on or before today (in the household's zone) that has
    * no booking, for every entry that is not paused: one run after a gap of
    * months catches the whole gap up, and a second run books nothing. Due days
-   * before the open month are never booked, and those from before a resume
-   * are dropped. The rows are written by the system (`ctx.by` is null).
+   * before the open month are booked on its first day if the entry existed on
+   * them (see `bookEntry`), those from before the entry or a resume are dropped. The rows are written by the system (`ctx.by` is null).
    * Returns `{ booked: [{ entry, kind, id, due_day }], blocked: [{ entry, due_day, key }] }`.
    */
   function bookDue(ctx) {
@@ -265,13 +288,18 @@ export function createRepeating(db, { householdId, timeZone }) {
       const stored = guard(id, version);
       if (input.kind !== undefined && input.kind !== stored.kind) throw new ValidationError('kind', 'error.repeat.kind');
       const f = checkFields(stored.kind, { ...fieldsOf(stored), ...input }, stored);
-      if (SCHEDULE.some(field => f[field] !== stored[field]) && bookedDays(stored).length > 0) throw new ConflictError('first_day', 'error.repeat.booked');
+      const rescheduled = SCHEDULE.some(field => f[field] !== stored[field]);
+      if (rescheduled && bookedDays(stored).length > 0) throw new ConflictError('first_day', 'error.repeat.booked');
+      // A new schedule is new from today: its due days in a closed month were never due while the entry existed, so they are dropped, not booked on the first open day.
+      let skipBefore = stored.skip_before;
+      const open = `${requireHousehold(db, householdId).open_month}-01`;
+      if (rescheduled && (skipBefore === null || skipBefore < open)) skipBefore = open;
       db.run(
         `UPDATE repeating SET purpose = ?, amount = ?, category = ?, paid_by = ?, split = ?, from_member = ?, to_member = ?, way = ?,
-                first_day = ?, last_day = ?, day_of_month = ?, interval_months = ?, weekend = ?, period_of = ?, version = version + 1
+                first_day = ?, last_day = ?, day_of_month = ?, interval_months = ?, weekend = ?, period_of = ?, skip_before = ?, version = version + 1
           WHERE id = ? AND household_id = ?`,
         f.purpose, f.amount, f.category, f.paid_by, f.split, f.from_member, f.to_member, f.way,
-        f.first_day, f.last_day, f.day_of_month, f.interval_months, f.weekend, f.period_of, id, householdId,
+        f.first_day, f.last_day, f.day_of_month, f.interval_months, f.weekend, f.period_of, skipBefore, id, householdId,
       );
       const after = load(id);
       writeOp(db, householdId, ctx, { entity: 'repeating', entityId: id, action: 'update', before: stored, after });

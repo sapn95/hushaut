@@ -7,7 +7,9 @@ it has no runtime dependency.
 
 ## State
 
-0.9.0 makes the calendar friendlier: single days of a repeating event can be
+0.12.0 adds the month close: a month that is over can be closed, its balances
+become the carry of the next month, and the books of the closed month are
+locked. 0.9.0 makes the calendar friendlier: single days of a repeating event can be
 left out, every event has a category, a filter row narrows the month and the
 agenda, and the month grid, the day panel and the agenda are redrawn. 0.7.0 adds budgets per category and, as an option that is off by default, the
 picture of the account a person signs in with. 0.6.0 polishes the calendar and adds member pictures, rent paid ahead and a weekend rule, 0.5.0 adds the expense period, repeating entries
@@ -30,7 +32,24 @@ browser, as an installed app, and in a desktop browser.
   balance for what was open before the app.
 - Settling up: record a payment between two people, with a proposal for the
   amount that makes you even.
-- Export: expenses and settlements as CSV, everything as JSON.
+- Export: expenses and settlements as CSV, everything as JSON. The JSON holds
+  the carry rows and the open month, which is all it takes to work out the
+  balance from the file. The two CSV files list bookings, so they have no carry.
+- Month close (0.12.0, More, Month close, and a card on the statement): the
+  page shows the open month, each person's balance at its end and what closing
+  does. Any member can close it with one confirmed tap, once the month is over
+  in the household's time zone. Closing writes each person's balance as the
+  carry of the next month (the statement then starts with "Carried over from
+  October", not "Start balance") and moves the open month on, in one
+  transaction. A second tap or a stale page is a 409 and writes nothing. After
+  that, a new booking, an edit, a delete or a restore dated in a closed month
+  is refused with 423 and a text that says the month is closed (a payment
+  entered late is dated on the first open day instead). A repeating
+  entry whose due day lies in a closed month is booked on the first open day,
+  for an expense as for a settlement. The latest closed month can be opened
+  again as long as nobody has entered a booking since; repeating bookings of the
+  system do not count. Who owes whom is the same number before and after a
+  close and after a reopen.
 - Calendar (0.4.0): a month view and an agenda, events with a place, a note,
   the people they concern and an optional weekly, monthly or yearly
   repetition. Editing or deleting an event changes the whole series. Each
@@ -156,7 +175,7 @@ Amounts are whole Rappen, shown as CHF. The app has one currency.
 Planned, each release usable on its own:
 
 1. Shopping list (done, with and without network).
-2. The month close and moving out.
+2. Moving out (the month close is done).
 3. Receipt photos and the QR bill.
 4. Chores, waste collection and Web Push.
 5. An MCP server.
@@ -599,6 +618,10 @@ provider is asked once a day and not on every page.
 - `POST /share`, the target of "Share to hushaut", is the one write that needs
   no `X-Requested-With`, because a browser cannot add it. It is behind Access,
   never reads its body and only redirects.
+- Closing and reopening a month is a write like a booking: any member of the
+  household may do it, a member of another household gets the 404 of any
+  household that is not theirs, and the month the page showed is the version
+  of the write, so a stale one is a 409.
 - Budgets are the household's, as the bookings are: any member reads and sets
   them, and a stale version is refused (409), per category.
 - Refusals are logged with method, path and reason. Never with a token or an

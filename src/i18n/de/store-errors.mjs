@@ -27,7 +27,7 @@ export default {
   'error.start.month': 'Wähle einen Monat im Format JJJJ-MM, zum Beispiel 2026-12.',
   'error.start.balances': 'Gib für jede Person einen Betrag ein. Die Beträge müssen ganze Rappen sein.',
   'error.start.sum': 'Die Beträge müssen zusammen 0 ergeben: Was die einen schulden, bekommen die anderen.',
-  'error.start.locked': 'Ein Monat wurde schon abgeschlossen. Startmonat und Startsaldo lassen sich nicht mehr ändern.',
+  'error.start.locked': 'Ein Monat wurde schon abgeschlossen. Um Startmonat oder Startsaldo zu ändern, mach den Abschluss auf der Seite Monatsabschluss rückgängig.',
   'error.start.future': 'Der Startmonat darf nicht nach dem laufenden Monat liegen.',
   'error.start.past': 'Der Startmonat darf höchstens 24 Monate vor dem laufenden Monat liegen.',
   'error.start.after_booking': 'Es gibt schon Buchungen vor diesem Monat. Wähle den Monat der ersten Buchung oder einen früheren.',

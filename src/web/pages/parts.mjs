@@ -94,11 +94,11 @@ ${hint ? `<p class="hint" id="${id}-hint">${esc(hint)}</p>\n` : ''}<p class="fie
 }
 
 /**
- * A notice. `kind` is info, error or undo; `action` is `{ href, label }` for a link or `{ label, id }` for a button.
+ * A notice. `kind` is info, success, error or undo; `action` is `{ href, label }` for a link or `{ label, id }` for a button.
  * `stack` puts the action under the text on a phone, for a text long enough that a column beside the action would be narrow.
  */
 export function banner({ kind = 'info', text, action, stack = false }) {
-  if (!['info', 'error', 'undo'].includes(kind)) throw new Error(`banner kind "${kind}" is not known`);
+  if (!['info', 'success', 'error', 'undo'].includes(kind)) throw new Error(`banner kind "${kind}" is not known`);
   const act = !action ? '' : action.href
     ? `<a class="banner-action" href="${esc(action.href)}">${esc(action.label)}</a>`
     : `<button type="button" class="banner-action"${action.id ? ` id="${idOf(action.id)}"` : ''}>${esc(action.label)}</button>`;

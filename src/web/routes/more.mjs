@@ -9,8 +9,8 @@ export const routes = [
     handler: async ctx => {
       const { stores } = ctx;
       const members = stores.members.list().filter(m => m.active).map(m => m.name);
-      const { start_month: startMonth } = stores.household.get();
-      return page(morePage({ ...ctx, paths: await routePaths(), facts: { name: ctx.member.name, members, startMonth } }));
+      const { start_month: startMonth, open_month: openMonth } = stores.household.get();
+      return page(morePage({ ...ctx, paths: await routePaths(), facts: { name: ctx.member.name, members, startMonth, openMonth } }));
     },
   },
 ];

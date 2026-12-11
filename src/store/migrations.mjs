@@ -716,4 +716,40 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'list item crosses households'); END;
     `,
   },
+  {
+    version: 10,
+    // The month close (0.12.0). The lock of a closed month reaches what the
+    // day triggers of migration 2 did not: a share of an expense that lies
+    // before the open month cannot be added, changed or removed, and a carry
+    // row for a month before the open one is part of the closed books too.
+    // Closing writes the carry of the next month, which lies after the open
+    // one at that moment, and reopening removes the carry of the open month.
+    sql: `
+      CREATE TRIGGER share_closed_insert BEFORE INSERT ON share
+      WHEN (SELECT e.day FROM expense e WHERE e.id = NEW.expense_id)
+         < (SELECT h.open_month || '-01' FROM expense e JOIN household h ON h.id = e.household_id WHERE e.id = NEW.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'a share of an expense before the open month cannot be added'); END;
+      CREATE TRIGGER share_closed_update BEFORE UPDATE ON share
+      WHEN (SELECT e.day FROM expense e WHERE e.id = NEW.expense_id)
+         < (SELECT h.open_month || '-01' FROM expense e JOIN household h ON h.id = e.household_id WHERE e.id = NEW.expense_id)
+        OR (SELECT e.day FROM expense e WHERE e.id = OLD.expense_id)
+         < (SELECT h.open_month || '-01' FROM expense e JOIN household h ON h.id = e.household_id WHERE e.id = OLD.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'a share of an expense before the open month cannot be changed'); END;
+      CREATE TRIGGER share_closed_delete BEFORE DELETE ON share
+      WHEN (SELECT e.day FROM expense e WHERE e.id = OLD.expense_id)
+         < (SELECT h.open_month || '-01' FROM expense e JOIN household h ON h.id = e.household_id WHERE e.id = OLD.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'a share of an expense before the open month cannot be removed'); END;
+
+      CREATE TRIGGER carry_closed_insert BEFORE INSERT ON carry
+      WHEN NEW.month < (SELECT open_month FROM household WHERE id = NEW.household_id)
+      BEGIN SELECT RAISE(ABORT, 'a carry for a month before the open month cannot be added'); END;
+      CREATE TRIGGER carry_closed_update BEFORE UPDATE ON carry
+      WHEN NEW.month < (SELECT open_month FROM household WHERE id = NEW.household_id)
+        OR OLD.month < (SELECT open_month FROM household WHERE id = OLD.household_id)
+      BEGIN SELECT RAISE(ABORT, 'a carry for a month before the open month cannot be changed'); END;
+      CREATE TRIGGER carry_closed_delete BEFORE DELETE ON carry
+      WHEN OLD.month < (SELECT open_month FROM household WHERE id = OLD.household_id)
+      BEGIN SELECT RAISE(ABORT, 'a carry for a month before the open month cannot be removed'); END;
+    `,
+  },
 ];

@@ -65,7 +65,7 @@ test('text on a coloured ground has a contrast of at least 4.5:1, in both themes
   // each banner, and the red of a danger button when it is hovered.
   const pairs = [
     ['--on-accent', '--accent'], ['--on-danger', '--danger-fill'], ['--on-ink', '--ink'],
-    ['--ink', '--info-bg'], ['--ink', '--error-bg'], ['--ink', '--undo-bg'], ['--negative', '--error-bg'],
+    ['--ink', '--info-bg'], ['--ink', '--error-bg'], ['--ink', '--undo-bg'], ['--ink', '--success-bg'], ['--negative', '--error-bg'],
   ];
   for (const [name, theme] of Object.entries(themes)) {
     for (const [text, ground] of pairs) {

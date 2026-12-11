@@ -80,5 +80,5 @@ export default {
   'error.settlement.same_member': 'Who paid and who got the money must be two different people.',
   'error.settlement.deleted': 'This settlement is deleted. Restore it first.',
   'error.settlement.not_deleted': 'This settlement is not deleted.',
-  'error.settlement.locked': 'This settlement is in a closed month and cannot be changed any more.',
+  'error.settlement.locked': 'This settlement is in a closed month. To change it, undo the close on the Month close page. That works as long as nothing was booked since.',
 };

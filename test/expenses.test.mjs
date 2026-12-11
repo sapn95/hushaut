@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ConflictError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
+import { ConflictError, LockedError, NotFoundError, StaleError, ValidationError } from '../src/store/errors.mjs';
 import { CATEGORIES } from '../src/store/expenses.mjs';
 import { MAX_AMOUNT } from '../public/lib/money.js';
 import { NOW, clientId, ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
@@ -185,10 +185,10 @@ test('day: a real calendar day, not before the open month, not after tomorrow', 
   // 5 December 2026 in Zurich. The open month is December.
   const ok = ['2026-12-01', '2026-12-04', '2026-12-05', '2026-12-06'];
   for (const day of ok) assert.equal(create(ctx, { day }).expense.day, day, day);
-  refusal(() => create(ctx, { day: '2026-11-30' }), ValidationError, 'error.day.closed', 'day');
+  refusal(() => create(ctx, { day: '2026-11-30' }), LockedError, 'error.day.closed', 'day');
   refusal(() => create(ctx, { day: '2026-12-07' }), ValidationError, 'error.day.future', 'day');
   refusal(() => create(ctx, { day: '2027-01-01' }), ValidationError, 'error.day.future');
-  refusal(() => create(ctx, { day: '2026-01-01' }), ValidationError, 'error.day.closed');
+  refusal(() => create(ctx, { day: '2026-01-01' }), LockedError, 'error.day.closed');
 }));
 
 test('day: what is no calendar day is refused as such', () => withLedger(ctx => {
@@ -242,7 +242,7 @@ test('day: a moment at which the zone is a day ahead of UTC reads the zone', () 
 test('day: the lock follows the open month, whichever way it moves', () => withLedger(ctx => {
   ctx.stores.household.setStart({ start_month: '2026-10', balances: {} }, ctx.ctx());
   assert.equal(create(ctx, { day: '2026-10-01' }).created, true, 'the first day of the open month');
-  refusal(() => create(ctx, { day: '2026-09-30' }), ValidationError, 'error.day.closed');
+  refusal(() => create(ctx, { day: '2026-09-30' }), LockedError, 'error.day.closed');
 }));
 
 test('update: needs the version, refuses a stale one, bumps it, rewrites the shares and keeps both rows in the history', () => withLedger(ctx => {
@@ -364,11 +364,11 @@ test('a booking in a closed month cannot be edited, deleted or restored, and a n
   stores.expenses.remove(dead.id, { version: 1 }, ctx.ctx());
   // November closes (0.5.0 will do this; here it is set by hand).
   db.run("UPDATE household SET open_month = '2026-12'");
-  refusal(() => stores.expenses.update(old.id, input({ day: '2026-12-02', version: 1 }), ctx.ctx()), ConflictError, 'error.expense.locked', 'day');
-  refusal(() => stores.expenses.remove(old.id, { version: 1 }, ctx.ctx()), ConflictError, 'error.expense.locked');
-  refusal(() => stores.expenses.restore(dead.id, { version: 2 }, ctx.ctx()), ConflictError, 'error.expense.locked');
+  refusal(() => stores.expenses.update(old.id, input({ day: '2026-12-02', version: 1 }), ctx.ctx()), LockedError, 'error.expense.locked', 'day');
+  refusal(() => stores.expenses.remove(old.id, { version: 1 }, ctx.ctx()), LockedError, 'error.expense.locked');
+  refusal(() => stores.expenses.restore(dead.id, { version: 2 }, ctx.ctx()), LockedError, 'error.expense.locked');
   // Moving a booking into the closed month is the other way to leave the books.
-  refusal(() => stores.expenses.update(young.id, input({ day: '2026-11-30', version: 1 }), ctx.ctx()), ValidationError, 'error.day.closed');
+  refusal(() => stores.expenses.update(young.id, input({ day: '2026-11-30', version: 1 }), ctx.ctx()), LockedError, 'error.day.closed');
   assert.equal(stores.expenses.update(young.id, input({ day: '2026-12-03', version: 1 }), ctx.ctx()).day, '2026-12-03');
   assert.equal(stores.expenses.get(old.id).version, 1, 'nothing moved');
 }));

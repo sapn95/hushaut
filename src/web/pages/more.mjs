@@ -23,7 +23,7 @@ export const SETTINGS = Object.freeze([
 ].map(Object.freeze));
 
 /**
- * The pages that plan ahead: the repeating entries, the year view, the budgets and the shopping list. They
+ * The pages that plan ahead: the repeating entries, the year view, the budgets, the shopping list and the month close. They
  * are a card of their own on the More page, and the same rule applies: a link
  * shows only when the route table has the path.
  */
@@ -32,6 +32,7 @@ export const PLANNING = Object.freeze([
   { key: 'year', href: '/year', label: 'more.link_year' },
   { key: 'budgets', href: '/budgets', label: 'more.link_budgets' },
   { key: 'list', href: '/list', label: 'more.link_list' },
+  { key: 'close', href: '/close', label: 'more.link_close' },
 ].map(Object.freeze));
 
 /** The items of PLANNING whose path is one of `paths`. */
@@ -68,7 +69,7 @@ const CHEVRON_RIGHT = '<path d="m9 5 7 7-7 7"></path>';
 
 /**
  * The small text at the right of a link: what the page holds right now.
- * `facts` is `{ name, members, startMonth }`; the export says what it gives.
+ * `facts` is `{ name, members, startMonth, openMonth }`; the export says what it gives, the month close the open month.
  */
 function note(key, { language, timeZone, facts }) {
   switch (key) {
@@ -76,6 +77,7 @@ function note(key, { language, timeZone, facts }) {
     case 'members': return facts.members.join(', ');
     case 'start': return facts.startMonth ? formatDate(new Date(`${facts.startMonth}-15T12:00:00Z`), language, timeZone, 'month') : '';
     case 'export': return t(language, 'more.note_export');
+    case 'close': return facts.openMonth ? formatDate(new Date(`${facts.openMonth}-15T12:00:00Z`), language, timeZone, 'month') : '';
     default: return '';
   }
 }
