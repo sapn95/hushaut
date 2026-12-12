@@ -167,4 +167,11 @@ export default {
   'cal.week_n': 'Week {n}',
   'cal.month_nav': 'Change month',
   'cal.empty_agenda_title': 'All clear',
+  'cal.fixed_title': 'Fixed costs due',
+  'cal.fixed_mark': 'Fixed costs due: {n}',
+  'cal.fixed_open': 'Open the fixed costs',
+  'cal.fixed_row': '{purpose}, CHF {amount}',
+  'cal.fixed_row_approx': '{purpose}, about CHF {amount}',
+  'cal.fixed_waiting': 'waits for its amount',
+  'cal.fixed_booked': 'booked',
 };

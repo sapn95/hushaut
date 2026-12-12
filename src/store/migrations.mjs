@@ -1013,4 +1013,60 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'receipt crosses households'); END;
     `,
   },
+  {
+    version: 14,
+    // The gaps between the concept and 0.16.0 (0.17.0, docs/adr/0015-fixed-costs-approximate-and-direct.md).
+    //
+    // `household_split_default` is the standard split of a household: one row
+    // at most, absent meaning "equal among everybody". Only `equal` and
+    // `percent` are stored. A percent default keeps the whole table of the
+    // members it was saved for (`percent`, a JSON object from member id to a
+    // whole percentage); whether it still fits the active members is decided
+    // when it is read (src/store/household.mjs), so a member who returns makes
+    // the saved table fit again. `version` counts the saves.
+    //
+    // The column `approx` of `repeating` marks a template whose amount is an estimate: it does
+    // not book itself, a person enters the amount (the entry waits, nothing is
+    // stored for the waiting). The column `direct` marks a template whose due
+    // day books each named person's own part as paid by that person for that
+    // person (the rent): the month view counts it, the balance does not move.
+    // Both belong to an expense entry only.
+    //
+    // A direct entry books one expense per person and due day, so the unique
+    // index of a booking gets a third column: `repeat_part` of `expense` is 0 for an
+    // ordinary booking and the person's id for a direct one (a CHECK keeps it
+    // equal to `paid_by` then, a trigger lets only a direct entry have one).
+    sql: `
+      CREATE TABLE household_split_default (
+        household_id INTEGER PRIMARY KEY REFERENCES household(id),
+        mode TEXT NOT NULL CHECK (mode IN ('equal', 'percent')),
+        percent TEXT CHECK (percent IS NULL OR json_valid(percent)),
+        version INTEGER NOT NULL CHECK (version >= 1),
+        updated_by INTEGER REFERENCES member(id),
+        updated_at TEXT NOT NULL,
+        CHECK ((mode = 'percent') = (percent IS NOT NULL))
+      ) STRICT;
+
+      CREATE TRIGGER household_split_default_household_insert BEFORE INSERT ON household_split_default
+      WHEN NEW.updated_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.updated_by)
+      BEGIN SELECT RAISE(ABORT, 'standard split crosses households'); END;
+      CREATE TRIGGER household_split_default_household_update BEFORE UPDATE ON household_split_default
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR (NEW.updated_by IS NOT NULL AND NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.updated_by))
+      BEGIN SELECT RAISE(ABORT, 'standard split crosses households'); END;
+
+      ALTER TABLE repeating ADD COLUMN approx INTEGER NOT NULL DEFAULT 0 CHECK (approx IN (0, 1) AND (approx = 0 OR kind = 'expense'));
+      ALTER TABLE repeating ADD COLUMN direct INTEGER NOT NULL DEFAULT 0 CHECK (direct IN (0, 1) AND (direct = 0 OR kind = 'expense'));
+
+      ALTER TABLE expense ADD COLUMN repeat_part INTEGER NOT NULL DEFAULT 0 CHECK (repeat_part = 0 OR repeat_part = paid_by);
+      DROP INDEX expense_repeat_due;
+      CREATE UNIQUE INDEX expense_repeat_due ON expense(repeating_id, due_day, repeat_part) WHERE repeating_id IS NOT NULL;
+      CREATE TRIGGER expense_repeat_part_insert BEFORE INSERT ON expense
+      WHEN NEW.repeat_part <> 0 AND NOT EXISTS (SELECT 1 FROM repeating WHERE id = NEW.repeating_id AND direct = 1)
+      BEGIN SELECT RAISE(ABORT, 'only a direct entry books a part'); END;
+      CREATE TRIGGER expense_repeat_part_update BEFORE UPDATE OF repeat_part, repeating_id ON expense
+      WHEN NEW.repeat_part IS NOT OLD.repeat_part OR NEW.repeating_id IS NOT OLD.repeating_id
+      BEGIN SELECT RAISE(ABORT, 'a booking keeps its entry and its part'); END;
+    `,
+  },
 ];

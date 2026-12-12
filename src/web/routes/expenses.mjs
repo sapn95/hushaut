@@ -32,6 +32,21 @@ function prefillOf(query) {
   return { purpose, category };
 }
 
+/**
+ * The checked shopping-list items `?finish=3.5.9` names, as ids. A value that is
+ * not such a list is no list, never an error (the page is a read). The ids are
+ * only carried to the form: the store takes off the ones that are still checked
+ * when the expense is saved.
+ */
+function finishOf(query) {
+  const asked = query.get('finish') ?? '';
+  if (!/^[1-9][0-9]{0,14}(\.[1-9][0-9]{0,14}){0,299}$/.test(asked)) return [];
+  return [...new Set(asked.split('.').map(Number))];
+}
+
+/** How many checked items stayed on the list after a save (`?left=2`), or 0. Anything else is ignored: the page is only a read. */
+const leftOf = query => (/^[1-9][0-9]{0,2}$/.test(query.get('left') ?? '') ? Number(query.get('left')) : 0);
+
 /** The id after `?deleted=`, or null. Anything else is ignored: the page is only a read. */
 const deletedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('deleted') ?? '') ? Number(query.get('deleted')) : null);
 
@@ -116,7 +131,7 @@ export const routes = [
       if (members.filter(m => m.active === 1).length < 2) return page(fewMembersPage(ctx));
       // `?shared=1` and `?shared=none` come from /share: a shared item the worker took, or one it did not. Anything else is no marker.
       const marker = ctx.query.get('shared');
-      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month, shared: marker === '1' || marker === 'none' ? marker : null, prefill: prefillOf(ctx.query) }));
+      return page(expenseFormPage({ ...ctx, members, openMonth: ctx.stores.household.get().open_month, shared: marker === '1' || marker === 'none' ? marker : null, prefill: prefillOf(ctx.query), defaultSplit: ctx.stores.household.defaultSplit(), finish: finishOf(ctx.query) }));
     },
   },
   {
@@ -134,6 +149,7 @@ export const routes = [
         locked: isLocked(expense.day, stores.household.get().open_month),
         photo: stores.receipts.meta(expense.id),
         uploadFailed: ctx.query.get('receipt') === 'failed',
+        stayed: leftOf(ctx.query),
       }));
     },
   },
@@ -146,15 +162,15 @@ export const routes = [
       const openMonth = stores.household.get().open_month;
       // Nothing to edit on a deleted expense or one in a closed month: its page says why.
       if (expense.deleted_at || isLocked(expense.day, openMonth)) return redirect(`${ctx.base}/expenses/${expense.id}`);
-      return page(expenseFormPage({ ...ctx, expense, members: stores.members.list(), openMonth, receipt: stores.receipts.meta(expense.id) }));
+      return page(expenseFormPage({ ...ctx, expense, members: stores.members.list(), openMonth, receipt: stores.receipts.meta(expense.id), lockedPayer: stores.expenses.partOf(expense.id) !== 0 }));
     },
   },
   {
     method: 'POST',
     path: '/api/expenses',
     handler: ctx => {
-      const { expense, created } = ctx.stores.expenses.create(ctx.body, writer(ctx));
-      return json(created ? 201 : 200, expense);
+      const { expense, created, finished } = ctx.stores.expenses.create(ctx.body, writer(ctx));
+      return json(created ? 201 : 200, finished === undefined ? expense : { ...expense, finished });
     },
   },
   {

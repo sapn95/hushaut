@@ -41,6 +41,7 @@ export default {
   'expenses.deleted': 'Gelöscht.',
   'expenses.undo': 'Rückgängig',
   'expenses.saved': 'Gespeichert.',
+  'expenses.finish_left': 'Auf der Einkaufsliste geblieben: {count}. Jemand hat den Haken inzwischen entfernt.',
   // the form
   'expenses.new_title': 'Neue Ausgabe',
   'expenses.edit_title': 'Ausgabe bearbeiten',
@@ -130,6 +131,7 @@ export default {
   'error.expense.deleted': 'Diese Ausgabe ist gelöscht. Stelle sie zuerst wieder her.',
   'error.expense.not_deleted': 'Diese Ausgabe ist nicht gelöscht. Lade die Seite neu.',
   'error.expense.locked': 'Dieser Monat ist abgeschlossen. Um die Ausgabe zu ändern, mach den Abschluss auf der Seite Monatsabschluss rückgängig. Das geht, solange seither nichts gebucht wurde.',
+  'error.expense.part_payer': 'Diesen Anteil einer Fixkosten-Buchung zahlt die Person selber. Die zahlende Person lässt sich nicht ändern.',
   'error.split.mode': 'Wähle, wie die Ausgabe aufgeteilt wird.',
   'error.split.members': 'Wähle mindestens eine Person, die mitzahlt.',
   'error.split.percent': 'Gib für jede Person eine ganze Prozentzahl von 0 bis 100 an.',
@@ -154,4 +156,6 @@ export default {
   'expenses.h_period': 'Zeitraum geändert von {from} auf {to}',
   'expenses.d_repeating': 'Gebucht von einem wiederkehrenden Eintrag.',
   'expenses.d_repeating_link': 'Eintrag ansehen',
+  'expenses.repeat_action': 'Wiederholen',
+  'expenses.repeat_hint': 'Macht aus dieser Ausgabe eine Fixkosten-Vorlage. Das Formular beginnt mit Betrag, Zweck und Aufteilung. Die erste Buchung ist einen Monat nach dieser Ausgabe fällig.',
 };

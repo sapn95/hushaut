@@ -51,4 +51,8 @@ export default {
   'home.settlement_restore_you': 'Du hast einen Ausgleich über CHF {amount} wiederhergestellt',
   'home.start_set': '{name} hat das Startsaldo gesetzt',
   'home.start_set_you': 'Du hast das Startsaldo gesetzt',
+  'home.fixed_title': 'Fixkosten warten',
+  'home.fixed_row': '{purpose}, fällig am {day}',
+  'home.fixed_first': 'Geschätzt CHF {amount}',
+  'home.fixed_suggest': 'Letzter Betrag CHF {amount}',
 };

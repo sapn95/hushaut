@@ -112,6 +112,7 @@ export const ERROR_KEYS = [...new Set([
   'error.expense.deleted',
   'error.expense.not_deleted',
   'error.expense.locked',
+  'error.expense.part_payer',
   'error.split.member',
   'error.settlement.from_member',
   'error.settlement.to_member',
@@ -156,6 +157,7 @@ export const ERROR_KEYS = [...new Set([
   // shopping list
   'error.list.text',
   'error.list.note',
+  'error.list.finish',
   'error.list.removed',
   'error.list.not_removed',
   'error.list.exists',
@@ -213,6 +215,15 @@ export const ERROR_KEYS = [...new Set([
   'error.repeat.paused',
   'error.repeat.not_paused',
   'error.repeat.booked',
+  'error.repeat.flag',
+  'error.repeat.approx_fixed',
+  'error.repeat.expense_only',
+  'error.repeat.waiting',
+  'error.repeat.not_approx',
+  'error.repeat.not_waiting',
+  'error.repeat.due_day',
+  // the standard split
+  'error.split_default.members',
   // budgets
   'error.budget.month',
   'error.budget.items',

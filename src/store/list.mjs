@@ -36,6 +36,29 @@ function parseText(value) {
   return text;
 }
 
+/**
+ * Takes the checked items among `ids` off the list in the transaction the
+ * caller is in: one history row (`finish`) that names the ids that went. An id
+ * that is not on the list, not checked or not of this household is left
+ * alone, so a repeat or a cart that changed since cannot take more than the
+ * person saw. Used when an expense that finishes the shopping is saved.
+ * Returns the ids that were taken off, ascending.
+ */
+export function finishItems(db, householdId, ctx, ids) {
+  if (ids.length === 0) return [];
+  const marks = ids.map(() => '?').join(', ');
+  const taken = db.all(
+    `SELECT id FROM list_item WHERE household_id = ? AND removed = 0 AND done = 1 AND id IN (${marks}) ORDER BY id`, householdId, ...ids,
+  ).map(row => row.id);
+  if (taken.length === 0) return [];
+  db.run(
+    `UPDATE list_item SET removed = 1, removed_at = ?, version = version + 1 WHERE household_id = ? AND removed = 0 AND done = 1 AND id IN (${taken.map(() => '?').join(', ')})`,
+    ctx.now.toISOString(), householdId, ...taken,
+  );
+  writeOp(db, householdId, ctx, { entity: 'list', action: 'finish', after: { ids: taken } });
+  return taken;
+}
+
 export function createList(db, { householdId }) {
   /** The item, removed or not, or undefined. */
   function load(id) {

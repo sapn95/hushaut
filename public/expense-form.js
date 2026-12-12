@@ -79,8 +79,10 @@ function collect() {
     split: readSplit(participants(), paidBy),
   };
   // The select says `none` for no time; the server reads that as none.
-  if (repeating) return { ...body, ...readSchedule(byId), period_of: byId('period_of').value };
-  return { ...body, day: byId('day').value, period: periodOn() ? { from: byId('period_from').value, to: byId('period_to').value } : null };
+  if (repeating) return { ...body, ...readSchedule(byId), period_of: byId('period_of').value, approx: byId('approx').checked, direct: byId('pay').value === 'direct' };
+  // The checked shopping-list items this expense finishes: the server takes exactly these off the list in the transaction that saves the expense.
+  const finish = form.dataset.finish ? form.dataset.finish.split(',').map(Number) : [];
+  return { ...body, day: byId('day').value, period: periodOn() ? { from: byId('period_from').value, to: byId('period_to').value } : null, ...(finish.length > 0 ? { finish_list: finish } : {}) };
 }
 
 /** The text for a refusal of the period. */
@@ -332,7 +334,11 @@ async function submitForm() {
     resetClientId(form);
     const month = typeof result.data?.day === 'string' ? result.data.day.slice(0, 7) : null;
     // The flags make the target page say that the save arrived, and when the photo did not.
-    if (photo === 'failed') go(`/expenses/${id}?saved=1&receipt=failed`);
+    // Checked items that somebody unchecked since the form opened stay on the list: the expense page says how many.
+    const finished = Array.isArray(result.data?.finished) ? result.data.finished.length : 0;
+    const left = Math.max(0, (form.dataset.finish ? form.dataset.finish.split(',').length : 0) - finished);
+    if (photo === 'failed') go(`/expenses/${id}?saved=1&receipt=failed${left > 0 ? `&left=${left}` : ''}`);
+    else if (left > 0 && !editing) go(`/expenses/${id}?saved=1&left=${left}`);
     else go(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
     return;
   }
@@ -371,6 +377,10 @@ if (form) {
   }
   byId('paid_by').addEventListener('input', update);
   if (repeating) {
+    // Each person pays directly: nobody is the payer, so the payer's field goes away.
+    const showPayer = () => { byId('payer-field').hidden = byId('pay').value === 'direct'; };
+    byId('pay').addEventListener('input', showPayer);
+    showPayer();
     for (const name of ['first_day', 'interval_months', 'day_of_month', 'weekend', 'last_day']) byId(name).addEventListener('input', () => showSchedulePreview(byId));
     showSchedulePreview(byId);
   }

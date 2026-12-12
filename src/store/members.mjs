@@ -366,6 +366,7 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
         OR EXISTS (SELECT 1 FROM chore_week WHERE done_by = ?1 OR handed_to = ?1 OR handed_by = ?1 OR skipped_by = ?1)
         OR EXISTS (SELECT 1 FROM waste WHERE created_by = ?1)
         OR EXISTS (SELECT 1 FROM household_note WHERE updated_by = ?1)
+        OR EXISTS (SELECT 1 FROM household_split_default WHERE updated_by = ?1)
         OR EXISTS (SELECT 1 FROM op WHERE member_id = ?1 AND NOT (entity = 'member' AND entity_id = ?1) AND entity <> 'feed') AS used`,
         id, householdId,
       ).used;

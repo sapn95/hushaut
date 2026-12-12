@@ -80,10 +80,10 @@ ${button({ label: text('list.save'), type: 'submit' })}
     title: text('list.done_title'),
     body: `<ul class="shop-items shop-done" id="list-done" aria-label="${esc(text('list.done_label'))}">${done.map(item => itemRow(item, language)).join('\n')}</ul>
 <div class="btn-row">
-${button({ label: text('list.record'), kind: 'primary', href: `${base}${expenseHref(purpose)}`, id: 'list-expense' })}
+${button({ label: text('list.finish'), kind: 'primary', href: `${base}${expenseHref(purpose, done.map(item => item.id))}`, id: 'list-expense' })}
 ${button({ label: text('list.clear_done'), kind: 'secondary', id: 'list-clear' })}
 </div>
-<p class="hint">${esc(text('list.record_hint'))}</p>`,
+<p class="hint" id="list-finish-hint">${esc(text('list.finish_hint'))}</p>`,
   });
   // The status line and the row template sit outside the grid, so that neither takes a cell.
   // One small box says what the device holds (role="status", so a screen reader hears each change); the script fills the text, and adds the sentence about what needs a connection while that is locked. The controls it locks point to it with aria-describedby.

@@ -15,7 +15,7 @@ export function createExporter(db, { householdId, household, chores, waste, note
    * well. `repeating` is the entries, without the retry key. `budgets` is every budget change, `[{ category, from_month, amount, set_by, set_at }]`: the budget of a month is the latest row not after it. Deleted bookings are left out unless `includeDeleted` is true; they then
    * carry `deleted_at`. An event is its stored columns without the retry key,
    * plus `members`: the ids it concerns, empty for everybody, and `skips`: the days of a repeating event that are left out, `[{ day, reason }]`. No feed and no
-   * token hash leave the store. `chores` is every chore with its rotation rows (`rotation`: `[{ member, position, from_week, to_week }]`, the order of the people and the weeks each one stands in it) and the weeks that have a state (`weeks`: done, handed over or skipped, with who and when); `waste` is the waste collection entries, `[{ id, kind, label, day, every_weeks, until_day, deleted_at, version, created_by, created_at }]`; `notes` is the household notes, `{ body, version, updated_by, updated_at }`, the text in full, because it may hold a password and the export is the one place besides its own page that has it. `push_kinds` is the notification kinds each member has on or off, `[{ member, kind, enabled }]`, the defaults where nothing was chosen; the addresses and keys of the browsers are not in it, because they are credentials of those browsers and no use in another app. `list` is the shopping list: `[{ id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version }]`, the flags as booleans; removed items only with `includeDeleted`.
+   * token hash leave the store. `chores` is every chore with its rotation rows (`rotation`: `[{ member, position, from_week, to_week }]`, the order of the people and the weeks each one stands in it) and the weeks that have a state (`weeks`: done, handed over or skipped, with who and when); `waste` is the waste collection entries, `[{ id, kind, label, day, every_weeks, until_day, deleted_at, version, created_by, created_at }]`; `notes` is the household notes, `{ body, version, updated_by, updated_at }`, the text in full, because it may hold a password and the export is the one place besides its own page that has it. `default_split` is the standard split, `null` while nobody saved one, else `{ mode, percent, version, updated_by, updated_at }` (`percent` is a table from member id to whole percent, or null for equal); `repeating` entries carry `approx` and `direct` (0 or 1). `push_kinds` is the notification kinds each member has on or off, `[{ member, kind, enabled }]`, the defaults where nothing was chosen; the addresses and keys of the browsers are not in it, because they are credentials of those browsers and no use in another app. `list` is the shopping list: `[{ id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version }]`, the flags as booleans; removed items only with `includeDeleted`.
    */
   function data({ includeDeleted = false } = {}) {
     const live = includeDeleted ? '' : 'AND deleted_at IS NULL';
@@ -65,7 +65,7 @@ export function createExporter(db, { householdId, household, chores, waste, note
         `SELECT id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at, deleted_at FROM settlement WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ),
       repeating: db.all(
-        `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months, weekend, period_of,
+        `SELECT id, kind, purpose, amount, category, paid_by, split, from_member, to_member, way, first_day, last_day, day_of_month, interval_months, weekend, period_of, approx, direct,
                 paused, skip_before, ended_at, version, created_by, created_at FROM repeating WHERE household_id = ? ORDER BY id`, householdId,
       ).map(row => ({ ...row, split: row.split === null ? null : JSON.parse(row.split) })),
       budgets: db.all(
@@ -83,6 +83,7 @@ export function createExporter(db, { householdId, household, chores, waste, note
       waste: waste.exportRows({ includeDeleted }),
       notes: notes.get(),
       push_kinds: push.exportKinds(),
+      default_split: household.exportSplit(),
     };
   }
 

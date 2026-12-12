@@ -51,4 +51,8 @@ export default {
   'home.settlement_restore_you': 'You restored a settlement of CHF {amount}',
   'home.start_set': '{name} set the start balance',
   'home.start_set_you': 'You set the start balance',
+  'home.fixed_title': 'Fixed costs waiting',
+  'home.fixed_row': '{purpose}, due {day}',
+  'home.fixed_first': 'Estimate CHF {amount}',
+  'home.fixed_suggest': 'Last amount CHF {amount}',
 };

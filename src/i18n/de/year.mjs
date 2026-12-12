@@ -18,5 +18,5 @@ export default {
   'year.planned_word': 'vorausgerechnet',
   'year.legend': 'Gestrichelt und getönt: ein Monat, der noch kommt. Ein Stern: noch nicht gebucht, vorausgerechnet aus einem wiederkehrenden Eintrag.',
   'year.total': 'Total {year}',
-  'year.repeating_link': 'Wiederkehrende Einträge',
+  'year.repeating_link': 'Fixkosten',
 };

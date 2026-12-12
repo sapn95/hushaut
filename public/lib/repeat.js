@@ -245,6 +245,16 @@ export function buildYear({ year, today, members, shown, expenses, settlements, 
         // The same period the booking will get, so that a rent paid on the 25th for the next month is projected as such.
         // The period comes from the nominal month, never from the day a weekend rule moved the booking to.
         const period = bookingPeriod(dueDay, entry.period_of);
+        if (entry.direct) {
+          // Each person pays their own part: the same rows the store books, so a person's `paid` and `owed` rise together and the balance does not move.
+          const cut = computeShares({ amount: entry.amount, paidBy: entry.paid_by, split: entry.split, period, stays });
+          for (const part of cut.ok ? cut.shares.filter(share => share.amount > 0) : []) {
+            const own = { mode: 'equal', members: [part.member] };
+            const computed = computeShares({ amount: part.amount, paidBy: part.member, split: own, period, stays });
+            if (computed.ok) book({ day, paid_by: part.member, amount: part.amount, split: own, period, shares: computed.shares }, true);
+          }
+          continue;
+        }
         const computed = computeShares({ amount: entry.amount, paidBy: entry.paid_by, split: entry.split, period, stays });
         if (computed.ok) book({ day, paid_by: entry.paid_by, amount: entry.amount, split: entry.split, period, shares: computed.shares }, true);
       }
@@ -275,4 +285,39 @@ export function buildYear({ year, today, members, shown, expenses, settlements, 
     months: result,
     members: ids.map(id => ({ member: id, ...sum(result.map(m => m.members.find(row => row.member === id))) })),
   };
+}
+
+/**
+ * What the running templates add up to per month, for the fixed-costs page.
+ * `entries` are the stored entries (`status`, `kind`, `amount`, `split`,
+ * `interval_months`, `approx`, `direct`, `paid_by`); `viewer` is the member
+ * looking. Only running expense entries count: a paused or ended one costs
+ * nothing now, and a standing order moves money between people and is no
+ * cost. A template's month is its amount over its interval (yearly by 12,
+ * quarterly by 3, and so on), rounded to whole Rappen for each template, so
+ * the lines of a page add up to its total. The person's part is their share of
+ * that rounded month, so the parts of all people add up to it.
+ *
+ * Returns `{ household, mine, estimate, entries: [{ id, month, mine, approx,
+ * direct }] }`: `estimate` is true when any counted template is approximate
+ * (the sums are then estimates), `mine` is 0 for a template the person is not
+ * in. A split that does not work out counts for the household only.
+ */
+export function monthlyTotals(entries, viewer) {
+  const lines = [];
+  let household = 0;
+  let mine = 0;
+  let estimate = false;
+  for (const entry of entries) {
+    if (entry.status !== 'active' || entry.kind !== 'expense') continue;
+    const month = Math.round(entry.amount / entry.interval_months);
+    // The month is cut between the people, not each person's part rounded on its own, so the parts add up to the month to the Rappen.
+    const cut = month > 0 ? computeShares({ amount: month, paidBy: entry.paid_by, split: entry.split }) : { ok: false };
+    const own = cut.ok ? cut.shares.find(share => share.member === viewer)?.amount ?? 0 : 0;
+    household += month;
+    mine += own;
+    estimate ||= Boolean(entry.approx);
+    lines.push({ id: entry.id, month, mine: own, approx: Boolean(entry.approx), direct: Boolean(entry.direct) });
+  }
+  return { household, mine, estimate, entries: lines };
 }

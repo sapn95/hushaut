@@ -41,10 +41,12 @@ test('validate: types, lengths, enums, formats, unknown fields, nesting, and con
   assert.match(text({ amount: true }), /amount: does not fit/);
   assert.match(text({ amount: 0 }), /amount: does not fit/);
   assert.match(text({ extra: 1 }), /"extra": is not a known field/);
-  assert.match(text({ split: { mode: 'percent' } }), /split.mode: must be one of equal/);
+  assert.match(text({ split: { mode: 'fixed' } }), /split.mode: must be one of equal, percent/);
+  assert.match(text({ split: { mode: 'percent', percent: [{ member: 'Luca', percent: 101 }] } }), /split.percent\[0\].percent: must be at most 100/);
+  assert.match(text({ split: { mode: 'percent', percent: [{ member: 'Luca' }] } }), /split.percent\[0\].percent: is required/);
   assert.match(text({ split: { mode: 'equal', members: [] } }), /split.members: must have at least 1/);
   assert.match(text({ split: { mode: 'equal', members: ['a', 5] } }), /split.members\[1\]: must be string/);
-  // The only mode is the default, so it may be left out.
+  // A split is optional, and an empty one means the household's standard.
   assert.equal(text({ split: {} }), '');
   assert.match(text({ request_id: 'short' }), /request_id: has the wrong form/);
   assert.match(text({ household: 1.5 }), /household: must be integer/);

@@ -18,5 +18,5 @@ export default {
   'year.planned_word': 'projected',
   'year.legend': 'Dashed and tinted: a month still to come. A star: not booked yet, projected from a repeating entry.',
   'year.total': 'Total {year}',
-  'year.repeating_link': 'Repeating entries',
+  'year.repeating_link': 'Fixed costs',
 };

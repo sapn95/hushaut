@@ -41,7 +41,7 @@ test('a database filled at version 1 (0.1.1) comes through migrations 2 and 3 un
   version1(dir).close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.deepEqual(db.all('SELECT id, household_id, name, short, active, role FROM member ORDER BY id'), [
       { id: 1, household_id: 1, name: 'Luca', short: 'LU', active: 1, role: 'admin' },
       { id: 2, household_id: 1, name: 'Mara', short: 'MA', active: 0, role: 'member' },
@@ -73,7 +73,7 @@ function rawBalances(db) {
 }
 
 /** A row without the columns migrations 5, 7 and 8 add (an event's category, not an expense's), so that a snapshot taken before them compares with the row after. */
-const withoutRelease5 = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['moved_in', 'moved_out', 'period_from', 'period_to', 'days', 'stay_in', 'stay_out', 'repeating_id', 'due_day', 'signin_picture'].includes(name) && !(name === 'category' && 'recur_until' in row)));
+const withoutRelease5 = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['moved_in', 'moved_out', 'period_from', 'period_to', 'days', 'stay_in', 'stay_out', 'repeating_id', 'due_day', 'signin_picture', 'repeat_part', 'approx', 'direct'].includes(name) && !(name === 'category' && 'recur_until' in row)));
 
 const TABLES = ['member', 'member_email', 'expense', 'share', 'settlement', 'carry', 'op'];
 
@@ -116,7 +116,7 @@ test('a 0.2.1 database with data migrates: every row survives with its id, in ho
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(db.get('PRAGMA foreign_keys').foreign_keys, 1, 'the keys are on again');
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     assert.deepEqual(db.all('SELECT id, name, start_month, open_month, created_at FROM household'), [
@@ -232,7 +232,7 @@ test('running the program again on a migrated database changes nothing', () => w
   openDatabase(dir).close();
   const again = openDatabase(dir);
   try {
-    assert.equal(again.version(), 13);
+    assert.equal(again.version(), 14);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM member').n, 3);
     assert.equal(again.get('SELECT COUNT(*) AS n FROM expense').n, 2);
   } finally {
@@ -557,7 +557,7 @@ test('a 0.3.0 database (version 3) upgrades to the calendar and keeps every row'
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[3].rebuild, undefined, 'the calendar tables are new, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -607,7 +607,7 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[4].rebuild, undefined, 'only columns and tables are added, so no table is rebuilt');
     for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(withoutRelease5), snapshot[table], `${table} is unchanged`);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
@@ -636,13 +636,13 @@ test('a 0.4.0 database (version 4) upgrades to periods and repeating entries, ke
 }));
 
 test('migration 5 holds the columns, tables, triggers and indexes that are listed, and the versions count up without a gap', () => withDir(dir => {
-  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  assert.deepEqual(MIGRATIONS.map(m => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   const db = openDatabase(dir);
   try {
     const names = type => db.all("SELECT name FROM sqlite_master WHERE type = ? AND (name GLOB '*repeat*' OR name GLOB '*stay*' OR name GLOB '*period*') ORDER BY name", type).map(r => r.name);
     assert.deepEqual(names('table'), ['repeating']);
     assert.deepEqual(names('trigger'), [
-      'expense_period_insert', 'expense_period_update', 'expense_repeating_insert', 'expense_repeating_update', 'member_stay_insert', 'member_stay_update',
+      'expense_period_insert', 'expense_period_update', 'expense_repeat_part_insert', 'expense_repeat_part_update', 'expense_repeating_insert', 'expense_repeating_update', 'member_stay_insert', 'member_stay_update',
       'repeating_household_insert', 'repeating_household_update', 'repeating_period_of_insert', 'repeating_period_of_update', 'settlement_repeating_insert', 'settlement_repeating_update',
     ]);
     assert.deepEqual(names('index').filter(n => !n.startsWith('sqlite_')), ['expense_repeat_due', 'repeating_client', 'repeating_household', 'settlement_repeat_due']);
@@ -651,6 +651,8 @@ test('migration 5 holds the columns, tables, triggers and indexes that are liste
       'day_of_month', 'interval_months', 'paused', 'skip_before', 'ended_at', 'version', 'client_id', 'created_by', 'created_at',
       // Added by migration 6.
       'period_of', 'weekend',
+      // Added by migration 14.
+      'approx', 'direct',
     ]);
   } finally {
     db.close();
@@ -709,10 +711,10 @@ test('a 0.5.0 database (version 5) upgrades to rent paid ahead, the weekend rule
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[5].rebuild, undefined, 'only columns and a table are added, so no table is rebuilt');
     // Every old column keeps its value; the two new ones of an old entry say what 0.5.0 did.
-    const added = new Set(['period_of', 'weekend', 'signin_picture']);
+    const added = new Set(['period_of', 'weekend', 'signin_picture', 'repeat_part', 'approx', 'direct']);
     for (const table of tables) {
       const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => !added.has(name))));
       assert.deepEqual(now, snapshot[table], `${table} is unchanged`);
@@ -790,10 +792,10 @@ test('a 0.6.0 database (version 6) upgrades to budgets and the sign-in picture, 
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[6].rebuild, undefined, 'only a column and two tables are added, so no table is rebuilt');
     for (const table of tables) {
-      const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => name !== 'signin_picture')));
+      const now = db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => !['signin_picture', 'repeat_part', 'approx', 'direct'].includes(name))));
       assert.deepEqual(now, snapshot[table], `${table} is unchanged`);
     }
     assert.deepEqual(db.all('SELECT DISTINCT signin_picture FROM member'), [{ signin_picture: 1 }], 'the new switch is on for everybody: it only matters once the operator turns the option on');
@@ -838,9 +840,11 @@ test('a 0.8.0 database (version 7) upgrades to categories and left-out days, and
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[7].rebuild, undefined, 'a column and a table are added, so no table is rebuilt');
-    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
+    // Migration 14, which this database meets on the way, adds three columns of its own.
+    const afterFourteen = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['repeat_part', 'approx', 'direct'].includes(name)));
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(afterFourteen), snapshot[table], `${table} is unchanged`);
     // Every old column of every event is what it was; the new one says "other".
     assert.deepEqual(db.all('SELECT * FROM event ORDER BY id').map(({ category, ...row }) => [category, row]), events.map(row => ['other', row]));
     assert.equal(db.get('SELECT COUNT(*) AS n FROM event_skip').n, 0);
@@ -876,9 +880,10 @@ test('a 0.14.0 database (version 12) upgrades to receipt photos: every row is un
 
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 13);
+    assert.equal(db.version(), 14);
     assert.equal(MIGRATIONS[12].rebuild, undefined, 'a table is added, so no table is rebuilt');
-    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`), snapshot[table], `${table} is unchanged`);
+    const afterFourteen = row => Object.fromEntries(Object.entries(row).filter(([name]) => !['repeat_part', 'approx', 'direct'].includes(name)));
+    for (const table of tables) assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1, 2`).map(afterFourteen), snapshot[table], `${table} is unchanged`);
     assert.equal(db.get('SELECT COUNT(*) AS n FROM expense_receipt').n, 0);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
     const home = createStores(db, { timeZone: 'Europe/Zurich' }).forHousehold(1);
@@ -892,6 +897,62 @@ test('a 0.14.0 database (version 12) upgrades to receipt photos: every row is un
     assert.match(thrown(insert('image/jpeg', Buffer.alloc(0))).message, /CHECK/);
     assert.match(thrown(insert('image/jpeg', Buffer.alloc(716801))).message, /CHECK/);
     assert.match(thrown(insert('image/jpeg', Buffer.from([1]), 2)).message, /crosses households/);
+  } finally {
+    db.close();
+  }
+}));
+
+test('a 0.16.0 database (version 13) upgrades to the standard split, approximate and direct entries: rows unchanged, the booking key widened, the new rules hold', () => withDir(dir => {
+  const old = openDatabase(dir, MIGRATIONS.slice(0, 13));
+  assert.equal(old.version(), 13);
+  old.run("INSERT INTO household (id, name, start_month, open_month, created_at) VALUES (1, 'Example_Home', '2026-12', '2026-12', '2026-12-01T08:00:00.000Z'), (2, 'Example_Other', '2026-12', '2026-12', '2026-12-02T08:00:00.000Z')");
+  old.run("INSERT INTO member (id, household_id, name, short, language, role, created_at) VALUES (1, 1, 'Luca', 'LU', 'de', 'admin', 'now'), (2, 1, 'Mara', 'MA', 'en', 'member', 'now'), (3, 2, 'Noah', 'NO', 'de', 'admin', 'now')");
+  old.run(`INSERT INTO repeating (id, household_id, kind, purpose, amount, category, paid_by, split, first_day, day_of_month, created_by, created_at)
+           VALUES (1, 1, 'expense', 'Example_Rent', 200000, 'fixed', 1, '{"mode":"equal","members":[1,2]}', '2026-12-01', 1, 1, 'now')`);
+  old.run("INSERT INTO expense (id, household_id, amount, purpose, day, category, paid_by, split, repeating_id, due_day, created_at) VALUES (5, 1, 200000, 'Example_Rent', '2026-12-01', 'fixed', 1, '{}', 1, '2026-12-01', 'now')");
+  const tables = ['repeating', 'expense'];
+  const snapshot = Object.fromEntries(tables.map(table => [table, old.all(`SELECT * FROM ${table} ORDER BY 1`)]));
+  old.close();
+
+  const db = openDatabase(dir);
+  try {
+    assert.equal(db.version(), 14);
+    assert.equal(MIGRATIONS[13].rebuild, undefined, 'only columns, a table and an index are added, so no table is rebuilt');
+    const added = new Set(['approx', 'direct', 'repeat_part']);
+    for (const table of tables) {
+      assert.deepEqual(db.all(`SELECT * FROM ${table} ORDER BY 1`).map(row => Object.fromEntries(Object.entries(row).filter(([name]) => !added.has(name)))), snapshot[table], `${table} is unchanged`);
+    }
+    assert.deepEqual(db.get('SELECT approx, direct FROM repeating'), { approx: 0, direct: 0 }, 'an old entry is neither approximate nor direct');
+    assert.equal(db.get('SELECT repeat_part FROM expense').repeat_part, 0);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM household_split_default').n, 0, 'nobody saved a standard split: equal, as before');
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);
+
+    const booking = (part, paidBy = part) => () => db.run(
+      "INSERT INTO expense (household_id, amount, purpose, day, category, paid_by, split, repeating_id, due_day, repeat_part, created_at) VALUES (1, 100, 'x', '2026-12-01', 'fixed', ?, '{}', 1, '2026-12-01', ?, 'now')", paidBy, part,
+    );
+    // The old key still holds: one ordinary booking per entry and due day.
+    assert.match(thrown(booking(0, 1)).message, /UNIQUE/);
+    // A part of a person needs a direct entry, and is that person's own.
+    assert.match(thrown(booking(2)).message, /only a direct entry/);
+    db.run('UPDATE repeating SET direct = 1 WHERE id = 1');
+    assert.match(thrown(booking(2, 1)).message, /CHECK/);
+    booking(2)();
+    booking(1)();
+    assert.match(thrown(booking(2)).message, /UNIQUE/, 'a direct entry books one part per person and due day, not two');
+    assert.match(thrown(() => db.run('UPDATE expense SET repeat_part = 0 WHERE repeat_part = 2')).message, /keeps its entry and its part/);
+    // An estimate and a direct payment belong to an expense entry.
+    const order = flags => () => db.run(
+      `INSERT INTO repeating (household_id, kind, amount, from_member, to_member, way, first_day, day_of_month, created_at, ${flags}) VALUES (1, 'settlement', 100, 2, 1, 'bank', '2026-12-01', 1, 'now', 1)`,
+    );
+    assert.match(thrown(order('approx')).message, /CHECK/);
+    assert.match(thrown(order('direct')).message, /CHECK/);
+    // The standard split: equal has no table, percent has one, and a member of another household cannot save it.
+    const save = (mode, percent, by) => () => db.run("INSERT INTO household_split_default (household_id, mode, percent, version, updated_by, updated_at) VALUES (1, ?, ?, 1, ?, 'now')", mode, percent, by);
+    assert.match(thrown(save('equal', '{}', 1)).message, /CHECK/);
+    assert.match(thrown(save('percent', null, 1)).message, /CHECK/);
+    assert.match(thrown(save('fixed', null, 1)).message, /CHECK/);
+    assert.match(thrown(save('equal', null, 3)).message, /crosses households/);
+    save('percent', '{"1":60,"2":40}', 2)();
   } finally {
     db.close();
   }

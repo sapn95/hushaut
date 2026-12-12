@@ -145,6 +145,54 @@ const balance = {
   },
 };
 
+/** A split as the tools show it, with names: equal has the members, percent the whole percentages by name. */
+function splitOut(split, profile) {
+  const out = { mode: split.mode, members: split.members.map(m => profile.name(m)) };
+  if (split.mode === 'percent') out.percent = split.members.map(m => ({ member: profile.name(m), percent: split.percent[String(m)] }));
+  return out;
+}
+
+/**
+ * The split a new expense gets: what the caller asked for, else the household's
+ * standard split. "Asked for" is a mode or members; an empty object is none.
+ * A percent split names its people in `percent` and not in `members`. Returns
+ * `{ split, shown }`: the split for the app and the same with names, which is
+ * what a repeat has to be sent with.
+ */
+function splitFor(profile, given) {
+  const asked = given !== undefined && (given.mode !== undefined || given.members !== undefined || given.percent !== undefined);
+  if (asked && given.mode === 'percent') {
+    if (given.members !== undefined) refuse('A percent split names its people in "split.percent", not in "split.members".');
+    if (given.percent === undefined) refuse('A percent split needs "split.percent": one entry with a member and a whole percentage for each person.');
+    const entries = given.percent.map(entry => ({ id: memberNamed(profile, entry.member, '"split.percent"'), percent: entry.percent }));
+    if (new Set(entries.map(entry => entry.id)).size !== entries.length) refuse('"split.percent" names a member twice.');
+    return percentSplit(profile, entries.map(entry => entry.id), Object.fromEntries(entries.map(entry => [String(entry.id), entry.percent])));
+  }
+  if (asked && (given.percent !== undefined)) refuse('"split.percent" goes with the mode "percent".');
+  if (asked) {
+    const members = given.members === undefined
+      ? profile.members.filter(m => m.active).map(m => m.id)
+      : [...new Set(given.members.map(name => memberNamed(profile, name, '"split.members"')))];
+    return { split: { mode: 'equal', members }, shown: { mode: 'equal', members: members.map(m => profile.name(m)) } };
+  }
+  // Nothing asked: the household's standard split, which the app has already checked against the active members.
+  const standard = profile.default_split;
+  if (standard?.mode === 'percent') {
+    const ids = Object.keys(standard.percent).map(Number);
+    return percentSplit(profile, ids, standard.percent);
+  }
+  const members = profile.members.filter(m => m.active).map(m => m.id);
+  return { split: { mode: 'equal', members }, shown: { mode: 'equal', members: members.map(m => profile.name(m)) } };
+}
+
+/** A percent split for the app, and the same by name for a repeat. */
+function percentSplit(profile, ids, percent) {
+  return {
+    split: { mode: 'percent', members: ids, percent },
+    shown: { mode: 'percent', percent: ids.map(id => ({ member: profile.name(id), percent: percent[String(id)] })) },
+  };
+}
+
 /** One expense as the tools show it. `full` adds the shares and the entry details. */
 function expenseOut(e, profile, { full = false } = {}) {
   const row = {
@@ -154,7 +202,7 @@ function expenseOut(e, profile, { full = false } = {}) {
     category: e.category,
     amount: rappenText(e.amount),
     paid_by: profile.name(e.paid_by),
-    split: { mode: e.split.mode, members: e.split.members.map(m => profile.name(m)) },
+    split: splitOut(e.split, profile),
   };
   if (!full) return row;
   return {
@@ -344,7 +392,7 @@ const newRequestId = () => randomUUID().replaceAll('-', '');
 const expenseAdd = {
   name: 'hushaut_expense_add',
   title: 'Enter an expense',
-  description: 'Enters one expense, paid by the caller unless another member is named, split equally among the household unless members are named.',
+  description: 'Enters one expense, paid by the caller unless another member is named. Without "split" it uses the household\'s standard split (equal among every active member, or the percentages the household saved under More). "split.members" narrows it to an equal split among them, "split.percent" gives percentages.',
   inputSchema: input({
     amount: {
       oneOf: [{ type: 'string', pattern: '^[0-9]{1,6}(\\.[0-9]{1,2})?$' }, { type: 'number', exclusiveMinimum: 0, maximum: 100000 }],
@@ -357,11 +405,23 @@ const expenseAdd = {
     split: {
       type: 'object',
       properties: {
-        mode: { type: 'string', enum: ['equal'] },
-        members: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 40 }, description: 'Names or short codes of those who share it. Default: every active member.' },
+        mode: { type: 'string', enum: ['equal', 'percent'], description: 'equal (the default when "members" is given) or percent.' },
+        members: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', minLength: 1, maxLength: 40 }, description: 'For an equal split: names or short codes of those who share it. Default: every active member.' },
+        percent: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: 'object',
+            properties: { member: { type: 'string', minLength: 1, maxLength: 40 }, percent: { type: 'integer', minimum: 0, maximum: 100 } },
+            required: ['member', 'percent'],
+            additionalProperties: false,
+          },
+          description: 'For mode percent: a member (name or short code) and a whole percentage for each person who shares it. They must add up to 100.',
+        },
       },
       additionalProperties: false,
-      description: 'Only an equal split is offered, so "mode" may be left out. Default: equal among every active member.',
+      description: 'Default when left out: the household\'s standard split, which is equal among every active member until the household saves percentages (the answer says which one was used).',
     },
     request_id: { type: 'string', pattern: REQUEST_ID, description: 'Optional. Repeating a call with the same request_id and the same values cannot book twice. Given back in the answer.' },
   }, ['amount', 'purpose']),
@@ -374,11 +434,12 @@ const expenseAdd = {
     const id = await householdOf(ctx, args);
     const profile = await profileOf(ctx, id);
     const paidBy = args.paid_by === undefined ? profile.me : memberNamed(profile, args.paid_by, '"paid_by"');
-    const members = args.split?.members === undefined
-      ? profile.members.filter(m => m.active).map(m => m.id)
-      : [...new Set(args.split.members.map(name => memberNamed(profile, name, '"split.members"')))];
+    const { split, shown } = splitFor(profile, args.split);
+    const standard = args.split === undefined || (args.split.mode === undefined && args.split.members === undefined && args.split.percent === undefined);
+    // Without a split the household's standard applies, and the answer says which one, and when a saved percent split no longer fitted.
+    const used = !standard ? [] : [split.mode === 'percent' ? 'Split: the household\'s standard split (percent).' : profile.default_split?.fell_back ? 'Split: equal among the active members. The household\'s saved percentages no longer fit its members, so the standard fell back to equal.' : 'Split: equal among the active members (the household\'s standard).'];
     const requestId = args.request_id ?? newRequestId();
-    const booking = { amount: rappen, purpose, day: args.date ?? profile.today, category: args.category ?? 'other', paid_by: paidBy, split: { mode: 'equal', members } };
+    const booking = { amount: rappen, purpose, day: args.date ?? profile.today, category: args.category ?? 'other', paid_by: paidBy, split };
     // The values the request was sent with, defaults included. The app compares all of them with a repeat of the
     // same request_id, so an unsure write is repeated with these and not with the first arguments (a default
     // date would be another day after midnight).
@@ -389,7 +450,7 @@ const expenseAdd = {
       date: booking.day,
       paid_by: profile.name(paidBy),
       category: booking.category,
-      split: { mode: 'equal', members: members.map(m => profile.name(m)) },
+      split: shown,
     };
     const { data: booked, status } = await ask(ctx, 'POST', `${base(id)}/api/expenses`, { client_id: requestId, ...booking }, {
       write: true,
@@ -399,6 +460,7 @@ const expenseAdd = {
     });
     return reply([
       status === 201 ? `Entered expense ${booked.id}: ${rappenText(booked.amount)} CHF on ${booked.day}. ${SAVED_NOTE}` : `Expense ${booked.id} is the answer to this request_id. ${REPEAT_NOTE}`,
+      ...used,
       `request_id: ${requestId}`,
     ], { household: id, currency: 'CHF', request_id: requestId, entered: status === 201, expense: expenseOut(booked, profile) });
   },

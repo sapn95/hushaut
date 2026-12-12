@@ -1555,6 +1555,7 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 /* A state in a word, so that colour is never the only sign: a paused entry has a dashed border, an ended one is quieter. */
 .badge { display: inline-block; padding: 2px 10px; border: 1.5px solid var(--control); border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .badge-paused { border-style: dashed; }
+.badge-waiting { border-style: dotted; border-width: 2px; }
 .badge-ended { border-color: var(--line); color: var(--muted); }
 
 .c-period, .c-repeat { overflow-wrap: anywhere; }
@@ -1729,6 +1730,24 @@ form[hidden] { display: none; }
 .waste-day { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); }
 .waste-day .icon { flex: none; color: var(--muted); }
 .waste-what { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+
+/* The first items of the shopping list on the overview, and the fixed costs that wait for an amount. */
+.list-peek { margin: 0 0 8px; padding-left: 1.1rem; }
+.list-peek li { margin: 2px 0; overflow-wrap: anywhere; }
+.wait-list { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.wait-item { padding-top: 12px; border-top: 1px solid var(--line); }
+.wait-item:first-child { padding-top: 0; border-top: 0; }
+.wait-title { margin: 0 0 2px; overflow-wrap: anywhere; }
+.wait-form .form-actions { margin-top: 8px; }
+/* The waiting fixed costs on the overview: each row is a link with the height of a touch target, the amount on its own line. */
+.wait-links { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.wait-link { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 6px 0; overflow-wrap: anywhere; }
+.wait-link .hint { white-space: nowrap; }
+/* The standard split page is one column: the fields, then the save button right under them. */
+.split-form { display: flex; flex-direction: column; gap: 14px; max-width: 36rem; }
+.split-default-percent { display: flex; flex-direction: column; gap: 14px; }
+.split-default-percent[hidden] { display: none; }
+.split-sum { margin: 0; font-weight: 600; }
 .waste-when { color: var(--muted); font-size: 0.9375rem; text-align: right; }
 .waste-soon { font-weight: 700; color: var(--ink); }
 .cal-extra { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--dash); }

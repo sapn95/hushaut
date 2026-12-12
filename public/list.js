@@ -110,6 +110,8 @@ function lockTools() {
     }
   }
   if (clearButton) setLocked(clearButton, off);
+  // Finishing the shopping opens a page that is not kept for offline use, and the expense it leads to must not pass changes that wait on this device.
+  if (expenseLink) setLocked(expenseLink, off);
 }
 
 /** Puts a text in the state line and shows it. */
@@ -170,11 +172,15 @@ function fill(row, item) {
   markPending(row, false);
 }
 
+/** The numeric id of an item the server knows, or null for a row made on the device that has none yet. */
+const serverId = row => (/^[0-9]+$/.test(row.dataset.id) ? Number(row.dataset.id) : null);
+
 /** Shows or hides what depends on how many rows each list has, and points the expense link at the checked items. */
 function refresh() {
   emptyNote.hidden = rowsOf(openList).length > 0;
   doneWrap.hidden = rowsOf(doneList).length === 0;
-  expenseLink.href = withBase(expenseHref(purposeOf(rowsOf(doneList).map(row => row.dataset.text))));
+  const cart = rowsOf(doneList);
+  expenseLink.href = withBase(expenseHref(purposeOf(cart.map(row => row.dataset.text)), cart.map(serverId).filter(id => id !== null)));
   lockTools();
 }
 
@@ -234,9 +240,6 @@ async function toggle(row) {
   home.insertBefore(row, [...home.children].filter(other => other !== row)[index] ?? null);
   failed(result);
 }
-
-/** The numeric id of an item the server knows, or null for a row made on the device that has none yet. */
-const serverId = row => (/^[0-9]+$/.test(row.dataset.id) ? Number(row.dataset.id) : null);
 
 /** Asks the browser for a Background Sync, so the service worker can wake the page when the connection is back. A browser without it relies on the online event. */
 function wake() {
@@ -573,6 +576,11 @@ if (root) {
   });
 
   document.getElementById('list-edit-cancel').addEventListener('click', closeEdit);
+
+  // A link that is switched off must not be followed: the state line says why.
+  expenseLink.addEventListener('click', event => {
+    if (locked()) event.preventDefault();
+  });
 
   clearButton.addEventListener('click', async () => {
     if (locked()) return;

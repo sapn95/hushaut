@@ -51,7 +51,11 @@ export function purposeOf(texts) {
  * The address of the new-expense form for a shopping trip, without the
  * household prefix: the purpose and the category groceries, which the form
  * takes from the query. An empty purpose leaves the field to the person.
+ * `ids` are the checked items the trip finishes (`?finish=3.5.9`): the form
+ * sends them with the expense, and the server takes exactly those off the list
+ * in the transaction that saves it. None leaves the list alone.
  */
-export function expenseHref(purpose) {
-  return `/expenses/new?${purpose ? `purpose=${encodeURIComponent(purpose)}&` : ''}category=groceries`;
+export function expenseHref(purpose, ids = []) {
+  const finish = ids.length > 0 ? `&finish=${ids.join('.')}` : '';
+  return `/expenses/new?${purpose ? `purpose=${encodeURIComponent(purpose)}&` : ''}category=groceries${finish}`;
 }

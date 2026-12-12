@@ -167,4 +167,11 @@ export default {
   'cal.week_n': 'Kalenderwoche {n}',
   'cal.month_nav': 'Monat wechseln',
   'cal.empty_agenda_title': 'Alles frei',
+  'cal.fixed_title': 'Fixkosten fällig',
+  'cal.fixed_mark': 'Fixkosten fällig: {n}',
+  'cal.fixed_open': 'Fixkosten öffnen',
+  'cal.fixed_row': '{purpose}, CHF {amount}',
+  'cal.fixed_row_approx': '{purpose}, etwa CHF {amount}',
+  'cal.fixed_waiting': 'wartet auf den Betrag',
+  'cal.fixed_booked': 'gebucht',
 };

@@ -157,14 +157,32 @@ ${rows.map(row => categoryBar(row, { language, total: totals.total })).join('\n'
   return card({ title: `${text('home.month_title')} · ${formatDate(now, language, timeZone, 'month')}`, body: `${body}\n${links}` });
 }
 
-/** "Shopping list": how many items are still to buy, and the way to the list. */
-function listCard({ language, count, base }) {
+/** How many items the shopping card names before it says "and n more". */
+const LIST_ITEMS = 5;
+
+/** "Shopping list": how many items are still to buy, the first few of them, and the way to the list. `items` are the open ones, oldest first. */
+function listCard({ language, count, items = [], base }) {
   const text = key => t(language, key);
   const sentence = count === 0 ? text('home.list_none') : count === 1 ? text('home.list_one') : t(language, 'home.list_many', { count });
+  const shown = items.slice(0, LIST_ITEMS);
+  const peek = shown.length === 0 ? '' : `<ul class="list-peek">${shown.map(item => `<li>${esc(item.text)}${item.note ? ` <span class="hint">${esc(item.note)}</span>` : ''}</li>`).join('')}</ul>${count > shown.length ? `<p class="hint">${esc(t(language, 'home.list_more', { count: count - shown.length }))}</p>` : ''}`;
   return card({
     title: text('home.list_title'),
-    body: `<p>${esc(sentence)}</p>\n<div class="btn-row">${button({ label: text('home.list_open'), kind: 'secondary', href: `${base}/list` })}</div>`,
+    body: `<p>${esc(sentence)}</p>\n${peek}\n<div class="btn-row">${button({ label: text('home.list_open'), kind: 'secondary', href: `${base}/list` })}</div>`,
   });
+}
+
+/**
+ * "Fixed costs waiting": the entries whose due day waits for an amount, each a
+ * link to its form on the fixed-costs page with the last amount as the hint.
+ * Nothing is shown when nothing waits.
+ */
+function waitingCard({ language, waiting, base, today, timeZone }) {
+  if (waiting.length === 0) return '';
+  const text = key => t(language, key);
+  // Each row is a link of its own with the room of a touch target, and the amount sits on a line of its own so that it never breaks in the middle.
+  const items = waiting.map(item => `<li><a class="wait-link" href="${esc(base)}/repeating#wait-${item.id}"><span>${esc(t(language, 'home.fixed_row', { purpose: item.purpose, day: dayLabel(item.day, { today, language, timeZone }) }))}</span> <span class="hint">${esc(t(language, item.has_booked ? 'home.fixed_suggest' : 'home.fixed_first', { amount: formatAmount(item.amount) }))}</span></a></li>`).join('\n');
+  return card({ title: text('home.fixed_title'), body: `<ul class="wait-links">\n${items}\n</ul>` });
 }
 
 /** One recent change as a sentence: who did what to which booking. A change by the person looking says "you". */
@@ -218,14 +236,17 @@ export function overviewPage({ member, language, version, timeZone, now, nav, st
   // The chores need nobody to split with either, so the card is on the page of a person on their own as well.
   const chores = choresCard({ language, member, members, board: stores.chores.board(weekStart(today)), base, timeZone });
   // The list needs nobody to split with, so a person on their own gets the way to it too.
-  const body = alone ? `${onboarding({ member, language, steps, base })}\n${chores}\n${listCard({ language, count: stores.list.openCount(), base })}` : `${setUp ? '' : onboarding({ member, language, steps, base })}
+  const openItems = stores.list.list().filter(item => !item.done);
+  const waiting = alone ? [] : stores.repeating.waiting({ now });
+  const body = alone ? `${onboarding({ member, language, steps, base })}\n${chores}\n${listCard({ language, count: openItems.length, items: openItems, base })}` : `${setUp ? '' : onboarding({ member, language, steps, base })}
 <div class="page-grid overview-grid">
 <div class="col">
 ${balanceReceipt({ member, language, timeZone, now, members, balances, bookings, today, base })}
 </div>
 <div class="col">
 <div class="chores-first">${chores}</div>
-${listCard({ language, count: stores.list.openCount(), base })}
+${waitingCard({ language, waiting, base, today, timeZone })}
+${listCard({ language, count: openItems.length, items: openItems, base })}
 ${monthCard({ member, language, timeZone, now, members, totals, budgets, base })}
 ${changesCard({ member, language, timeZone, members, ops, base })}
 </div>

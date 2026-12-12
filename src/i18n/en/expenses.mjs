@@ -40,6 +40,7 @@ export default {
   'expenses.deleted': 'Deleted.',
   'expenses.undo': 'Undo',
   'expenses.saved': 'Saved.',
+  'expenses.finish_left': 'Left on the shopping list: {count}. They were no longer checked meanwhile.',
   // the form
   'expenses.new_title': 'New expense',
   'expenses.edit_title': 'Edit expense',
@@ -129,6 +130,7 @@ export default {
   'error.expense.deleted': 'This expense is deleted. Restore it first.',
   'error.expense.not_deleted': 'This expense is not deleted. Reload the page.',
   'error.expense.locked': 'This month is closed. To change the expense, undo the close on the Month close page. That works as long as nothing was booked since.',
+  'error.expense.part_payer': 'The person pays this part of a fixed cost themselves. The payer cannot be changed.',
   'error.split.mode': 'Choose how the expense is split.',
   'error.split.members': 'Choose at least one person who shares the cost.',
   'error.split.percent': 'Enter a whole percentage from 0 to 100 for each person.',
@@ -153,4 +155,6 @@ export default {
   'expenses.h_period': 'Period changed from {from} to {to}',
   'expenses.d_repeating': 'Booked by a repeating entry.',
   'expenses.d_repeating_link': 'View the entry',
+  'expenses.repeat_action': 'Repeat',
+  'expenses.repeat_hint': 'Makes a fixed cost from this expense. The form starts with its amount, purpose and split. The first booking falls due one month after this expense.',
 };

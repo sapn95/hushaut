@@ -94,7 +94,7 @@ export const routes = [
           if (!(err instanceof NotFoundError)) throw err;
         }
       }
-      return page(monthPage({ ...ctx, month, selected, occurrences, members: stores.members.list(), undone, extras: dayExtras(stores, grid.start, grid.end) }));
+      return page(monthPage({ ...ctx, month, selected, occurrences, members: stores.members.list(), undone, extras: dayExtras(stores, grid.start, grid.end, now) }));
     },
   },
   {
@@ -107,7 +107,9 @@ export const routes = [
       const earlier = from > FIRST_DAY ? clamp(addDays(from, -AGENDA_DAYS), FIRST_DAY, LAST_DAY) : null;
       const later = to < LAST_DAY ? addDays(to, 1) : null;
       const occurrences = stores.events.occurrences({ from, to });
-      return page(agendaPage({ ...ctx, from, to, earlier, later, occurrences, members: stores.members.list() }));
+      // The days a fixed cost falls due are listed with the events, as in the month: the amount is for the members who read the page.
+      const fixed = Map.groupBy(stores.repeating.dueOn({ from, to, now }), due => due.day);
+      return page(agendaPage({ ...ctx, from, to, earlier, later, occurrences, fixed, members: stores.members.list() }));
     },
   },
   {
