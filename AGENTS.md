@@ -337,7 +337,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   How the last try ended is `member_signin_picture.outcome` (migration 16):
   `stored` (written with the picture by `setSignIn`), `none` (the identity named
   no picture, which is what Google behind Access does today: no `picture`, no
-  `oidc_fields`, no `custom`) or `failed`, NULL before a try has finished and
+  `oidc_fields`, no `custom`) or `failed` (a try that broke, and a `picture`
+  claim that `checkedPictureUrl()` refused: `pictureClaim()` tells the two
+  apart, the log line is `picture address failed`), NULL before a try has finished and
   after a switch off and on. `noteOutcome()` writes the two words and nothing
   else, never an address. The profile page says it in plain words next to the
   box (`signInStatus()` in `pages/people.mjs`) and offers the upload as a link to the file field, styled as a quiet button (`#signin-upload`), which the script then focuses. The log stays one fixed line per failure, and a
@@ -430,7 +432,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   at that version, so a check made since, a late request of a tab whose claim
   ran out and a stale list read cannot be undone, and no device time is
   compared. The entry holds `base`, the version of the checked row the page
-  saw. Only an answer the app itself gave (JSON with an `error` text) drops an
+  saw, and for an add `at`, the time it was added (only for the row's "today"
+  or "yesterday" after a restore: it is never sent, and entries stored before it existed have none). Only an answer the app itself gave (JSON with an `error` text) drops an
   entry or clears the queue; HTML or anything else, of any status, keeps it.
   Every replayed request carries `x-hushaut-writer` (`WRITER_HEADER`, same
   name in `server.mjs` and the module) and the dispatcher answers 412 when it

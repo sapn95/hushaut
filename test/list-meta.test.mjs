@@ -30,6 +30,7 @@ test('a date of another year carries the year, one of this year does not', () =>
   assert.equal(say('2025-11-01T09:00:00Z'), '1 Nov 2025');
   assert.equal(say('2025-11-01T09:00:00Z', 'de'), '1.11.2025');
   assert.equal(say('2026-01-02T09:00:00Z'), '2 Jan');
+  assert.equal(say('2026-09-10T09:00:00Z'), '10 Sept', 'en-GB writes four letters for September; a test on a date must not expect three');
 });
 
 test('the day is the household\'s: 23:30 UTC on the 11th is today in Zurich and yesterday in UTC', () => {

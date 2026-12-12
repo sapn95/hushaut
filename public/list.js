@@ -233,7 +233,7 @@ function fill(row, item) {
 const me = () => (Number.isSafeInteger(member) && member > 0 ? String(member) : '');
 
 /** A row of an item made on this device, not sent yet: it has no id the server knows and is the person's own, from now. */
-const localItem = (input, seq) => ({ id: `q${seq}`, version: 0, text: input.text, note: input.note, done: false, added_by: me(), created_at: new Date().toISOString() });
+const localItem = (input, seq) => ({ id: `q${seq}`, version: 0, text: input.text, note: input.note, done: false, added_by: me(), created_at: input.at ?? new Date().toISOString() });
 
 /** The numeric id of an item the server knows, or null for a row made on the device that has none yet. */
 const serverId = row => (/^[0-9]+$/.test(row.dataset.id) ? Number(row.dataset.id) : null);
@@ -610,8 +610,9 @@ if (root) {
       // The version of the checked row the person saw: the replay reopens an item only if it is still at that version.
       const seen = rowOfText(input.text);
       const base = seen && seen.dataset.done === '1' && serverId(seen) !== null ? Number(seen.dataset.version) : null;
-      if (await keep('add', null, { ...input, base })) {
-        addedHere({ text: input.text.trim(), note: input.note.trim() });
+      const at = new Date().toISOString();
+      if (await keep('add', null, { ...input, base, at })) {
+        addedHere({ text: input.text.trim(), note: input.note.trim(), at });
         if (tried) setOffline(true);
         return;
       }

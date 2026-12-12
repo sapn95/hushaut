@@ -35,6 +35,10 @@ test('makeEntry: the three writes, trimmed and bounded like the server, and noth
   assert.deepEqual(makeEntry('add', { text: '  Example_Milk ', note: ' 2 l ' }), { op: 'add', text: 'Example_Milk', note: '2 l', base: null });
   assert.deepEqual(makeEntry('add', { text: 'Example_Milk', base: 4 }), { op: 'add', text: 'Example_Milk', note: '', base: 4 });
   assert.equal(makeEntry('add', { text: 'Example_Milk', base: 0 }), null);
+  // The time of the addition is kept as an ISO time; anything else is left out, so an entry of an earlier version (none) stays valid.
+  assert.deepEqual(makeEntry('add', { text: 'Example_Milk', at: '2026-12-11T13:00:00Z' }), { op: 'add', text: 'Example_Milk', note: '', base: null, at: '2026-12-11T13:00:00.000Z' });
+  assert.deepEqual(makeEntry('add', { text: 'Example_Milk', at: 'yesterday' }), { op: 'add', text: 'Example_Milk', note: '', base: null });
+  assert.deepEqual(makeEntry('check', { text: 'Example_Milk', at: '2026-12-11T13:00:00Z' }), { op: 'check', text: 'Example_Milk', itemId: null, version: null });
   assert.deepEqual(makeEntry('check', { text: 'Example_Milk', itemId: 3, version: 2 }), { op: 'check', text: 'Example_Milk', itemId: 3, version: 2 });
   assert.deepEqual(makeEntry('uncheck', { text: 'Example_Milk' }), { op: 'uncheck', text: 'Example_Milk', itemId: null, version: null });
   assert.equal(makeEntry('add', { text: '   ' }), null);
