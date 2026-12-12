@@ -7,15 +7,22 @@ import { log } from '../src/log.mjs';
 import { openDatabase } from '../src/store/db.mjs';
 import { createStores } from '../src/store/index.mjs';
 import { createAccessVerifier } from '../src/web/auth.mjs';
+import { createNotifier } from '../src/push/notifier.mjs';
+import { generateVapidKeys } from '../src/push/crypto.mjs';
+import { createSender } from '../src/push/sender.mjs';
 import { createSignInPictures } from '../src/web/signin-picture.mjs';
 import { startServer } from '../src/web/server.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
+
+/** How often the chore notifications are checked: a Monday 08:00 message is at most this late. */
+const PUSH_TICK_MS = 5 * 60 * 1000;
 
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const USAGE = `hushaut ${version}
 
   hushaut web    serve the app, and the internal port for /version and /dump
+  hushaut vapid  print a new key pair for Web Push (VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY); writes nothing
 `;
 
 /** `hushaut web`: the public server, the internal server, the database. */
@@ -37,6 +44,8 @@ async function web() {
   let internal = null;
   let problems = 0;
   let catchUpTimer = null;
+  let pushTimer = null;
+  let push = null;
   try {
     db = openDatabase(config.dataDir);
     // No household is made here: a founder starts one through the app, and
@@ -52,8 +61,19 @@ async function web() {
       if (done.booked || done.blocked || done.failed) log(`repeating: ${done.booked} booked, ${done.blocked} blocked, ${done.failed} households failed`);
     };
     catchUp();
+    // Web Push, when the three VAPID variables are set. The chore notifications are claimed every five minutes, so that Monday 08:00 is heard at about 08:00 and not up to an hour later, whenever the process started; a claim is written once, so the short interval costs one cheap read per household.
+    push = config.vapid
+      ? { publicKey: config.vapid.publicKey, notifier: createNotifier({ stores, sender: createSender({ vapid: config.vapid, log }), log }) }
+      : null;
+    const pushTick = () => push?.notifier.tick(new Date());
+    catchUp();
+    pushTick();
     catchUpTimer = setInterval(contained(catchUp, log, 'repeating'), 60 * 60 * 1000);
     catchUpTimer.unref();
+    if (push) {
+      pushTimer = setInterval(contained(pushTick, log, 'push'), PUSH_TICK_MS);
+      pushTimer.unref();
+    }
     const verify = config.authMode === 'none' ? null : createAccessVerifier({
       teamDomain: config.teamDomain,
       audience: config.audience,
@@ -61,6 +81,7 @@ async function web() {
     server = await startServer({
       verify,
       stores,
+      push,
       signInPictures: config.signInPicture ? createSignInPictures({ teamDomain: config.teamDomain, log }) : null,
       founders: config.allowedEmails,
       allowedOrigin: config.publicOrigin,
@@ -84,6 +105,8 @@ async function web() {
   // The number only: what is wrong is found by its id, in the database.
   log(problems ? `ledger: ${problems} problems` : 'ledger: ok');
   if (internal) log(config.dumpToken ? 'internal: /dump asks for the token in DUMP_TOKEN' : 'internal: there is no /dump, because DUMP_TOKEN is not set or empty');
+  if (push) log('push: on, chore notifications at Monday 08:00 and Thursday 18:00 of the household zone, checked every 5 minutes');
+  else if (config.vapidMissing.length) log(`push: off, ${config.vapidMissing.join(', ')} not set`);
   if (config.signInPicture) log('sign-in picture: on, once a day per member, from Google and GitHub only');
   if (config.authMode === 'none') log('auth none: every request is one made-up member; for a laptop only');
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');
@@ -96,6 +119,7 @@ async function web() {
     if (stopping) return;
     stopping = true;
     clearInterval(catchUpTimer);
+    clearInterval(pushTimer);
     const servers = [server, internal].filter(Boolean);
     const timer = setTimeout(() => { db.close(); process.exit(0); }, 5000);
     timer.unref();
@@ -110,8 +134,16 @@ async function web() {
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
 }
 
+/** `hushaut vapid`: a fresh key pair on standard output, for the operator to put into the environment. It is never written to a file or to the log. */
+function vapid() {
+  const { publicKey, privateKey } = generateVapidKeys();
+  console.log(`VAPID_PUBLIC_KEY=${publicKey}\nVAPID_PRIVATE_KEY=${privateKey}`);
+  console.error('Keep the private key secret. VAPID_SUBJECT must also be set (mailto:you@example.com or an https: URL).');
+}
+
 const [command] = process.argv.slice(2);
 if (command === 'web') await web();
+else if (command === 'vapid') vapid();
 else {
   console.log(USAGE);
   process.exit(command === '--help' || command === undefined ? 0 : 2);

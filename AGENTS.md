@@ -263,6 +263,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `has_picture`), and the dump holds it. The pages write the digest into the
   address (`?v=`), which makes the cached answer `immutable`. A preview is the
   canvas, because `img-src` has no `blob:`.
+- Web Push is on only with all of `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Sends go only to the hosts in `src/push/endpoint.mjs`, never follow redirects, and log fixed lines. Never log or export an endpoint, key or payload. A new push host or kind needs an ADR change (0012) and a README line.
 - A member's sign-in picture is the option `SIGNIN_PICTURE=1`, off by default
   (`src/web/signin-picture.mjs`). It has its own table and flag
   (`member_signin_picture`, `member.signin_picture`), the own upload always wins
@@ -455,6 +456,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item and keeps the shopping list page for offline use), fonts, icon source |
 | `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the offline queue of the shopping list (`offline-queue.js`, with `queue-store.js` for IndexedDB, which is not shared), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
+| `src/push/` (`crypto`, `endpoint`, `sender`, `messages`, `triggers`, `notifier`), `src/store/push.mjs`, `src/web/routes/push.mjs`, `public/push.js`, `public/lib/push.js` | Web Push. Crypto is RFC 8291/8292 on `node:crypto`. `endpoint.mjs` holds the host list. The dispatcher calls `notifier.afterWrite` after a household write is answered. `bin/hushaut.mjs` ticks the chore reminders every five minutes. Subscriptions and keys never reach the export, a log line or a payload |
 | `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
 | `docs/adr/` | Decision records |
 
@@ -578,6 +580,6 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   page and the feed draw them from `waste`.
 - The household notes can hold a password. Never log the body, never put it in
   the feed, and the history row keeps the length only. The JSON export has it.
-- Migration 11 is the newest. A new test of a table list (`db.test.mjs`) and
+- Migration 12 is the newest. A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.

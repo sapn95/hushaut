@@ -1,6 +1,7 @@
 // The environment, read and checked once into one frozen object. Nothing else
 // in the program looks at process.env, so a wrong value stops the start with
 // a message that names it instead of showing up later as a 403 for everybody.
+import { importVapidKeys } from './push/crypto.mjs';
 
 /** A setting that is missing or wrong; the message is meant for the operator. */
 export class ConfigError extends Error {}
@@ -23,6 +24,39 @@ function port(env, name, fallback) {
   const n = Number(raw);
   if (!/^\d{1,5}$/.test(raw) || n > 65535) throw new ConfigError(`${name} must be a port number from 0 to 65535`);
   return n;
+}
+
+/**
+ * The Web Push settings. All three missing is the normal case: push is off and
+ * `vapid` is null. Some missing is a half-finished setup, which also leaves push
+ * off, and `missing` names the variables so that the start can say so. A value
+ * that is there but wrong is a ConfigError, like every other option: a key that
+ * does not belong together would be found out only when the first send fails.
+ * The message names the variable and never repeats its value.
+ */
+function vapidSettings(env) {
+  const names = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'];
+  const missing = names.filter(name => !env[name]);
+  if (missing.length) return { vapid: null, missing: missing.length === names.length ? [] : missing };
+  const subject = env.VAPID_SUBJECT;
+  // RFC 8292: a mailto: address or an https: URL that the push service may use to reach the operator.
+  const mail = /^mailto:[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(subject);
+  const https = (() => {
+    try {
+      const url = new URL(subject);
+      return url.protocol === 'https:' && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  })();
+  if (!mail && !https) throw new ConfigError('VAPID_SUBJECT must be a mailto: address or an https: URL, such as mailto:admin@example.com');
+  let keys;
+  try {
+    keys = importVapidKeys(env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+  } catch (err) {
+    throw new ConfigError(`VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: ${err.message}; make a pair with "hushaut vapid"`);
+  }
+  return { vapid: Object.freeze({ publicKey: env.VAPID_PUBLIC_KEY, publicBytes: keys.publicBytes, privateKey: keys.privateKey, subject }), missing: [] };
 }
 
 /**
@@ -106,6 +140,8 @@ export function loadConfig(env) {
   const commit = env.HUSHAUT_COMMIT || 'unknown';
   if (!/^[0-9A-Za-z._-]{1,64}$/.test(commit)) throw new ConfigError('HUSHAUT_COMMIT must be a short commit id');
 
+  const { vapid, missing: vapidMissing } = vapidSettings(env);
+
   return Object.freeze({
     authMode,
     publicOrigin,
@@ -119,6 +155,8 @@ export function loadConfig(env) {
     dumpToken,
     timeZone,
     signInPicture,
+    vapid,
+    vapidMissing: Object.freeze(vapidMissing),
     commit,
   });
 }

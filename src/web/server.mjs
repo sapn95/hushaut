@@ -190,11 +190,12 @@ function readJson(req, limit = BODY_LIMIT) {
  * (PUBLIC_ORIGIN for the same-origin check, and for the Secure flag of the
  * hint cookie), version, timeZone (for showing dates and for the test
  * calendar), signInPictures (the fetcher of the sign-in picture, or null when
- * the option is off), log, now, and routes (the route list, the one of routes/ by
+ * the option is off), push (`{ publicKey, notifier }` when Web Push is set up,
+ * else null), log, now, and routes (the route list, the one of routes/ by
  * default; a test may pass its own).
  */
 export function createApp(deps) {
-  const { verify, stores, allowedOrigin, version, timeZone, log = console.log, now = () => new Date(), routes = ROUTES, signInPictures = null } = deps;
+  const { verify, stores, allowedOrigin, version, timeZone, log = console.log, now = () => new Date(), routes = ROUTES, signInPictures = null, push = null } = deps;
   const founders = new Set([...(deps.founders ?? [])].map(address => String(address).trim().toLowerCase()));
   const table = buildTable(routes);
   // The navigation shows an item only for a page that exists in a household.
@@ -447,7 +448,7 @@ export function createApp(deps) {
     // household handler gets the bound stores and never the address: only a
     // handler of a route without a household can read it.
     const language = languageForFailure();
-    const common = { req, language, params, query, body, now: now(), version, timeZone, log, signOut: Boolean(verify), signInPicture: signInPictures !== null, t: (key, values) => t(language, key, values) };
+    const common = { req, language, params, query, body, now: now(), version, timeZone, log, signOut: Boolean(verify), signInPicture: signInPictures !== null, push: push ? { on: true, publicKey: push.publicKey } : { on: false }, t: (key, values) => t(language, key, values) };
     const context = inside
       ? { ...common, member: inside.member, household: inside.household, base, memberships: mine, stores: stores.forHousehold(inside.household.id), nav: inside.nav }
       : { ...common, email: who.email, founder, memberships: mine, hint: hintFrom(req.headers.cookie), stores, nav };
@@ -456,6 +457,8 @@ export function createApp(deps) {
     if (inside && signInPictures && reads && !api) signInPictures.refresh({ stores: context.stores, member: inside.member.id, cookie: req.headers.cookie, now: context.now }).catch(() => {});
     try {
       const answer = await route.handler(context);
+      // A write that was answered may tell somebody. The notifier only queues a job and never throws, so nothing it does can change this answer.
+      if (inside && push && !reads) push.notifier.afterWrite({ method: req.method, pattern: route.pattern, answer, member: inside.member, household: inside.household });
       // A page of a household that was shown is the one to come back to.
       // Only a page read with GET sets it: an API answer or a redirect says
       // nothing about where the person was.

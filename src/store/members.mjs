@@ -263,6 +263,8 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
       const member = get(row.member_id);
       if (member.id === ctx.by && member.addresses === 1) throw new ConflictError('member', 'error.member.self');
       keepAnAdmin(() => db.run('DELETE FROM member_email WHERE id = ? AND household_id = ?', row.id, householdId));
+      // Without an address nobody can sign in to switch the messages off, and a message shows names and amounts: the browsers go with the last address.
+      if (get(member.id).addresses === 0) db.run('DELETE FROM push_subscription WHERE member_id = ? AND household_id = ?', member.id, householdId);
       writeOp(db, householdId, ctx, { entity: 'member', entityId: member.id, action: 'detach', before: snapshot(member), after: snapshot(member) });
       return { id: row.id, member: member.id };
     });
@@ -326,7 +328,11 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
       checkVersion(before.version, version);
       keepAnAdmin(() => db.run('UPDATE member SET active = ?, version = version + 1 WHERE id = ? AND household_id = ?', active, before.id, householdId));
       // A person who is switched off leaves the chore rotations from next week on; the weeks up to then stay as they were (ADR 11).
-      if (!active) leaveRotations(db, householdId, before.id, addWeeks(localDate(ctx.now, timeZone), 1));
+      if (!active) {
+        leaveRotations(db, householdId, before.id, addWeeks(localDate(ctx.now, timeZone), 1));
+        // Somebody who has moved out gets no more messages, at once and not at the next send: their browsers go. The kinds they chose stay, for the day they are set active again.
+        db.run('DELETE FROM push_subscription WHERE member_id = ? AND household_id = ?', before.id, householdId);
+      }
       writeOp(db, householdId, ctx, { entity: 'member', entityId: before.id, action: 'active', before: snapshot(before), after: snapshot({ ...before, active }) });
       return get(before.id);
     });
@@ -367,6 +373,8 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
       // A feed alone does not keep a person: its link goes with them, and the
       // history rows about it (entity `feed`) are no booking either.
       db.run('DELETE FROM cal_feed WHERE member_id = ? AND household_id = ?', id, householdId);
+      db.run('DELETE FROM push_subscription WHERE member_id = ? AND household_id = ?', id, householdId);
+      db.run('DELETE FROM push_kind WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member_picture WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member_signin_picture WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member WHERE id = ? AND household_id = ?', id, householdId);

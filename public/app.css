@@ -1560,6 +1560,10 @@ a.step-link:hover { background: var(--bg); color: inherit; }
 .c-period, .c-repeat { overflow-wrap: anywhere; }
 
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+/* The notification switches: each is a group of its own (a rule above it), so a hint belongs to the switch over it and not to the next one. The answer to a tap is in the switch's row. */
+.push-kinds .field + .field { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.push-kinds .check { flex-wrap: wrap; }
+.push-saved { margin-left: auto; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
 .period { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .month-list { display: flex; flex-direction: column; font-size: 0.875rem; }
 .month-list li { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 0; border-top: 1px solid var(--line); }

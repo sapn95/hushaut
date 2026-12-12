@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConfigError, DEV_EMAIL, loadConfig } from '../src/config.mjs';
+import { generateVapidKeys } from '../src/push/crypto.mjs';
 
 const ACCESS = {
   PUBLIC_ORIGIN: 'https://hushaut.example.com',
@@ -35,6 +36,8 @@ test('access mode with everything set: defaults, normalisation, and a frozen res
     dumpToken: null,
     timeZone: 'Europe/Zurich',
     signInPicture: false,
+    vapid: null,
+    vapidMissing: [],
     commit: 'unknown',
   });
   assert.ok(Object.isFrozen(config));
@@ -156,4 +159,49 @@ test('none mode listens on loopback by default, and refuses any other HOST unles
 test('access mode takes any HOST, and INSECURE_NO_SIGN_IN changes nothing there', () => {
   assert.equal(loadConfig({ ...ACCESS, HOST: '192.0.2.5' }).host, '192.0.2.5');
   assert.equal(loadConfig({ ...ACCESS, HOST: '0.0.0.0', INSECURE_NO_SIGN_IN: '1' }).host, '0.0.0.0');
+});
+
+// -- Web Push ---------------------------------------------------------------
+
+test('no VAPID setting at all: push is off, and that is no problem', () => {
+  const config = loadConfig(ACCESS);
+  assert.equal(config.vapid, null);
+  assert.deepEqual(config.vapidMissing, []);
+});
+
+test('all three VAPID settings: a frozen pair and the contact, ready to sign with', () => {
+  const pair = generateVapidKeys();
+  const env = { ...ACCESS, VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: pair.privateKey, VAPID_SUBJECT: 'mailto:admin@example.com' };
+  const { vapid, vapidMissing } = loadConfig(env);
+  assert.deepEqual(vapidMissing, []);
+  assert.equal(vapid.publicKey, pair.publicKey);
+  assert.equal(vapid.subject, 'mailto:admin@example.com');
+  assert.equal(vapid.publicBytes.length, 65);
+  assert.equal(vapid.privateKey.type, 'private');
+  assert.ok(Object.isFrozen(vapid));
+  assert.equal(loadConfig({ ...env, VAPID_SUBJECT: 'https://hushaut.example.com/contact' }).vapid.subject, 'https://hushaut.example.com/contact');
+  assert.ok(!JSON.stringify(Object.keys(vapid)).includes('private_key'));
+});
+
+test('some VAPID settings but not all: push stays off and the missing names are reported, never a value', () => {
+  const pair = generateVapidKeys();
+  const config = loadConfig({ ...ACCESS, VAPID_PUBLIC_KEY: pair.publicKey, VAPID_SUBJECT: 'mailto:admin@example.com' });
+  assert.equal(config.vapid, null);
+  assert.deepEqual([...config.vapidMissing], ['VAPID_PRIVATE_KEY']);
+  assert.deepEqual([...loadConfig({ ...ACCESS, VAPID_PRIVATE_KEY: pair.privateKey }).vapidMissing], ['VAPID_PUBLIC_KEY', 'VAPID_SUBJECT']);
+  assert.deepEqual([...loadConfig({ ...ACCESS, VAPID_SUBJECT: '', VAPID_PUBLIC_KEY: '' }).vapidMissing], [], 'empty counts as missing, and all three missing is simply off');
+});
+
+test('a VAPID setting that is there but wrong stops the start and names itself, without repeating the value', () => {
+  const pair = generateVapidKeys();
+  const other = generateVapidKeys();
+  const good = { ...ACCESS, VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: pair.privateKey, VAPID_SUBJECT: 'mailto:admin@example.com' };
+  for (const subject of ['admin@example.com', 'mailto:', 'mailto:nobody', 'http://hushaut.example.com', 'ftp://example.com', 'not a url', 'https://user@hushaut.example.com']) {
+    assert.equal(refusal({ ...good, VAPID_SUBJECT: subject }), 'VAPID_SUBJECT must be a mailto: address or an https: URL, such as mailto:admin@example.com', subject);
+  }
+  const message = refusal({ ...good, VAPID_PRIVATE_KEY: other.privateKey });
+  assert.match(message, /^VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: the private key does not belong to the public key; make a pair with "hushaut vapid"$/);
+  assert.match(refusal({ ...good, VAPID_PUBLIC_KEY: 'AAAA' }), /^VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: the public key is not/);
+  assert.match(refusal({ ...good, VAPID_PRIVATE_KEY: 'AAAA' }), /^VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: the private key is not 32 bytes/);
+  for (const text of [message, refusal({ ...good, VAPID_PRIVATE_KEY: 'AAAA' })]) for (const secret of [pair.privateKey, other.privateKey]) assert.ok(!text.includes(secret));
 });

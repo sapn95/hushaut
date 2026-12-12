@@ -898,4 +898,83 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'note crosses households'); END;
     `,
   },
+  {
+    version: 12,
+    // Web Push (0.14.0).
+    //
+    // `push_subscription` is one browser of one member: the address of its push
+    // service (`endpoint`, unique over the whole installation, because it names
+    // one browser) and the two keys the browser made for it. An endpoint that
+    // another member subscribes with is taken over by that member in the same
+    // transaction, never shared (src/store/push.mjs). `failures` counts the
+    // sends that failed since the last good one, `first_failure_at` is when
+    // that run began; both are empty or zero together. The keys are secrets of
+    // the browser: they are in the dump, which is the database, and in no
+    // export.
+    //
+    // `push_kind` holds the kinds a member has switched on or off. A kind
+    // without a row has its default (src/store/push.mjs), so the table stays
+    // empty until somebody chooses. `push_due` is the claim on a chore
+    // notification: one row per chore, week and stage, written before the
+    // message is sent, so that the tick and a restart never send one twice (a
+    // crash between the claim and the send loses a message, never repeats one).
+    // `member_id` is who the claim was made for, so that a hand-over after it
+    // gives the new holder their own message; it has no foreign key, because a
+    // claim must never stop a member from being removed. Every row names a household, and a trigger refuses a member
+    // or a chore of another household.
+    sql: `
+      CREATE TABLE push_subscription (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        endpoint TEXT NOT NULL UNIQUE CHECK (length(endpoint) BETWEEN 12 AND 1024),
+        p256dh TEXT NOT NULL CHECK (length(p256dh) = 87),
+        auth TEXT NOT NULL CHECK (length(auth) = 22),
+        created_at TEXT NOT NULL,
+        last_ok_at TEXT,
+        failures INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0),
+        first_failure_at TEXT,
+        CHECK ((failures = 0) = (first_failure_at IS NULL))
+      ) STRICT;
+      CREATE INDEX push_subscription_member ON push_subscription(household_id, member_id);
+
+      CREATE TRIGGER push_subscription_household_insert BEFORE INSERT ON push_subscription
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'push subscription crosses households'); END;
+      CREATE TRIGGER push_subscription_household_update BEFORE UPDATE ON push_subscription
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'push subscription crosses households'); END;
+
+      CREATE TABLE push_kind (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 20),
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        PRIMARY KEY (member_id, kind)
+      ) STRICT;
+
+      CREATE TRIGGER push_kind_household_insert BEFORE INSERT ON push_kind
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'push kind crosses households'); END;
+      CREATE TRIGGER push_kind_household_update BEFORE UPDATE ON push_kind
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'push kind crosses households'); END;
+
+      CREATE TABLE push_due (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        chore_id INTEGER NOT NULL REFERENCES chore(id),
+        week TEXT NOT NULL CHECK (week IS date(week) AND strftime('%w', week) = '1'),
+        stage TEXT NOT NULL CHECK (stage IN ('start', 'reminder')),
+        member_id INTEGER NOT NULL,
+        sent_at TEXT NOT NULL,
+        PRIMARY KEY (chore_id, week, stage)
+      ) STRICT;
+
+      CREATE TRIGGER push_due_household_insert BEFORE INSERT ON push_due
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM chore WHERE id = NEW.chore_id)
+      BEGIN SELECT RAISE(ABORT, 'push due crosses households'); END;
+    `,
+  },
 ];

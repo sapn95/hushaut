@@ -28,9 +28,10 @@ export const NORA = 'nora@example.com';
  * that may start a household: Luca and Mara, as ALLOWED_EMAILS would say, or
  * the made-up address of AUTH_MODE=none. `signInPictures({ log })` builds the
  * fetcher of the sign-in picture for the app (with a fetch of the test's own),
- * and the option is off without it.
+ * and the option is off without it. `push({ stores, log })` builds the Web Push
+ * service for the app, `{ publicKey, notifier }`, the same way (off without it).
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures, push } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
   const lines = [];
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
@@ -39,6 +40,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
   const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+  const pushService = push ? push({ stores, log: line => lines.push(line) }) : null;
   const certs = await startCerts();
   const verify = auth === 'none' ? null : createAccessVerifier({
     teamDomain: TEAM,
@@ -51,6 +53,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     founders,
     ...(routes ? { routes } : {}),
     ...(signIn ? { signInPictures: signIn } : {}),
+    ...(pushService ? { push: pushService } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',
@@ -91,7 +94,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     req.end(payload);
   });
   try {
-    await body({ call, lines, db, port, stores });
+    await body({ call, lines, db, port, stores, push: pushService });
   } finally {
     await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     await certs.close();
