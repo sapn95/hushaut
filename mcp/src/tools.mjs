@@ -329,7 +329,8 @@ const listAdd = {
     if ([...note].length > 80) refuse('"quantity" and "note" together are longer than 80 characters.');
     const id = await householdOf(ctx, args);
     const { data: item, status } = await ask(ctx, 'POST', `${base(id)}/api/list`, { text, ...(note ? { note } : {}) }, {
-      write: true, status: true, repeat: 'Repeating it is safe: an item that is on the list is not added twice.',
+      write: true, status: true, // A repeat is not harmless: the item may have been checked by somebody since, and a plain add puts it back.
+      repeat: 'Look at hushaut_list first. If the item is there, leave it: it was saved, and adding it again would put it back on the list if somebody has checked it since. Add it again only when it is missing.',
     });
     return reply([
       status === 201 ? `Added to the shopping list (item ${item.id}). ${SAVED_NOTE}` : `Not added as a new item: the list has it already (item ${item.id}). If it was in the cart, it is back on the list now.`,
@@ -377,9 +378,25 @@ const expenseAdd = {
       ? profile.members.filter(m => m.active).map(m => m.id)
       : [...new Set(args.split.members.map(name => memberNamed(profile, name, '"split.members"')))];
     const requestId = args.request_id ?? newRequestId();
-    const { data: booked, status } = await ask(ctx, 'POST', `${base(id)}/api/expenses`, {
-      client_id: requestId, amount: rappen, purpose, day: args.date ?? profile.today, category: args.category ?? 'other', paid_by: paidBy, split: { mode: 'equal', members },
-    }, { write: true, status: true, repeat: `Repeat it with request_id "${requestId}" and the same values: it cannot book twice. Or look at hushaut_expenses first.` });
+    const booking = { amount: rappen, purpose, day: args.date ?? profile.today, category: args.category ?? 'other', paid_by: paidBy, split: { mode: 'equal', members } };
+    // The values the request was sent with, defaults included. The app compares all of them with a repeat of the
+    // same request_id, so an unsure write is repeated with these and not with the first arguments (a default
+    // date would be another day after midnight).
+    const retry = {
+      request_id: requestId,
+      amount: rappenText(rappen),
+      purpose,
+      date: booking.day,
+      paid_by: profile.name(paidBy),
+      category: booking.category,
+      split: { mode: 'equal', members: members.map(m => profile.name(m)) },
+    };
+    const { data: booked, status } = await ask(ctx, 'POST', `${base(id)}/api/expenses`, { client_id: requestId, ...booking }, {
+      write: true,
+      status: true,
+      retry,
+      repeat: `Repeat it with exactly the values in "retry_with" (the same request_id, and the date and the people as resolved): it cannot book twice. Or look at hushaut_expenses first.`,
+    });
     return reply([
       status === 201 ? `Entered expense ${booked.id}: ${rappenText(booked.amount)} CHF on ${booked.day}. ${SAVED_NOTE}` : `Expense ${booked.id} is the answer to this request_id. ${REPEAT_NOTE}`,
       `request_id: ${requestId}`,

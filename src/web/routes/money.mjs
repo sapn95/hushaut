@@ -49,7 +49,11 @@ export const routes = [
     // The two numbers the statement page leads with, as JSON (whole Rappen, positive = the others owe that member).
     method: 'GET',
     path: '/api/balance',
-    handler: ({ stores }) => json(200, { month: stores.household.get().open_month, balances: stores.ledger.balances(), transfers: stores.ledger.transfers() }),
+    handler: ({ stores }) => json(200, {
+      month: stores.household.get().open_month,
+      balances: stores.ledger.balances().map(b => ({ member: b.member, balance: b.balance })),
+      transfers: stores.ledger.transfers().map(t => ({ from: t.from, to: t.to, amount: t.amount })),
+    }),
   },
   { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1', closed: closedMonth(ctx.query, ctx.stores) })) },
   {

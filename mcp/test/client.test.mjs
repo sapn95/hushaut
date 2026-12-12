@@ -148,3 +148,15 @@ test('a token command that fails rejects the request without sending it', async 
     dir.remove();
   }
 });
+
+test('a refused request invalidates the token it sent, not whatever is cached by then', async () => {
+  const stub = await stubApp((req) => ({ status: req.headers['cf-access-token'] === tokenOf(2) ? 200 : 401, json: {} }));
+  try {
+    const dropped = [];
+    const tokens = { get: async () => (dropped.length === 0 ? tokenOf(1) : tokenOf(2)), invalidate: token => dropped.push(token) };
+    assert.equal((await clientFor(stub.url, {}, tokens).request('GET', '/h/1/api/balance')).status, 200);
+    assert.deepEqual(dropped, [tokenOf(1)]);
+  } finally {
+    await stub.close();
+  }
+});

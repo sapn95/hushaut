@@ -42,6 +42,25 @@ const deletedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('deleted') ?? ''
 
 const clamp = (day, low, high) => (day < low ? low : day > high ? high : day);
 
+/** One occurrence for the JSON read, field by field, so a field added to the store stays out until it is named here. */
+const occurrenceOut = o => ({
+  event_id: o.event_id,
+  title: o.title,
+  place: o.place,
+  note: o.note,
+  members: [...o.members],
+  all_day: o.all_day,
+  start_day: o.start_day,
+  start_time: o.start_time,
+  end_day: o.end_day,
+  end_time: o.end_time,
+  recurrence: o.recurrence,
+  version: o.version,
+  category: o.category,
+  skipped: o.skipped,
+  skip_reason: o.skip_reason,
+});
+
 export const routes = [
   {
     // The occurrences of `from` to `to` (both required, at most 62 days apart), the store call behind the agenda.
@@ -50,7 +69,7 @@ export const routes = [
     handler: ({ stores, query }) => {
       const from = dayParam(query, 'from');
       const to = dayParam(query, 'to');
-      return json(200, { from, to, occurrences: stores.events.occurrences({ from, to }) });
+      return json(200, { from, to, occurrences: stores.events.occurrences({ from, to }).map(occurrenceOut) });
     },
   },
   {

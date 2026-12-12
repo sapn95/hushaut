@@ -94,9 +94,11 @@ function sentenceFor(res) {
  * The failure result for a response that is no success. For a write, it says
  * whether the write may have happened: after a time-out, a lost connection
  * or a 5xx it may have, after an answer that refuses it, it did not.
- * `repeat` is the sentence that says how to try again safely.
+ * `repeat` is the sentence that says how to try again safely. `retry` is the
+ * request as it was resolved (defaults filled in), given back as data when
+ * the write is unsure, so that a repeat is the same request.
  */
-export function mapProblem(res, { write = false, repeat = '' } = {}) {
+export function mapProblem(res, { write = false, repeat = '', retry } = {}) {
   // An answer of success with a body that cannot be read says nothing about what was saved.
   const unknown = write && (res.status === 0 || res.status >= 500 || (res.status >= 200 && res.status < 300));
   // A repeated request_id with other values: the first try is what was saved.
@@ -106,6 +108,7 @@ export function mapProblem(res, { write = false, repeat = '' } = {}) {
   const data = {
     status: res.status,
     ...(res.problem ? { problem: res.problem } : {}),
+    ...(unknown && !savedBefore && retry ? { retry_with: retry } : {}),
     ...(shortText(body.field, 40) ? { field: shortText(body.field, 40) } : {}),
     // The app's text is in the person's own language and written for a page; it only explains a refusal of the input.
     ...([400, 409, 423].includes(res.status) && shortText(body.error, 200) ? { app_error: shortText(body.error, 200) } : {}),

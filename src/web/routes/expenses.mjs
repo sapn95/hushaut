@@ -35,6 +35,29 @@ function prefillOf(query) {
 /** The id after `?deleted=`, or null. Anything else is ignored: the page is only a read. */
 const deletedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('deleted') ?? '') ? Number(query.get('deleted')) : null);
 
+/**
+ * One expense for the JSON reads, field by field: a column added to the store
+ * reaches a client only when it is named here. No receipt (a photo is a route
+ * of its own) and no retry key.
+ */
+const expenseOut = e => ({
+  id: e.id,
+  amount: e.amount,
+  purpose: e.purpose,
+  day: e.day,
+  category: e.category,
+  paid_by: e.paid_by,
+  split: e.split,
+  period: e.period,
+  shares: e.shares.map(s => (s.days === undefined ? { member: s.member, amount: s.amount } : { member: s.member, amount: s.amount, days: s.days })),
+  repeating_id: e.repeating_id,
+  due_day: e.due_day,
+  version: e.version,
+  created_by: e.created_by,
+  created_at: e.created_at,
+  deleted_at: e.deleted_at,
+});
+
 export const routes = [
   {
     // The month's live expenses as the page lists them (the same store call,
@@ -43,13 +66,13 @@ export const routes = [
     path: '/api/expenses',
     handler: ({ stores, query, now, timeZone }) => {
       const month = given(query, 'month') ?? localDate(now, timeZone).slice(0, 7);
-      return json(200, { month, expenses: stores.expenses.list({ month, category: given(query, 'category') }) });
+      return json(200, { month, expenses: stores.expenses.list({ month, category: given(query, 'category') }).map(expenseOut) });
     },
   },
   {
     method: 'GET',
     path: '/api/expenses/:id',
-    handler: ({ stores, params }) => json(200, stores.expenses.get(params.id)),
+    handler: ({ stores, params }) => json(200, expenseOut(stores.expenses.get(params.id))),
   },
   {
     method: 'GET',

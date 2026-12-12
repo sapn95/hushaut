@@ -220,9 +220,13 @@ export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = (
       stop('cancelled');
     };
     // The clock is read as well as the flag: a timer that is due but not yet run must not let a late job through.
+    // A job is not started with less than a tenth of its time left (at most a second): the photo would go out
+    // and the answer could not come back in time. This also keeps two jobs asked in the same millisecond apart,
+    // whose timers the clock cannot order.
     const deadline = Date.now() + timeoutMs;
+    const margin = Math.min(1000, timeoutMs / 10);
     job.start = () => {
-      if (over || Date.now() >= deadline) {
+      if (over || Date.now() >= deadline - margin) {
         stop('timeout');
         return Promise.resolve();
       }

@@ -1,7 +1,7 @@
 // The token command: run without a shell, with limits, and kept only in memory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EARLY_MS, MAX_KEEP_MS, TokenError, UNKNOWN_EXPIRY_KEEP_MS, createTokens, runTokenCommand } from '../src/token.mjs';
+import { EARLY_MS, MAX_KEEP_MS, SETTLE_AFTER_KILL_MS, TokenError, UNKNOWN_EXPIRY_KEEP_MS, createTokens, runTokenCommand } from '../src/token.mjs';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, tokenScript } from './harness.mjs';
@@ -161,6 +161,49 @@ test('abort() kills a running command and ends the wait; a later call is stopped
     await assert.rejects(tokens.get(), /was stopped/);
     assert.ok(Date.now() - started < 3000);
   } finally {
+    dir.remove();
+  }
+});
+
+test('invalidate(token) forgets only that token: a newer one that a concurrent call got stays, and no second command runs', async () => {
+  let runs = 0;
+  const tokens = createTokens({ command: ['x'], timeoutMs: 1, run: async () => stamp('tok', (runs += 1)) });
+  const first = await tokens.get();
+  // The first request is refused and renews; the second was refused for the same old token a moment later.
+  tokens.invalidate(first);
+  const second = await tokens.get();
+  tokens.invalidate(first);
+  assert.equal(await tokens.get(), second);
+  assert.equal(runs, 2);
+  // Without an argument the cache is dropped, and a token that is not cached drops nothing.
+  tokens.invalidate();
+  assert.notEqual(await tokens.get(), second);
+  assert.equal(runs, 3);
+});
+
+test('a descendant that left the process group and holds stdout cannot keep the command pending after the time-out', async () => {
+  const dir = tempDir();
+  const pidFile = join(dir.path, 'grandchild.pid');
+  const script = join(dir.path, 'wrapper.mjs');
+  // The grandchild has a group of its own, so the kill of the wrapper's group misses it, and it inherits stdout.
+  // It ends by itself after 8 s, so a failing test leaves nothing behind for long.
+  writeFileSync(script, `
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
+writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid));
+setTimeout(() => {}, 30000);
+`);
+  try {
+    const started = Date.now();
+    await assert.rejects(runTokenCommand([process.execPath, script], { timeoutMs: 400 }), err => err instanceof TokenError && err.message === 'the token command timed out');
+    assert.ok(Date.now() - started < 400 + SETTLE_AFTER_KILL_MS + 2000, 'settled within the bound');
+  } finally {
+    try {
+      process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+    } catch {
+      // Already gone, or never started.
+    }
     dir.remove();
   }
 });

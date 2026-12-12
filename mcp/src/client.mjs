@@ -95,11 +95,13 @@ export function createClient({ config, tokens = null, fetchImpl = fetch }) {
 
   return {
     async request(method, path, body) {
-      let res = await once(method, path, body, tokens ? await tokens.get() : null);
+      const sent = tokens ? await tokens.get() : null;
+      let res = await once(method, path, body, sent);
       // The token may have ended. A refused request was not carried out, so
       // asking again with a fresh token cannot do a write twice. Once only.
       if (tokens && refused(res)) {
-        tokens.invalidate();
+        // Only the token this request sent: a newer one, got meanwhile by a concurrent request, stays.
+        tokens.invalidate(sent);
         res = await once(method, path, body, await tokens.get());
       }
       return res;
