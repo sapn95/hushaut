@@ -7,6 +7,10 @@ it has no runtime dependency.
 
 ## State
 
+0.18.0 lets a person say where money should be sent (More, Account for the QR
+bill) and adds "Pay by QR bill" to the settle page. See "Paying with a QR
+bill" and decision 16.
+
 0.17.0 closes gaps between the concept and the app. The household has a
 standard split (More, Standard split). The shopping list ends with "Finish
 shopping". Fixed costs can be approximate or paid by each person directly, a
@@ -645,6 +649,31 @@ a browser that does not support the share target (iOS, desktop). With several
 households and no hint cookie yet, the shared item lands on the choice page and
 is kept for ten minutes, but the form is not opened.
 
+## Paying with a QR bill
+
+Each person may keep one payee account under More, Account for the QR bill:
+a Swiss or Liechtenstein IBAN, the name of the holder and a postal address.
+Only the owner can set, change or remove it. A QR-IBAN (institution number
+30000 to 31999) is refused, because a bill with one needs a reference, which
+this bill does not have.
+
+On the settle page, a person who owes somebody with an account gets "Pay by QR
+bill". The page draws a Swiss QR bill code for what is owed, or a smaller part
+that is typed, with the message "hushaut" and the month. Read it with the
+banking app from another screen, or type the details shown beside it. It is
+the code only: no payment slip and no PDF. hushaut does not see the payment.
+The page links to the form that records the settlement, with the amount
+filled in. The page is limited to 20 requests a minute for each person.
+
+The code is drawn by `public/lib/qrcode.js`, with no library. It writes an
+inline SVG, so the Content-Security-Policy is unchanged.
+
+The account is in no list, export, calendar feed, log line, history text or
+MCP tool. The dump is the whole SQLite file, so it holds the IBAN, the name
+and the address in the clear, as it holds every other value. The owner sees
+their own account on the page. A person who owes the owner sees it on the bill
+page for that debt, and nobody else sees it.
+
 ## Receipt photos
 
 From 0.15.0 an expense can carry one photo of its receipt. On "new expense" and
@@ -819,6 +848,10 @@ provider is asked once a day and not on every page.
   sees it, and a photo of another household is a 404. It is served as a
   sandboxed attachment with `nosniff`, only JPEG, PNG and WebP can be stored, and
   its writes are expense writes (version, 409, 423 in a closed month).
+- A payee account is the owner's: only they write or remove it, and a bill
+  page opens only for a person who owes its owner now. Any other case, a
+  missing account included, is the same 404. The bill page is limited to 20
+  requests a minute for each person and is never cached.
 - Closing and reopening a month is a write like a booking: any member of the
   household may do it, a member of another household gets the 404 of any
   household that is not theirs, and the month the page showed is the version
@@ -842,7 +875,7 @@ which does not read or store the body but cannot undo that the bytes were sent. 
 else, unless the option `SIGNIN_PICTURE=1` is on or Web Push is set up (then it also sends encrypted messages to the push service of each subscribed browser) (see "The picture of the
 sign-in account"). Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
 that household's sign-in addresses and nobody else's. The example backup job copies it
-every night to the bucket you name, and nothing else leaves the pod, with that option off.
+every night to the bucket you name, and nothing else leaves the pod, with that option off. The copy holds payee accounts (IBAN, name, address) in the clear.
 
 ## Licence
 

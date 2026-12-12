@@ -15,6 +15,7 @@ import { button, card, leader } from './parts.mjs';
  */
 export const SETTINGS = Object.freeze([
   { key: 'profile', href: '/more/profile', label: 'more.link_profile' },
+  { key: 'account', href: '/more/account', label: 'more.link_account' },
   { key: 'members', href: '/more/members', label: 'more.link_members' },
   { key: 'start', href: '/more/start', label: 'more.link_start' },
   { key: 'split', href: '/more/split', label: 'more.link_split' },
@@ -73,11 +74,13 @@ const CHEVRON_RIGHT = '<path d="m9 5 7 7-7 7"></path>';
 
 /**
  * The small text at the right of a link: what the page holds right now.
- * `facts` is `{ name, members, startMonth, openMonth, splitMode }`; the export says what it gives, the month close the open month.
+ * `facts` is `{ name, members, startMonth, openMonth, splitMode, accountSet }`; the export says what it gives, the month close the open month.
  */
 function note(key, { language, timeZone, facts }) {
   switch (key) {
     case 'profile': return facts.name;
+    // Whether there is one, never what it is.
+    case 'account': return facts.accountSet ? t(language, 'more.note_account_set') : '';
     case 'members': return facts.members.join(', ');
     case 'start': return facts.startMonth ? formatDate(new Date(`${facts.startMonth}-15T12:00:00Z`), language, timeZone, 'month') : '';
     case 'split': return t(language, facts.splitMode === 'percent' ? 'more.note_split_percent' : 'more.note_split_equal');

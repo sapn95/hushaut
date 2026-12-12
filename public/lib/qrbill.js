@@ -17,7 +17,13 @@ const PAYLOAD_MAX = 1000;
 const LINES_MIN = 31;
 const LINES_MAX = 34;
 
-const TEXT_MAX = 70;
+/**
+ * The longest each part of a payee address may be (the Swiss Payment Standard,
+ * structured address "S"). The parser and the builder both read this table,
+ * so what one makes the other accepts.
+ */
+export const LIMITS = Object.freeze({ name: 70, street: 70, number: 16, postalCode: 16, town: 35, message: 140 });
+const TEXT_MAX = LIMITS.name;
 const IBAN = /^(?:CH|LI)[0-9]{2}[0-9A-Z]{17}$/;
 const ANY_IBAN = /^[A-Z]{2}[0-9]{2}[0-9A-Z]{11,30}$/;
 // Up to nine digits before the point and at most two after it: 999999999.99 is the largest the standard allows.
@@ -30,7 +36,7 @@ const AMOUNT = /^(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,2}))?$/;
  */
 const hasControl = line => /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(line);
 /** Swiss QR-IBANs carry an institution number from 30000 to 31999 in positions 5 to 9. */
-const isQrIban = iban => Number(iban.slice(4, 9)) >= 30000 && Number(iban.slice(4, 9)) <= 31999;
+export const isQrIban = iban => Number(iban.slice(4, 9)) >= 30000 && Number(iban.slice(4, 9)) <= 31999;
 
 /**
  * Whether an IBAN's check digits are right (ISO 7064 mod 97-10). The digits
@@ -122,7 +128,7 @@ export function parseQrBill(payload) {
   // A QR-IBAN goes with a QR reference and only with it; an ordinary IBAN never does.
   if (isQrIban(iban) !== (referenceType === 'QRR')) return fail('reference');
   const message = lines[29];
-  if (message.length > 140) return fail('lines');
+  if (message.length > LIMITS.message) return fail('lines');
 
   return { ok: true, bill: { iban, creditor, amount, currency, referenceType, reference, message } };
 }
@@ -211,4 +217,95 @@ export function sharedPurpose({ title, text }) {
   if (head) return clip(head, PURPOSE_MAX);
   const first = String(text ?? '').split(/\r\n|\n|\r/).map(oneLine).find(Boolean) ?? '';
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(first) ? '' : clip(first, PURPOSE_MAX);
+}
+
+// What a payee account is made of, and the bill that pays it.
+
+/**
+ * The characters the standard allows in a text field: the printable ASCII
+ * range, the letters of the Latin-1 block (not the signs for multiply and
+ * divide), the pound sign and the acute accent, and Latin Extended-A. A line
+ * with anything else, a control character or a line break is refused rather
+ * than changed, because a name on a payment must be the name on the account.
+ * The one change made first is for the smart punctuation of a phone keyboard,
+ * see `TYPOGRAPHIC`: the same sign, in another shape.
+ */
+const SWISS_CHARS = /^[ -~£´À-ÖØ-öø-ÿĀ-ſ]+$/;
+
+/** The curly apostrophe and the quotes, and the en and em dash, which a phone keyboard types for ' and -. They are the same signs as the plain ones the standard has. */
+const TYPOGRAPHIC = [[/[\u2018\u2019]/g, "'"], [/[\u2013\u2014]/g, '-']];
+
+/**
+ * One line of the account the way a person typed it: normalised, trimmed, 1
+ * to `max` characters, only characters the standard allows. Returns the text
+ * or null.
+ */
+export function swissText(value, max) {
+  let text = typeof value === 'string' ? value.normalize('NFC').trim() : '';
+  for (const [from, to] of TYPOGRAPHIC) text = text.replace(from, to);
+  if (!text || [...text].length > max || !SWISS_CHARS.test(text)) return null;
+  return text;
+}
+
+/** The countries of an address and of an IBAN this bill accepts. */
+export const ACCOUNT_COUNTRIES = Object.freeze(['CH', 'LI']);
+
+/**
+ * Checks the payee details a member typed. Returns `{ ok: true, account }`
+ * with the IBAN without spaces and every text cleaned, or `{ ok: false, field,
+ * key }` for the first fault, `key` being the text of the refusal:
+ * `error.account.iban` (not an IBAN, wrong check digits), `.iban_country`
+ * (neither CH nor LI), `.iban_qr` (a QR-IBAN, which needs a QR reference that
+ * this bill does not carry), `.name`, `.street`, `.number`, `.postal_code`,
+ * `.town` and `.country`. The house number may be empty.
+ */
+export function checkAccount(raw) {
+  const input = raw !== null && typeof raw === 'object' ? raw : {};
+  const fail2 = (field, key) => ({ ok: false, field, key });
+  const iban = typeof input.iban === 'string' ? input.iban.replace(/\s+/g, '').toUpperCase() : '';
+  if (!ANY_IBAN.test(iban) || !ibanChecksumOk(iban)) return fail2('iban', 'error.account.iban');
+  if (!IBAN.test(iban)) return fail2('iban', 'error.account.iban_country');
+  if (isQrIban(iban)) return fail2('iban', 'error.account.iban_qr');
+  const name = swissText(input.name, LIMITS.name);
+  if (!name) return fail2('name', 'error.account.name');
+  const street = swissText(input.street, LIMITS.street);
+  if (!street) return fail2('street', 'error.account.street');
+  const empty = input.number === undefined || input.number === null || (typeof input.number === 'string' && input.number.trim() === '');
+  const number = empty ? '' : swissText(input.number, LIMITS.number);
+  if (number === null) return fail2('number', 'error.account.number');
+  const postalCode = swissText(input.postal_code, LIMITS.postalCode);
+  if (!postalCode) return fail2('postal_code', 'error.account.postal_code');
+  const town = swissText(input.town, LIMITS.town);
+  if (!town) return fail2('town', 'error.account.town');
+  const country = typeof input.country === 'string' ? input.country.trim().toUpperCase() : '';
+  if (!ACCOUNT_COUNTRIES.includes(country)) return fail2('country', 'error.account.country');
+  return { ok: true, account: { iban, name, street, number, postalCode, town, country } };
+}
+
+/** An amount in Rappen as the payload writes it: francs, a point, two digits, no thousands sign. */
+const payloadAmount = rappen => `${Math.floor(rappen / 100)}.${String(rappen % 100).padStart(2, '0')}`;
+
+/**
+ * The text of a Swiss QR code for one payment (version 0200, coding type 1):
+ * the creditor from `account` (what `checkAccount` returned), no ultimate
+ * creditor, `amount` in whole Rappen (at least 1), currency CHF, no debtor,
+ * reference type NON and `message` as the unstructured message, trailer EPD.
+ * Throws a RangeError for a value the standard does not allow, which is a bug
+ * of the caller: the account was checked when it was stored.
+ */
+export function buildQrBill({ account, amount, message = '' }) {
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 99_999_999_999) throw new RangeError('amount is not a payable sum');
+  const text = oneLine(message);
+  if (text !== '' && swissText(text, LIMITS.message) === null) throw new RangeError('message is not fit for a bill');
+  const checked = checkAccount({ ...account, postal_code: account.postalCode });
+  if (!checked.ok) throw new RangeError(`account is not fit for a bill: ${checked.field}`);
+  const { iban, name, street, number, postalCode, town, country } = checked.account;
+  return [
+    'SPC', '0200', '1', iban,
+    'S', name, street, number, postalCode, town, country,
+    '', '', '', '', '', '', '',
+    payloadAmount(amount), 'CHF',
+    '', '', '', '', '', '', '',
+    'NON', '', text, 'EPD',
+  ].join('\n');
 }

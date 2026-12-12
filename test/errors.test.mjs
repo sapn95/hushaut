@@ -27,6 +27,7 @@ test('ERROR_KEYS is the list of keys the store and the shared modules write, no 
     join('public', 'lib', 'split.js'),
     join('public', 'lib', 'period.js'),
     join('public', 'lib', 'repeat.js'),
+    join('public', 'lib', 'qrbill.js'),
   ];
   const written = new Set();
   for (const file of files) {

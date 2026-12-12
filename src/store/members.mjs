@@ -378,6 +378,7 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
       db.run('DELETE FROM push_kind WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member_picture WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member_signin_picture WHERE member_id = ? AND household_id = ?', id, householdId);
+      db.run('DELETE FROM member_account WHERE member_id = ? AND household_id = ?', id, householdId);
       db.run('DELETE FROM member WHERE id = ? AND household_id = ?', id, householdId);
       writeOp(db, householdId, ctx, { entity: 'member', entityId: id, action: 'remove', before: snapshot(before) });
       return { id };

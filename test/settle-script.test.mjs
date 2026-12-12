@@ -9,7 +9,7 @@ import { element, plain, run, settle } from './fixtures/dom.mjs';
  * its form, the list with its banner, the buttons that carry data, and the
  * copy status. `buttons` are the elements the script finds by selector.
  */
-function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }), undo = false, clipboard, base = '' } = {}) {
+function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }), undo = false, clipboard, base = '', rootData = {} } = {}) {
   const names = ['from_member', 'to_member', 'amount', 'day', 'way'];
   const controls = Object.fromEntries(names.map(name => [name, element({ id: name, value: '' })]));
   const slots = Object.fromEntries(names.map(name => [`${name}-error`, element({ hidden: true })]));
@@ -46,7 +46,7 @@ function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }
   });
   const title = element();
   const status = element();
-  const root = element({ dataset: { msgCopied: 'Amount copied', msgCopyFailed: 'Cannot copy' } });
+  const root = element({ dataset: { msgCopied: 'Amount copied', msgCopyFailed: 'Cannot copy', ...rootData } });
   const cancel = element();
   const restore = element();
   const undoBox = undo ? element({ dataset: { id: '9', version: '4' } }) : null;
@@ -97,6 +97,14 @@ test('a button with an open transfer opens the dialog with the people, the amoun
   assert.equal(page.title.textContent, 'Record settlement');
   assert.deepEqual([page.controls.from_member.value, page.controls.to_member.value, page.controls.amount.value, page.controls.day.value, page.controls.way.value], ['2', '1', '84.20', '2026-12-05', 'twint']);
   assert.deepEqual(page.wayButtons.map(b => b.attributes['aria-pressed']), ['true', 'false', 'false']);
+});
+
+test('the page that the QR bill links to opens the dialog at once with that payment, paid by bank, and a page without the flag stays shut', async () => {
+  const page = statementPage({ rootData: { openFrom: '2', openTo: '1', openAmount: '2290' } });
+  assert.equal(page.dialog.opened, true);
+  assert.deepEqual([page.controls.from_member.value, page.controls.to_member.value, page.controls.amount.value, page.controls.day.value, page.controls.way.value], ['2', '1', '22.90', '2026-12-05', 'bank']);
+  assert.deepEqual(page.wayButtons.map(b => b.attributes['aria-pressed']), ['false', 'true', 'false']);
+  assert.equal(statementPage().dialog.opened, false);
 });
 
 test('the main button at balance zero proposes nothing, so the dialog asks who paid whom', async () => {

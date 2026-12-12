@@ -19,6 +19,13 @@ export function localDate(instant, timeZone) {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
+/** The wall clock time at `instant` in `timeZone`, as `HH:MM` on 24 hours. */
+export function localTime(instant, timeZone) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(instant).map(part => [part.type, part.value]));
+  return `${p.hour}:${p.minute}`;
+}
+
 /** The date `days` after `date` (before, if negative). */
 export function addDays(date, days) {
   const [year, month, day] = date.split('-').map(Number);

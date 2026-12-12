@@ -142,6 +142,8 @@ if (root && dialog && form && list) {
   for (const button of document.querySelectorAll('[data-copy]')) button.addEventListener('click', () => { copyAmount(button); });
   for (const button of form.querySelectorAll('[data-way]')) button.addEventListener('click', () => pickWay(button.dataset.way));
   document.getElementById('settle-cancel').addEventListener('click', closeDialog);
+  // The QR bill page links here after the payment: the dialog opens with what was paid, by bank.
+  if (root.dataset.openTo) openDialog({ from: root.dataset.openFrom, to: root.dataset.openTo, amount: root.dataset.openAmount, way: 'bank' });
   const undo = document.getElementById('undo');
   if (undo) document.getElementById('undo-restore').addEventListener('click', () => { restore(undo); });
   form.addEventListener('submit', event => {
