@@ -57,10 +57,16 @@ test('a lost connection or a time-out on a write says the write may have happene
     const out = await s.tool('hushaut_expense_add', { amount: '5', purpose: 'Example_Tea', request_id: 'example-request-id-0001' });
     assert.equal(out.isError, true);
     assert.match(wordsOf(out), /did not answer in time/);
-    assert.match(wordsOf(out), /may or may not have been saved.*request_id "example-request-id-0001"/);
+    assert.match(wordsOf(out), /may or may not have been saved.*exactly the values in "retry_with"/);
+    // The defaults are given back as resolved: a repeat after midnight must still carry the day of the first try.
+    assert.deepEqual(dataOf(out).retry_with, {
+      request_id: 'example-request-id-0001', amount: '5.00', purpose: 'Example_Tea', date: PROFILE.today, paid_by: 'Luca', category: 'other', split: { mode: 'equal', members: ['Luca', 'Mara'] },
+    });
     assert.equal(stub.seen.filter(r => r.method === 'POST').length, 1, 'one attempt only');
     const add = await s.tool('hushaut_list_add', { name: 'Example_Tea' });
-    assert.match(wordsOf(add), /Repeating it is safe/);
+    // A repeat could reopen an item somebody checked meanwhile: the caller reads the list first.
+    assert.match(wordsOf(add), /Look at hushaut_list first/);
+    assert.doesNotMatch(wordsOf(add), /is safe/);
     assert.equal(stub.seen.filter(r => r.path.endsWith('/api/list')).length, 1);
   } finally {
     clearTimeout(hold);
@@ -157,7 +163,7 @@ test('a success whose body cannot be read says the write may have been saved, wi
     const out = await s.tool('hushaut_expense_add', { amount: '5', purpose: 'Example_Tea', request_id: 'example-request-id-0002' });
     assert.equal(out.isError, true);
     assert.match(wordsOf(out), /not JSON/);
-    assert.match(wordsOf(out), /may or may not have been saved.*request_id "example-request-id-0002"/);
+    assert.match(wordsOf(out), /may or may not have been saved.*"retry_with"/);
     assert.doesNotMatch(wordsOf(out), /Nothing was saved/);
   } finally {
     await stub.close();

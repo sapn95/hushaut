@@ -152,7 +152,7 @@ function child(env, args = []) {
   let raw = '';
   proc.stdout.on('data', c => { raw += c; });
   proc.stderr.on('data', c => err.push(String(c)));
-  const exited = new Promise(resolve => proc.on('exit', code => resolve(code)));
+  const exited = new Promise(resolve => proc.on('close', code => resolve(code)));
   return {
     proc,
     exited,

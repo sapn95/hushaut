@@ -41,69 +41,73 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   const signIn = signInPictures ? signInPictures({ log: line => lines.push(line) }) : null;
   const reader = receiptReader ? receiptReader({ log: line => lines.push(line) }) : null;
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
-  const db = openDatabase(root);
-  const stores = createStores(db, { timeZone: 'Europe/Zurich' });
-  const pushService = push ? push({ stores, log: line => lines.push(line) }) : null;
-  const certs = await startCerts();
-  const verify = auth === 'none' ? null : createAccessVerifier({
-    teamDomain: TEAM,
-    audience: AUD,
-    fetchImpl: certs.fetchImpl,
-  });
-  const server = await startServer({
-    verify,
-    stores,
-    founders,
-    ...(routes ? { routes } : {}),
-    ...(signIn ? { signInPictures: signIn } : {}),
-    ...(pushService ? { push: pushService } : {}),
-    ...(reader ? { receiptReader: reader } : {}),
-    allowedOrigin: origin,
-    version,
-    timeZone: 'Europe/Zurich',
-    log: line => lines.push(line),
-    now: () => new Date(now),
-  }, { port: listenPort, host: '127.0.0.1' });
-  const { port } = server.address();
-
-  /**
-   * One request. `headers` are added. A method that is not GET or HEAD sends
-   * the same-origin headers and `x-requested-with` unless `site` says
-   * otherwise (`site: null` sends none of the three) or `xhr: false` leaves
-   * out the last one.
-   */
-  const call = (path, { method = 'GET', jwt = token(), headers = {}, body: sent, site = 'same-origin', xhr = true, language } = {}) => new Promise((resolve, reject) => {
-    const writes = method !== 'GET' && method !== 'HEAD';
-    const sentHeaders = Object.fromEntries(Object.entries({
-      ...(jwt ? { 'cf-access-jwt-assertion': jwt } : {}),
-      ...(writes && site ? { 'sec-fetch-site': site, origin: origin ?? undefined, 'content-type': 'application/json' } : {}),
-      ...(writes && site && xhr ? { 'x-requested-with': 'XMLHttpRequest' } : {}),
-      ...(language ? { 'accept-language': language } : {}),
-      ...headers,
-    }).filter(([, value]) => value !== undefined));
-    const payload = typeof sent === 'string' || Buffer.isBuffer(sent) ? sent : sent === undefined ? undefined : JSON.stringify(sent);
-    // Node frames a body only for the methods it expects one on. A DELETE or
-    // OPTIONS with a body would arrive unframed, as the start of the next request.
-    if (payload !== undefined && !('content-length' in sentHeaders)) sentHeaders['content-length'] = Buffer.byteLength(payload);
-    const req = request({ host: '127.0.0.1', port, path, method, headers: sentHeaders }, res => {
-      const parts = [];
-      res.on('data', c => parts.push(c));
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts).toString('utf8'), raw: Buffer.concat(parts) }));
-      res.on('error', reject);
-    });
-    req.on('error', reject);
-    // An answer that never ends, such as one whose length header promises
-    // more than was sent, fails the test instead of hanging the run.
-    req.setTimeout(10_000, () => req.destroy(new Error(`no complete answer to ${method} ${path} within 10 s`)));
-    req.end(payload);
-  });
+  // Everything that is opened lives inside the try, so a start that fails (a port that is taken) releases what was opened before it.
+  let db;
+  let certs;
+  let server;
   try {
+    db = openDatabase(root);
+    const stores = createStores(db, { timeZone: 'Europe/Zurich' });
+    const pushService = push ? push({ stores, log: line => lines.push(line) }) : null;
+    certs = await startCerts();
+    const verify = auth === 'none' ? null : createAccessVerifier({
+      teamDomain: TEAM,
+      audience: AUD,
+      fetchImpl: certs.fetchImpl,
+    });
+    server = await startServer({
+      verify,
+      stores,
+      founders,
+      ...(routes ? { routes } : {}),
+      ...(signIn ? { signInPictures: signIn } : {}),
+      ...(pushService ? { push: pushService } : {}),
+      ...(reader ? { receiptReader: reader } : {}),
+      allowedOrigin: origin,
+      version,
+      timeZone: 'Europe/Zurich',
+      log: line => lines.push(line),
+      now: () => new Date(now),
+    }, { port: listenPort, host: '127.0.0.1' });
+    const { port } = server.address();
+
+    /**
+     * One request. `headers` are added. A method that is not GET or HEAD sends
+     * the same-origin headers and `x-requested-with` unless `site` says
+     * otherwise (`site: null` sends none of the three) or `xhr: false` leaves
+     * out the last one.
+     */
+    const call = (path, { method = 'GET', jwt = token(), headers = {}, body: sent, site = 'same-origin', xhr = true, language } = {}) => new Promise((resolve, reject) => {
+      const writes = method !== 'GET' && method !== 'HEAD';
+      const sentHeaders = Object.fromEntries(Object.entries({
+        ...(jwt ? { 'cf-access-jwt-assertion': jwt } : {}),
+        ...(writes && site ? { 'sec-fetch-site': site, origin: origin ?? undefined, 'content-type': 'application/json' } : {}),
+        ...(writes && site && xhr ? { 'x-requested-with': 'XMLHttpRequest' } : {}),
+        ...(language ? { 'accept-language': language } : {}),
+        ...headers,
+      }).filter(([, value]) => value !== undefined));
+      const payload = typeof sent === 'string' || Buffer.isBuffer(sent) ? sent : sent === undefined ? undefined : JSON.stringify(sent);
+      // Node frames a body only for the methods it expects one on. A DELETE or
+      // OPTIONS with a body would arrive unframed, as the start of the next request.
+      if (payload !== undefined && !('content-length' in sentHeaders)) sentHeaders['content-length'] = Buffer.byteLength(payload);
+      const req = request({ host: '127.0.0.1', port, path, method, headers: sentHeaders }, res => {
+        const parts = [];
+        res.on('data', c => parts.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts).toString('utf8'), raw: Buffer.concat(parts) }));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+      // An answer that never ends, such as one whose length header promises
+      // more than was sent, fails the test instead of hanging the run.
+      req.setTimeout(10_000, () => req.destroy(new Error(`no complete answer to ${method} ${path} within 10 s`)));
+      req.end(payload);
+    });
     await body({ call, lines, db, port, stores, push: pushService });
   } finally {
-    await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
-    await certs.close();
+    if (server) await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
+    await certs?.close();
     // A test may have closed it to make a handler fail.
-    try { db.close(); } catch { /* already closed */ }
+    try { db?.close(); } catch { /* already closed */ }
     rmSync(root, { recursive: true, force: true });
   }
 }

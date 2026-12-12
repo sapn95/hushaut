@@ -24,6 +24,19 @@ const FORMATS = {
   'local-datetime': text => /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(text) && isDay(text.slice(0, 10)),
 };
 
+/** The longest part of a caller's field name that a diagnostic repeats. */
+const NAME_SHOWN = 40;
+
+/**
+ * A field name chosen by the caller, as a JSON string that is safe inside one
+ * diagnostic: control characters replaced, cut to a bound. It never opens a
+ * line of its own.
+ */
+function shown(name) {
+  const chars = [...name.replace(new RegExp(CONTROL, 'gu'), '?')];
+  return JSON.stringify(chars.length > NAME_SHOWN ? `${chars.slice(0, NAME_SHOWN).join('')}...` : chars.join(''));
+}
+
 const typeOf = value => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
 
 function matchesType(type, value) {
@@ -91,7 +104,7 @@ function check(schema, value, path, problems) {
     for (const name of schema.required ?? []) if (!Object.hasOwn(value, name)) problems.push(`${path ? `${path}.` : ''}${name}: is required`);
     for (const name of Object.keys(value)) {
       if (!Object.hasOwn(props, name)) {
-        if (schema.additionalProperties === false) problems.push(`${path ? `${path}.` : ''}${name}: is not a known field`);
+        if (schema.additionalProperties === false) problems.push(`${path ? `${path}.` : ''}${shown(name)}: is not a known field`);
         continue;
       }
       check(props[name], value[name], `${path ? `${path}.` : ''}${name}`, problems);

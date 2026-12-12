@@ -20,6 +20,14 @@ export const EARLY_MS = 60_000;
 /** What a token looks like: the characters of a JWT, and a sane length. */
 const TOKEN = /^[A-Za-z0-9._~+/=-]{16,8192}$/;
 
+/**
+ * How long after the kill the promise still waits for the command to close
+ * its pipes. A descendant that left the process group (or, on Windows, that
+ * outlives the one process that is killed) can keep the pipe open, and
+ * `close` would then never come.
+ */
+export const SETTLE_AFTER_KILL_MS = 1000;
+
 /** The most the command may print: 64 KiB. */
 const MAX_OUTPUT_BYTES = 64 * 1024;
 
@@ -28,7 +36,10 @@ const MAX_OUTPUT_BYTES = 64 * 1024;
  * TokenError. The command runs in a process group of its own and is killed
  * with SIGKILL, group and all, when the time is up, when it prints too much,
  * and when `signal` aborts: a command that ignores SIGTERM, or leaves a child
- * that holds the pipes, cannot hold a tool call longer than `timeoutMs`.
+ * that holds the pipes, cannot hold a tool call longer than `timeoutMs`. The
+ * promise does not wait for the pipes to close after the kill: it destroys
+ * them and settles within `SETTLE_AFTER_KILL_MS` on every platform, even when
+ * a descendant that escaped the group still holds them.
  */
 export function runTokenCommand(argv, { timeoutMs, env = process.env, signal }) {
   return new Promise((resolve, reject) => {
@@ -37,24 +48,42 @@ export function runTokenCommand(argv, { timeoutMs, env = process.env, signal }) 
     let chunks = [];
     let size = 0;
     const child = spawn(argv[0], argv.slice(1), { shell: false, detached: true, windowsHide: true, env, stdio: ['pipe', 'pipe', 'ignore'] });
-    const stop = why => {
-      reason ??= why;
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        child.kill('SIGKILL');
-      }
-    };
-    const timer = setTimeout(stop, timeoutMs, 'timed out');
-    const onAbort = () => stop('was stopped');
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
+    let settled = false;
+    let backstop = null;
+    const timer = setTimeout(() => stop('timed out'), timeoutMs);
     const finish = settle => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(backstop);
       signal?.removeEventListener('abort', onAbort);
       settle();
     };
+    /** The failure for the reason the command was ended, or null when it ended by itself. */
+    const ended = () => {
+      if (reason === 'timed out') return new TokenError('the token command timed out');
+      if (reason === 'was stopped') return new TokenError('the token command was stopped');
+      if (reason === 'printed too much') return new TokenError('the token command printed too much');
+      return null;
+    };
+    function stop(why) {
+      reason ??= why;
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
+        }
+      }
+      // Do not wait for a descendant to let go of the pipe.
+      child.stdout.destroy();
+      backstop ??= setTimeout(() => finish(() => reject(ended())), SETTLE_AFTER_KILL_MS);
+    }
+    function onAbort() {
+      stop('was stopped');
+    }
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', chunk => {
       size += chunk.length;
       if (size > MAX_OUTPUT_BYTES) {
@@ -67,9 +96,8 @@ export function runTokenCommand(argv, { timeoutMs, env = process.env, signal }) 
     // Nothing of an error is passed on: its message quotes the command line.
     child.on('error', () => finish(() => reject(new TokenError('the token command could not be started'))));
     child.on('close', code => finish(() => {
-      if (reason === 'timed out') return reject(new TokenError('the token command timed out'));
-      if (reason === 'was stopped') return reject(new TokenError('the token command was stopped'));
-      if (reason === 'printed too much') return reject(new TokenError('the token command printed too much'));
+      const failed = ended();
+      if (failed) return reject(failed);
       if (code !== 0) return reject(new TokenError(`the token command failed (exit ${code ?? 'by signal'})`));
       const lines = Buffer.concat(chunks).toString('utf8').split('\n').map(line => line.trim()).filter(Boolean);
       const last = lines.at(-1);
@@ -96,8 +124,8 @@ function expiryOf(token) {
 
 /**
  * The token cache. `get()` gives a token, running the command when there is
- * none or it is about to expire; `invalidate()` forgets it (the app said 401
- * or 403). `abort()` ends a running command for good. The token is kept in memory only, never written anywhere. Calls
+ * none or it is about to expire; `invalidate(token)` forgets it (the app said 401
+ * or 403 to that token). `abort()` ends a running command for good. The token is kept in memory only, never written anywhere. Calls
  * that arrive while the command runs share its run.
  * `run` and `now` are injectable for tests.
  */
@@ -124,7 +152,9 @@ export function createTokens({ command, timeoutMs, run = runTokenCommand, now = 
       inFlight ??= fetchToken().finally(() => { inFlight = null; });
       return inFlight;
     },
-    invalidate() {
+    /** Forgets the cached token, or only `rejected` when given: a newer token that a concurrent call got meanwhile stays. */
+    invalidate(rejected) {
+      if (rejected !== undefined && cached !== rejected) return;
       cached = null;
       until = 0;
     },

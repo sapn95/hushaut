@@ -68,8 +68,12 @@ the app answers with the stored row. A call without one is a new booking.
 
 This server never repeats a write by itself. After a time-out, a lost
 connection or a 5xx the answer says the write may or may not have been saved
-and how to repeat it safely. The shopping list needs no key: the app lists a
-text once. The single exception to "never repeats" is the sign-in: when the app
+and how to repeat it safely. For an expense the answer carries the values as
+they were resolved (`retry_with`: the date, payer, category and people that
+defaults filled in) and the same `request_id`: repeat with exactly these, so a
+repeat after midnight is still the same request. The shopping list has no key,
+and a repeated add can put back an item that somebody has checked meanwhile, so
+after an unsure add the answer says to read the list first. The single exception to "never repeats" is the sign-in: when the app
 answers 401, or 403 without its own JSON error text, or redirects to its login
 page, the request was not carried out, so the token is renewed and the same
 request is sent once more. A 403 in the app's own JSON (a person who is in no
@@ -94,7 +98,11 @@ The command is run without a shell, in a process group of its own, with a time
 limit, and its output is read up to 64 KiB. At the time limit, on too much
 output, and when the server ends, the whole group is killed with SIGKILL, so a
 command that ignores SIGTERM or leaves a child behind cannot hold a call longer
-than the limit. Its last non-empty output line is the token. What it prints or
+than the limit. The server does not wait for the pipes to close after the kill:
+it closes them and answers within a second, even when a child that left the
+group still holds them. Process groups exist on macOS and Linux only. On
+Windows only the command itself is killed, so a child it started may live on;
+the call still ends in time, but Windows is not tested. Its last non-empty output line is the token. What it prints or
 writes to its error stream is never logged and never returned to the model.
 An error says only that it failed, timed out or printed no usable token.
 
@@ -141,7 +149,7 @@ For a laptop. Leave the token command out and use an `http://127.0.0.1:<port>`
 address. Start the app with `PUBLIC_ORIGIN` set to that same address,
 otherwise the app refuses every write (reads work). Both sides, in full:
 
-```
+```text
 PUBLIC_ORIGIN=http://127.0.0.1:8080 npm run web
 
 HUSHAUT_URL=http://127.0.0.1:8080 \
@@ -154,7 +162,7 @@ Any client that starts a server from a command line works. The command is
 `node` with the path of `bin/hushaut-mcp.mjs`, and the settings go in the
 environment of that command:
 
-```
+```text
 HUSHAUT_URL=https://hushaut.example.com \
 HUSHAUT_TOKEN_COMMAND='cloudflared access token -app=https://hushaut.example.com' \
 node /path/to/hushaut/mcp/bin/hushaut-mcp.mjs

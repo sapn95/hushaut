@@ -18,7 +18,7 @@ Three shapes were possible: a second entry in the app that opens the database, a
 
 **Three writes, all additions.** A list item, an expense and an event. No delete, edit, restore, settle or close. Those stay in the app, where the person sees the page and the undo line. An expense is an equal split among named members or everybody, because that is the only split a text request can state without guessing.
 
-**Writes are not repeated.** Expenses and events have a `client_id` in the app (0.11.0). Each write sends a fresh one and returns it as `request_id`. A caller may repeat a call with that id, and the app returns the stored row. The list needs no key because the app lists a text once. The one automatic repeat is after a 401, 403 or redirect, where the app has not carried the request out, and it happens once.
+**Writes are not repeated.** Expenses and events have a `client_id` in the app (0.11.0). Each write sends a fresh one and returns it as `request_id`. A caller may repeat a call with that id, and the app returns the stored row. The list has no key: a text is listed once, but a repeated add reopens an item that somebody checked meanwhile, so after an unsure add the caller reads the list first. An unsure expense write returns the values it was sent with, so that the repeat is the same request. The one automatic repeat is after a 401, 403 or redirect, where the app has not carried the request out, and it happens once.
 
 **Typed text is data.** The household's words reach a model, and another member can type anything. The server returns them as JSON string values after a marker line and keeps its own sentences apart. It does not filter them and it does not interpret them.
 
