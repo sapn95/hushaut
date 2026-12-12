@@ -752,3 +752,15 @@ test('finishing the shopping: when fewer items were taken off than were named, t
   await all.submit();
   assert.deepEqual(all.location.assigned, ['/expenses?month=2026-12&saved=1'], 'nothing stayed: the usual place');
 });
+
+test('a fixed cost that each person pays directly has no debt sentence, and the preview follows the payment mode', () => {
+  const w = formWorld({ repeating: true });
+  w.type('amount', '23.15');
+  assert.deepEqual(w.preview().owes, ['Mara schuldet dir CHF 11.57']);
+  w.type('pay', 'direct');
+  assert.equal(w.byId('payer-field').hidden, true);
+  assert.deepEqual(w.preview().shares, [[1, '11.58'], [2, '11.57']], 'the shares stay');
+  assert.deepEqual(w.preview().owes, [], 'nobody owes a payer that is not there');
+  w.type('pay', 'person');
+  assert.deepEqual(w.preview().owes, ['Mara schuldet dir CHF 11.57']);
+});

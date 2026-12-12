@@ -918,3 +918,17 @@ test('an add of a text that is in the cart keeps the version of the row the pers
   }
   assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base]), [['example_milk', 6], ['Example_Eggs', null]]);
 });
+
+test('the link to the expense is switched off while a tap is on its way, and on again once the server answered', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const page = listPage({ rows: [MILK], answer: async () => { await gate; return { status: 200, data: { version: 2 } }; } });
+  page.root.listeners.click(click(page.rows[0], 'toggle'));
+  assert.equal(off(page.expenseLink), true, 'the server still has the item open');
+  let prevented = false;
+  page.expenseLink.listeners.click({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  release();
+  await settle();
+  assert.equal(off(page.expenseLink), false);
+});

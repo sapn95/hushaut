@@ -1,4 +1,4 @@
-// Release 0.17.0 over HTTP: the standard split page and call, finishing the shopping, the fixed costs that wait for an amount, the repeat link, the monthly sums, the days in the calendar and the cards of the overview. The clock is 2026-12-05.
+// Over HTTP: the standard split page and call, finishing the shopping, the fixed costs that wait for an amount, the repeat link, the monthly sums, the days in the calendar and the cards of the overview. The clock is 2026-12-05.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LUCA, MARA, withHome } from './fixtures/app.mjs';
@@ -76,6 +76,8 @@ test('an approximate fixed cost: it waits on the page with the last amount, the 
   const list = (await call('/repeating')).body;
   assert.match(list, /id="wait-1"/);
   assert.match(list, /repeating-wait\.js/);
+  assert.match(list, /on the first open day when the due day is before the open month/, 'a late due day is not promised on its own day');
+  assert.match((await call('/repeating', { jwt: MARA_JWT() })).body, /am ersten offenen Tag/);
   const wrong = await send(call, 'POST', '/api/repeating/1/confirm', { version: 1, due_day: '2026-12-01', amount: 0 });
   assert.equal(wrong.status, 400);
   const first = await send(call, 'POST', '/api/repeating/1/confirm', { version: 1, due_day: '2026-12-01', amount: 13250 }, MARA_JWT());
@@ -112,9 +114,19 @@ test('the calendar shows the due days of fixed costs with the amount, and the fe
   const agenda = (await call('/calendar/agenda')).body;
   assert.match(agenda, /Example_Power, CHF 120\.00/);
   const feed = await send(call, 'POST', '/api/calendar/feed', {});
-  const url = data(feed).url ?? data(feed).path;
-  if (url) {
-    const ics = await call(String(url).replace(/^https?:\/\/[^/]+/, ''));
-    assert.doesNotMatch(ics.body, /Example_Power/);
-  }
+  assert.ok([200, 201].includes(feed.status), `the feed was made (${feed.status})`);
+  const { token: secret } = data(feed);
+  assert.match(secret, /^[A-Za-z0-9_-]{43}$/, 'the answer carries the secret of the feed');
+  const ics = await call(`/cal/${secret}.ics`, { jwt: null });
+  assert.equal(ics.status, 200);
+  assert.match(ics.body, /BEGIN:VCALENDAR/, 'the feed has calendar data, so its silence about the cost means something');
+  assert.doesNotMatch(ics.body, /Example_Power/);
+}));
+
+test('a standing settlement in the calendar says who pays whom, with its purpose in front', () => withHome(async ({ call, members }) => {
+  people(members);
+  const made = await send(call, 'POST', '/api/repeating', { client_id: 'Example_r170_00000900', kind: 'settlement', purpose: 'Example_Rent', amount: 80000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-10' });
+  assert.equal(made.status, 201);
+  assert.match((await call('/calendar?month=2026-12&day=2026-12-10')).body, /Example_Rent \(Mara to Luca\), CHF 800\.00/);
+  assert.match((await call('/calendar/agenda')).body, /Example_Rent \(Mara to Luca\), CHF 800\.00/);
 }));

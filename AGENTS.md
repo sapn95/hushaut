@@ -517,7 +517,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   them; `confirm` books the oldest waiting day with the typed amount and makes
   it the next estimate, and a repeat for a day that has a row writes nothing.
   Pause, end, a new schedule and switching `approx` off are refused while a day
-  waits (`error.repeat.waiting`). Only expenses, and not with a fixed split.
+  waits (`error.repeat.waiting`), and so is an end date (`last_day`) before it
+  (`error.repeat.waiting_end`). An entry ended with a future date keeps its
+  days after the end day waiting, up to its last day. Only expenses, and not with a fixed split.
 - Direct fixed costs (`repeating.direct`): one booking per person
   (`expense.repeat_part` is the person's id, 0 for an ordinary booking), each
   paid by that person for that person alone, so the month counts it and the
@@ -529,7 +531,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   direct entry is cut with the period and the stays, like any period expense, in
   the store and in `buildYear`. A confirmed amount is booked with
   `created_by` of the person who entered it; the clock books as the system.
-  `dueOn()` leaves out a day that `bookFrom()` never books, unless it has a row.
+  `dueOn()` leaves out a day that `bookFrom()` never books, or that fell due up to the day the entry was ended, unless it has a row.
   The page is called "Fixkosten" / "Fixed costs" everywhere, and the monthly
   parts of the people are cut from the rounded household month, so they add up.
 - `dayExtras` (calendar) takes the clock and adds `fixed` per day from
