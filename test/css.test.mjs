@@ -127,8 +127,8 @@ test('the stylesheet names no pixel width for a screen: the frame changes at 48r
   const widths = new Set([...CSS.matchAll(/@media[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]));
   assert.deepEqual([...widths].sort(), ['100rem', '47.99rem', '48rem', '64rem']);
   const containers = [...CSS.matchAll(/@container[^{]*\((?:min|max)-width:\s*([0-9.]+rem)\)/g)].map(m => m[1]);
-  // The list table asks at 54rem of its own width, the month grid at 46rem of its own: a laptop with the day panel beside the grid has cells of 90px.
-  assert.deepEqual(containers, ['54rem', '46rem']);
+  // The list table asks at 54rem of its own width, the month grid at 46rem of its own, a shopping list row at 19rem of its own: a laptop with the day panel beside the grid has cells of 90px.
+  assert.deepEqual(containers, ['54rem', '46rem', '19rem']);
   assert.match(CSS, /\.rows \{ container-type: inline-size;/, 'the list is the container its table form asks');
 });
 
@@ -401,4 +401,36 @@ test('a detail of the QR bill has its label above its value, the value wraps ins
   assert.match(rule('.bill-value'), /overflow-wrap: anywhere;/);
   assert.match(rule('.bill-label'), /overflow-wrap: anywhere;/);
   assert.match(rule('.bill-row > .btn'), /grid-column: 2; grid-row: 1 \/ span 2;/);
+});
+
+test('the phone bar is overview, expenses, the round button, list, calendar, more; the statement leaves it on a phone and stays in the rail', () => {
+  const phone = CSS.slice(CSS.indexOf('@media (max-width: 47.99rem)'), CSS.indexOf('/* A tablet: a rail of 5rem'));
+  const order = [...phone.matchAll(/(?:\.nav-item\[data-nav="([a-z]+)"\]|(\.nav-new)) \{ order: (\d); \}/g)].map(m => [m[1] ?? 'new', Number(m[3])]);
+  assert.deepEqual(order.toSorted((a, b) => a[1] - b[1]).map(o => o[0]), ['overview', 'expenses', 'new', 'list', 'calendar', 'more']);
+  assert.match(phone, /\.nav-item\[data-nav="settle"\] \{ display: none; \}/, 'display: none, so the hidden link is out of the tab order too');
+  // Nothing outside the phone block hides it: the rail shows all seven.
+  assert.equal(CSS.match(/data-nav="settle"\] \{ display: none/g).length, 1);
+  // The short word under the list icon replaces the long label there; from the rail on the long one is the one drawn.
+  assert.match(phone, /\.nav-item:has\(\.nav-short\) \.nav-label \{ position: absolute;/);
+  const rail = CSS.slice(CSS.indexOf('@media (min-width: 48rem) {\n  .nav-short'));
+  assert.match(rail, /\.nav-short \{ display: none; \}/);
+  assert.match(rail, /\.phone-only \{ display: none; \}/, 'the statement card at the top of More is for the phone alone');
+});
+
+test('the list page is a narrow column for the form and a main one for the list from 64rem, with the form kept in view', () => {
+  assert.match(CSS, /@media \(min-width: 64rem\) \{\n {2}\.list-cols \{ grid-template-columns: minmax\(0, 22rem\) minmax\(0, 1fr\); \}\n {2}\.list-side \{ position: sticky; top: 1\.5rem; \}/);
+  // The empty state is a flex box and the hidden attribute must still win over it.
+  assert.match(CSS, /\.shop-empty\[hidden\] \{ display: none; \}/);
+  assert.match(CSS, /\.shop-meta\[hidden\], \.shop-badge\[hidden\] \{ display: none; \}/);
+});
+
+test('on a 320px phone a list row gives its width to the text: no symbol, one line for who and when, and a symbol never fades when its item is checked', () => {
+  const narrow = /@container shop-row \(max-width: 19rem\) \{([^@]*?)\n\}/.exec(CSS)?.[1] ?? '';
+  assert.match(rule('.shop-item'), /container: shop-row \/ inline-size;/, 'the row is its own container');
+  assert.match(narrow, /\.shop-sym \{ display: none; \}/, 'the symbol is a hint and goes first');
+  assert.match(narrow, /\.shop-who \{[^}]*white-space: nowrap;/, 'who and when keep to one line');
+  assert.match(narrow, /\.shop-tick \{[^}]*padding-right: 4px;/);
+  assert.doesNotMatch(CSS, /\.shop-item\[data-done="1"\] \.shop-sym/, 'a checked row dims neither the symbol nor its contrast');
+  // The two tools stay 44px, so the column is what is left of the card; the symbol (22px and a gap) is the biggest thing that can go.
+  assert.match(rule('.shop-tool'), /width: 44px;[^}]*height: 44px;|width: 44px;\s*height: 44px;/);
 });

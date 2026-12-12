@@ -55,6 +55,9 @@ function checkBytes(bytes) {
  * the sign-in picture unless the member switched it off, else NULL. `m` is the
  * alias of the member table in the query that uses it.
  */
+/** How a try to fetch the sign-in picture can end without a picture: the sign-in named none, or something went wrong. */
+export const OUTCOMES = Object.freeze(['none', 'failed']);
+
 export const shownEtagSql = m => `COALESCE(
   (SELECT p.etag FROM member_picture p WHERE p.member_id = ${m}.id AND p.household_id = ${m}.household_id),
   (SELECT s.etag FROM member_signin_picture s WHERE s.member_id = ${m}.id AND s.household_id = ${m}.household_id AND ${m}.signin_picture = 1))`;
@@ -138,12 +141,13 @@ export function createPictures(db, { householdId }) {
    */
   function signInState(memberId) {
     const row = db.get(
-      `SELECT m.signin_picture AS enabled, (SELECT s.checked_at FROM member_signin_picture s WHERE s.member_id = m.id AND s.household_id = m.household_id) AS checked_at
+      `SELECT m.signin_picture AS enabled, (SELECT s.checked_at FROM member_signin_picture s WHERE s.member_id = m.id AND s.household_id = m.household_id) AS checked_at,
+              (SELECT s.outcome FROM member_signin_picture s WHERE s.member_id = m.id AND s.household_id = m.household_id) AS outcome
          FROM member m WHERE m.household_id = ? AND m.id = ?`,
       householdId, requireId(memberId),
     );
     if (!row) throw new NotFoundError();
-    return { enabled: row.enabled === 1, checkedAt: row.checked_at };
+    return { enabled: row.enabled === 1, checkedAt: row.checked_at, outcome: row.outcome };
   }
 
   /**
@@ -159,6 +163,20 @@ export function createPictures(db, { householdId }) {
        ON CONFLICT (household_id, member_id) DO UPDATE SET checked_at = excluded.checked_at`,
       householdId, memberId, ctx.now.toISOString(),
     );
+  }
+
+  /**
+   * Writes down how the day's try ended, for the person themselves: one of
+   * `OUTCOMES` (`none`: the sign-in named no picture; `failed`: anything went
+   * wrong). `stored` is written by `setSignIn` together with the picture. It
+   * changes nothing when the row is gone (the switch was turned off while the
+   * fetch ran), and it keeps the kept picture, if any, as it is.
+   */
+  function noteOutcome(memberId, outcome, ctx) {
+    checkContext(ctx, db, householdId);
+    if (ctx.by === null || ctx.by !== memberId) throw new ForbiddenError();
+    if (!OUTCOMES.includes(outcome)) throw new TypeError('unknown outcome');
+    db.run('UPDATE member_signin_picture SET outcome = ? WHERE household_id = ? AND member_id = ?', outcome, householdId, memberId);
   }
 
   /**
@@ -179,8 +197,8 @@ export function createPictures(db, { householdId }) {
       if (on?.enabled !== 1) return { etag, type, changed: false };
       const before = db.get('SELECT etag FROM member_signin_picture WHERE household_id = ? AND member_id = ?', householdId, memberId);
       db.run(
-        `INSERT INTO member_signin_picture (household_id, member_id, type, bytes, etag, checked_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (household_id, member_id) DO UPDATE SET type = excluded.type, bytes = excluded.bytes, etag = excluded.etag, checked_at = excluded.checked_at`,
+        `INSERT INTO member_signin_picture (household_id, member_id, type, bytes, etag, checked_at, outcome) VALUES (?, ?, ?, ?, ?, ?, 'stored')
+         ON CONFLICT (household_id, member_id) DO UPDATE SET type = excluded.type, bytes = excluded.bytes, etag = excluded.etag, checked_at = excluded.checked_at, outcome = 'stored'`,
         householdId, memberId, type, bytes, etag, ctx.now.toISOString(),
       );
       const changed = before?.etag !== etag;
@@ -207,5 +225,5 @@ export function createPictures(db, { householdId }) {
     });
   }
 
-  return { get, source, set, remove, signInState, markChecked, setSignIn, useSignIn };
+  return { get, source, set, remove, signInState, markChecked, noteOutcome, setSignIn, useSignIn };
 }

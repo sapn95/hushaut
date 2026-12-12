@@ -334,6 +334,14 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   reading, nothing is decoded, and a failure is one log line with a fixed
   label. A test injects `fetch`; none touches the network. A new host goes into
   `PICTURE_HOSTS` and `checkedPictureUrl()` together, with a test that names it.
+  How the last try ended is `member_signin_picture.outcome` (migration 16):
+  `stored` (written with the picture by `setSignIn`), `none` (the identity named
+  no picture, which is what Google behind Access does today: no `picture`, no
+  `oidc_fields`, no `custom`) or `failed`, NULL before a try has finished and
+  after a switch off and on. `noteOutcome()` writes the two words and nothing
+  else, never an address. The profile page says it in plain words next to the
+  box (`signInStatus()` in `pages/people.mjs`) and offers the upload as a link to the file field, styled as a quiet button (`#signin-upload`), which the script then focuses. The log stays one fixed line per failure, and a
+  `none` writes none.
 - Budgets live in `src/store/budgets.mjs`: a row per category and month it
   starts in (amount 0 = none from then on), and the budget of a month is the
   latest row not after it. What counts against a budget is never worked out
@@ -373,11 +381,27 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `/expenses/new?purpose=...&category=groceries`; the form takes both from the
   query (`prefillOf()` in `routes/expenses.mjs`, a bad value is left out) and
   `purposeOf()` in `public/lib/list.js` builds the purpose on the server and in
-  the script, from the checked items. The list has no place in the navigation
-  bar (see the six places above): its link is in the "Planning and lists" card
-  of the More page and in a card on the overview, with the count of open
-  items. The card is on the overview of a household of one person too, since
-  the list needs nobody to split with. The export holds it as `list`.
+  the script, from the checked items. The list is a place of the navigation
+  (`list` in `src/web/nav.mjs`, current and exact on its page); its link is
+  also in the "Planning and lists" card of the More page and in a card on the
+  overview, with the count of open items. The card is on the overview of a
+  household of one person too, since the list needs nobody to split with. The
+  export holds it as `list`. Who and when were stored from migration 9 on
+  (`added_by`/`created_at`, `done_by`/`done_at`), so no migration was needed. A row
+  says them in its quiet second line (`.shop-meta`: the initials badge in the
+  person's hue from `hueMap`, and `whenWords()` in `public/lib/list-meta.js`,
+  the household's day: today, yesterday, a weekday up to six days back, else a
+  date). The page hands the script the people (`data-people`), the zone and the
+  words; the script fills the same parts for a row it makes (`fill`,
+  `showMeta`), a tick shows the person on this page at once, and the script words the day of every row again at the start and when the page is shown again (`showAllMeta()`), because the server wrote "today" with its own clock and the service worker may serve that page days later; a row added offline says "me, today" from the device clock until it is sent (the server
+  then keeps the time it received it, and the next rebuild shows that). The
+  symbol of a row is `symbolOf()` in `public/lib/list-symbols.js` (a fixed map of German and English words to eleven groups; the head of the text decides: a keyword of four letters or more counts when a word ends with it, with a plural ending, so "Wasserkocher" is not water; in English the last word with a keyword is the head, and a keyword of two words must end the text; the longest keyword wins, a keyword under four letters must be the whole word, unknown is `other`, because a wrong picture is worse than none). Both
+  new modules are shared (no Node or DOM names; in the shared-modules block, the
+  lib-modules test and the coverage include). The drawings are one `<symbol>`
+  each in an inline sprite on the list page and a row holds a `<use>`, so the
+  script never writes markup and the CSP is untouched. The list is not sorted by symbol. A row is its own container (`shop-row`): under 19rem of row width, which is a 320px phone, the symbol is hidden and the who-and-when line stays on one line, so that the text column keeps its width. The open card's heading carries the count (`#list-count`, kept by
+  `refresh()`), the empty state is `#list-empty`, and from 64rem the add form
+  is the narrow column (`.list-cols`, sticky) and the list the main one.
 - The shopping list without a connection. `public/sw.js` keeps the list page
   `/h/<id>/list` (no query) in the versioned cache `hushaut-<VERSION>`, with the
   files it names and what its scripts import, and serves it only when `fetch`
@@ -573,7 +597,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item and keeps the shopping list page for offline use), fonts, icon source |
-| `public/lib/` | Code shared by browser and server: money, splits, periods, repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the offline queue of the shopping list (`offline-queue.js`, with `queue-store.js` for IndexedDB, which is not shared), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
+| `public/lib/` | Code shared by browser and server: money, splits, periods, the shopping list's symbols and day words (`list-symbols.js`, `list-meta.js`), repeating entries (`repeat.js`), the QR-bill parser and what a shared text gives the form (`qrbill.js`), the offline queue of the shopping list (`offline-queue.js`, with `queue-store.js` for IndexedDB, which is not shared), the API and form helpers (`schedule.js` reads and checks the schedule fields of a form and previews the next booking days) |
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `src/push/` (`crypto`, `endpoint`, `sender`, `messages`, `triggers`, `notifier`), `src/store/push.mjs`, `src/web/routes/push.mjs`, `public/push.js`, `public/lib/push.js` | Web Push. Crypto is RFC 8291/8292 on `node:crypto`. `endpoint.mjs` holds the host list. The dispatcher calls `notifier.afterWrite` after a household write is answered. `bin/hushaut.mjs` ticks the chore reminders every five minutes. Subscriptions and keys never reach the export, a log line or a payload |
 | `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
@@ -642,9 +666,15 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   link walk endless. `test/links.test.mjs` follows the calendar's links only
   within a window of a few months around its test data.
 - The navigation bar has six places on a phone, with the round button in the
-  middle. The labels are set a size smaller and cut with an ellipsis, so that
-  "Abrechnung" does not push its neighbour at 320 pixels. A seventh item needs
-  a different design, not a smaller font.
+  middle: Overview, Expenses, the button, List, Calendar, More. The statement
+  (`settle`) is in the markup for the rail and is `display: none` in the phone
+  bar (so it is out of the tab order too); a phone reaches it from the balance
+  card on the overview and from the card at the top of the More page
+  (`.phone-only`, hidden from 48rem). The list item has a `short` word
+  ("Liste") for the phone bar, because "Einkaufsliste" would be cut at 320
+  pixels; the full name stays the accessible name and the title, and the rail
+  shows it. The labels are set a size smaller and cut with an ellipsis. A
+  seventh place on the phone needs a different design, not a smaller font.
 - `withHome` hands a test `stores.feeds` as the unbound token lookup, because
   `feeds` is also a name on the unbound set. A test that issues a feed link
   calls the API, or `env.stores.forHousehold(1).feeds`.
@@ -658,7 +688,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   with the import lines cut (`test/fixtures/dom.mjs`). A new import of a
   script has to be added to the list of files of each test that runs it, or
   the name is simply missing at run time. `expense-form.js` now needs
-  `lib/period.js`, `lib/repeat.js` and `lib/schedule.js` too, and the top level
+  `lib/period.js`, `lib/repeat.js` and `lib/schedule.js` too, and `list.js` needs
+  `lib/list-meta.js` and `lib/list-symbols.js`; the top level
   names of those files must not clash.
 - `fieldError()` looks for `[name="<field>"]`. A refusal for a group of
   fields (`period`) needs an element with that name, so the period group is a
@@ -683,8 +714,8 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - The More page has two cards of links: planning (`PLANNING` in
   `src/web/pages/more.mjs`, the repeating entries, the year view, the budgets,
   the list and the month close) and the
-  settings. Both show a link only when the route table has its path. The
-  navigation bar did not get a seventh place.
+  settings. Both show a link only when the route table has its path. A phone
+  also gets the statement in a card of its own above them.
 - The statement's carry line is the first line of each person. Its label comes
   from `household.carry().source`: `settle.start_balance` in the first month,
   `settle.carry_close` ("Carried over from {month}") after a close. Reading the
@@ -704,6 +735,6 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   page and the feed draw them from `waste`.
 - The household notes can hold a password. Never log the body, never put it in
   the feed, and the history row keeps the length only. The JSON export has it.
-- Migration 15 is the newest (0.18.0: the payee account; 14 is the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
+- Migration 16 is the newest (0.19.0: the sign-in picture outcome; 15 is the payee account; 14 is the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.

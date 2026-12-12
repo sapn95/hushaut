@@ -78,17 +78,36 @@ ${button({ label: text('picture.save'), type: 'submit' })}${remove}
 }
 
 /**
+ * The words that say what the sign-in picture is doing for this person, a text
+ * key or null. A picture that shows, or an own upload that wins, is said as
+ * before. With none showing, the last try's outcome says why, in plain words;
+ * a person who has switched it off needs no explanation.
+ */
+function signInStatus(member) {
+  if (member.picture_source === 'sign_in') return 'picture.signin_active';
+  if (member.picture_source === 'own') return member.signin_picture ? 'picture.signin_waiting' : null;
+  if (!member.signin_picture) return null;
+  if (member.signin_outcome === 'none') return 'picture.signin_none';
+  if (member.signin_outcome === 'failed') return 'picture.signin_failed';
+  return 'picture.signin_pending';
+}
+
+/**
  * The card of the sign-in picture, shown only while the option is on
  * (`SIGNIN_PICTURE`). It says what leaves the server, what is shown now, and
  * has the switch the person uses for themselves.
  */
 function signInCard({ member, language }) {
   const text = key => t(language, key);
-  const status = member.picture_source === 'sign_in' ? 'picture.signin_active' : member.picture_source === 'own' && member.signin_picture ? 'picture.signin_waiting' : null;
+  const status = signInStatus(member);
+  // With no picture to show and the switch on, the way out is the upload: a link to the file field of the card above.
+  const upload = status && member.picture_source === null && member.signin_picture && ['picture.signin_none', 'picture.signin_failed'].includes(status)
+    ? `\n<p>${button({ label: text('picture.signin_upload'), kind: 'secondary', href: '#picture-file', id: 'signin-upload' })}</p>`
+    : '';
   return card({
     title: text('picture.signin_title'),
     body: `<p>${esc(text('picture.signin_intro'))}</p>
-${status ? `<p class="hint">${esc(text(status))}</p>\n` : ''}<form id="signin-picture-form"${attrsFor(language)}>
+${status ? `<p class="hint" id="signin-picture-status">${esc(text(status))}</p>${upload}\n` : ''}<form id="signin-picture-form"${attrsFor(language)}>
 <div class="field"><div class="check"><input type="checkbox" id="signin-picture" name="enabled"${member.signin_picture ? ' checked' : ''}><label for="signin-picture">${esc(text('picture.signin_use'))}</label></div>
 <p class="field-error" id="signin-picture-error" aria-live="polite" hidden></p></div>
 ${bannerSlot()}

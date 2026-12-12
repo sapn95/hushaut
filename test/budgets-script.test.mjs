@@ -3,7 +3,7 @@
 // check is each script's own logic: what it sends, and what it shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plain, run, settle } from './fixtures/dom.mjs';
+import { element, plain, run, settle } from './fixtures/dom.mjs';
 import { fakeForm } from './fixtures/people-dom.mjs';
 
 const CATEGORIES = ['groceries', 'drinks', 'household', 'fixed', 'going_out', 'other'];
@@ -133,4 +133,22 @@ test('signin-picture.js: a refusal shows in the banner and the page stays', asyn
   assert.equal(world.sent[0].url, '/h/3/api/picture/signin');
   assert.equal(world.page.slots['enabled-error'].textContent, 'This cannot be set.');
   assert.deepEqual(world.location.assigned, []);
+});
+
+test('signin-picture.js: the upload button moves the focus to the file field instead of only scrolling, and a page without them is left alone', () => {
+  const button = element();
+  const file = element();
+  file.focus = () => { file.focused = true; };
+  const form = fakeForm({ names: ['enabled'], dataset: {} });
+  const ids = { 'signin-upload': button, 'picture-file': file, 'signin-picture-form': form.form };
+  const document = { ...form.document, getElementById: id => ids[id] ?? form.document.getElementById(id), body: { dataset: { base: '' } } };
+  run(['lib/api.js', 'lib/form.js', 'signin-picture.js'], { document, fetch: async () => ({}), location: { assign() {} } });
+  let prevented = false;
+  button.listeners.click({ preventDefault() { prevented = true; } });
+  assert.deepEqual([prevented, file.focused], [true, true]);
+  // The field is missing (another page): the link keeps its own behaviour.
+  delete ids['picture-file'];
+  prevented = false;
+  button.listeners.click({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
 });

@@ -534,3 +534,74 @@ test('config: SIGNIN_PICTURE is off by default and on only with 1 and Access', (
   assert.throws(() => loadConfig({ AUTH_MODE: 'none', SIGNIN_PICTURE: '1' }), /needs AUTH_MODE=access/);
   assert.equal(loadConfig({ AUTH_MODE: 'none' }).signInPicture, false);
 });
+
+// ---- how the last try ended ------------------------------------------------------------
+
+/** The identity of a Google sign-in behind Access as measured on the live instance: these keys, and no picture, no oidc_fields, no custom. */
+const googleIdentity = () => new Response(JSON.stringify({
+  account_id: 'Example_account', auth_status: 'NONE', common_name: '', devicePosture: {}, email: `luca${AT}example.com`, geo: { country: 'CH' }, iat: 1, id: 'Example_id',
+  idp: { id: 'Example_idp', type: 'google' }, ip: '192.0.2.1', is_gateway: false, is_warp: false, name: 'Luca', service_token_status: false, user_uuid: 'Example_uuid', version: 2,
+}), { status: 200, headers: { 'content-type': 'application/json' } });
+
+test('outcome: an identity with no picture ends in "none", writes no log line and no address, and the profile page says so with the upload as the next step', () => {
+  const net = fakeFetch({ [IDENTITY]: () => googleIdentity() });
+  return withHome(async ({ call, members, stores, lines }) => {
+    people(members);
+    const cookie = { cookie: `CF_Authorization=${token()}` };
+    await call('/', { headers: cookie });
+    await until(() => stores.pictures.signInState(1).outcome === 'none');
+    assert.deepEqual(net.seen.map(r => r.url), [IDENTITY], 'no request to any other host');
+    assert.deepEqual(lines.filter(l => l.includes('sign-in picture')), [], 'a try without a picture is no failure');
+    assert.equal(stores.pictures.source(1), null);
+    const html = (await call('/more/profile', { headers: cookie })).body;
+    assert.match(html, /<p class="hint" id="signin-picture-status">Dein Anmeldekonto hat kein Bild mitgegeben\. Lade hier eines hoch\.<\/p>/);
+    assert.match(html, /<a class="btn btn-secondary" href="#picture-file" id="signin-upload">Bild hochladen<\/a>/, 'the way out is a link styled as a button, quieter than the two save buttons around it');
+    assert.match(html, /<input type="checkbox" id="signin-picture" name="enabled" checked>/);
+    assert.match(html, /id="picture-file"/, 'the field the button points at is on the page');
+    const english = (await call('/more/profile', { headers: { cookie: `CF_Authorization=${MARA_JWT()}` }, jwt: MARA_JWT() })).body;
+    assert.doesNotMatch(english, /id="signin-upload"/, 'Mara has not been asked yet: no claim about her and no push to upload');
+    assert.match(english, /Nothing has been fetched yet/);
+  }, { signInPictures: ({ log }) => createSignInPictures({ teamDomain: TEAM, fetchImpl: net.fetchImpl, log }) });
+});
+
+test('outcome: a failure ends in "failed", still one fixed line, and the page says it went wrong and offers the upload', () => {
+  const net = fakeFetch({ [IDENTITY]: () => new Response('{}', { status: 500 }) });
+  return withHome(async ({ call, members, stores, lines }) => {
+    people(members);
+    const cookie = { cookie: `CF_Authorization=${token()}` };
+    await call('/', { headers: cookie });
+    await until(() => stores.pictures.signInState(1).outcome === 'failed');
+    assert.deepEqual(lines.filter(l => l.startsWith('sign-in picture')), ['sign-in picture: identity answer failed']);
+    const html = (await call('/more/profile', { headers: cookie })).body;
+    assert.match(html, /Das Bild von deinem Anmeldekonto konnte nicht geholt werden/);
+    assert.match(html, /id="signin-upload"/);
+  }, { signInPictures: ({ log }) => createSignInPictures({ teamDomain: TEAM, fetchImpl: net.fetchImpl, log }) });
+});
+
+test('outcome: a picture ends in "stored" and the page does not offer the upload; an own upload hides the explanation of the account', () => withLedger(async ({ stores }) => {
+  const t = fetcher({ [IDENTITY]: identity({ oidc_fields: { picture: GOOGLE } }), [`${GOOGLE}=s256-c`]: image() });
+  await t.sign.refresh({ stores, member: 1, cookie: COOKIE, now: NOW });
+  assert.equal(stores.pictures.signInState(1).outcome, 'stored');
+  // A later day on which the sign-in names no picture keeps the stored one and says what happened.
+  const later = new Date(NOW.getTime() + 2 * DAY);
+  const none = fetcher({ [IDENTITY]: googleIdentity() });
+  await none.sign.refresh({ stores, member: 1, cookie: COOKIE, now: later });
+  assert.equal(stores.pictures.signInState(1).outcome, 'none');
+  assert.equal(stores.pictures.source(1), 'sign_in', 'the picture kept earlier is still shown');
+}));
+
+test('outcome: only the person writes it, only the two words, and a switch off and on starts again with none', () => withLedger(({ stores, db }) => {
+  const ctx = by => ({ by, now: NOW });
+  stores.pictures.markChecked(1, ctx(1));
+  assert.throws(() => stores.pictures.noteOutcome(1, 'none', ctx(2)), ForbiddenError);
+  assert.throws(() => stores.pictures.noteOutcome(1, 'stored', ctx(1)), TypeError, 'stored is written together with the picture');
+  assert.throws(() => stores.pictures.noteOutcome(1, 'https://lh3.googleusercontent.com/x', ctx(1)), TypeError, 'an address is no outcome');
+  stores.pictures.noteOutcome(1, 'failed', ctx(1));
+  assert.equal(stores.pictures.signInState(1).outcome, 'failed');
+  stores.pictures.useSignIn(1, false, ctx(1));
+  stores.pictures.useSignIn(1, true, ctx(1));
+  assert.equal(stores.pictures.signInState(1).outcome, null, 'the row is gone with the switch, and so is what it said');
+  assert.equal(thrown(() => stores.pictures.noteOutcome(1, 'none', ctx(1))), undefined, 'no row: nothing to write, nothing refused');
+  assert.equal(stores.pictures.signInState(1).outcome, null);
+  assert.match(thrown(() => db.run("INSERT INTO member_signin_picture (household_id, member_id, checked_at, outcome) VALUES (1, 2, 'now', 'https://example.com/x')")).message, /CHECK/, 'SQL keeps the set small too');
+}));

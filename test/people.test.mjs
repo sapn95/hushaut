@@ -267,7 +267,7 @@ test('more page: the links of the settings pages that exist, with what each hold
     await household(ctx);
     const html = (await call('/more')).body;
     const hrefs = [...html.matchAll(/<a class="menu-row" href="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(hrefs, ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/chores', '/h/1/notes', '/h/1/close', '/h/1/more/profile', '/h/1/more/account', '/h/1/more/members', '/h/1/more/start', '/h/1/more/split', '/h/1/more/notifications', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the planning pages first, then the settings in the order of the list, the administration last, for an administrator');
+    assert.deepEqual(hrefs, ['/h/1/settle', '/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/chores', '/h/1/notes', '/h/1/close', '/h/1/more/profile', '/h/1/more/account', '/h/1/more/members', '/h/1/more/start', '/h/1/more/split', '/h/1/more/notifications', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the statement for the phone first (the bar has no place for it), then the planning pages, then the settings in the order of the list, the administration last, for an administrator');
     const asMember = (await call('/more', { jwt: mara() })).body;
     assert.doesNotMatch(asMember, /\/more\/admin/, 'a member has no administration');
     assert.match(html, /<span class="menu-label">Profil<\/span><span class="menu-value">Luca<\/span>/);
