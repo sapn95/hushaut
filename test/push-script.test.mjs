@@ -225,6 +225,25 @@ test('a kind is saved when its box changes, and a refused save puts the box back
   assert.equal(broken.answers.chore.textContent, 'Server error.');
 });
 
+test('a switch is disabled while its save is in flight, so two saves of one switch cannot cross', async () => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const w = await loaded(world({ answer: () => held.then(() => ({ status: 200, data: {} })) }));
+  const list = w.boxes.find(b => b.name === 'list');
+  list.checked = true;
+  const saving = list.listeners.change();
+  await settle();
+  assert.equal(list.disabled, true, 'no second tap while the first save is out');
+  release();
+  await saving;
+  assert.equal(list.disabled, false);
+  assert.equal(w.sent.filter(s => s.path === '/api/push/kinds').length, 1);
+  const failing = await loaded(world({ answer: () => ({ status: 500, data: null }) }));
+  const box = failing.boxes.find(b => b.name === 'chore');
+  await box.listeners.change();
+  assert.equal(box.disabled, false, 'a failed save frees it too');
+});
+
 test('the page without keys on the server has only the kinds, and the script does not fail without the device card', () => {
   const kinds = element({ dataset: { msgSaved: 'Saved.', msgServer: 'x' }, querySelectorAll: () => [] });
   assert.doesNotThrow(() => run(['lib/push.js', 'push.js'], { window: {}, navigator: {}, document: { getElementById: id => (id === 'push-kinds' ? kinds : null) }, call: async () => ({ status: 200, data: {} }), atob: () => '' }));
@@ -249,6 +268,16 @@ test('turnOffThisDevice never throws and says whether it found a subscription', 
   assert.equal(await turnOffThisDevice({}), false);
   const stuck = { navigator: { serviceWorker: { ready: new Promise(() => {}) } } };
   assert.equal(await w.calls.context.readyRegistration(stuck, 10), null, 'a worker that never gets ready does not hold the page');
+});
+
+test('turnOffThisDevice drops the browser subscription without waiting for the server', async () => {
+  const w = await loaded(world({ permission: 'granted', existing: {}, answer: () => new Promise(() => {}) }));
+  // The server never answers the DELETE; the sign-out gives up after two seconds.
+  w.calls.context.turnOffThisDevice(w.calls.context.window).catch(() => {});
+  await settle();
+  await settle();
+  assert.deepEqual(w.sent.filter(s => s.method === 'DELETE').map(s => s.body.endpoint), ['https://fcm.googleapis.com/fcm/send/Example_current']);
+  assert.deepEqual(w.log, ['unsubscribe'], 'the device no longer receives, whatever the server does');
 });
 
 /** The More page: the reset button, the sign-out link and a browser with or without a subscription. */

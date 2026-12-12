@@ -159,6 +159,83 @@ test('an answer from the push service is recorded: gone removes the browser, a f
   assert.deepEqual(rows.map(r => [r.endpoint.split('_').pop(), r.failures, r.last_ok_at !== null]), [['slow', 1, false], ['fine', 0, true]]);
 }));
 
+/** A sender whose first send waits until `release()` and then answers `outcome`; the later ones answer at once. */
+function pausedSender(outcome = 'ok') {
+  const sent = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  return {
+    sent,
+    release: () => release(),
+    send: async (subscription, message) => {
+      sent.push({ endpoint: subscription.endpoint, message });
+      if (sent.length === 1) await gate;
+      return { outcome, status: outcome === 'ok' ? 201 : 410 };
+    },
+  };
+}
+
+test('a browser that another member takes over while an earlier send waits is skipped; without the takeover both of Mara\'s browsers hear', () => withLedger(async ({ stores }) => {
+  for (const taken of [false, true]) {
+    const db = stores;
+    db.push.subscribe(sub(`phone_${taken}`), ctxOf(2));
+    const laptop = sub(`laptop_${taken}`);
+    db.push.subscribe(laptop, ctxOf(2));
+    const sender = pausedSender();
+    const { notifier } = setup(stores, { sender });
+    notifier.afterWrite(wrote(stores, 1, 'POST', '/api/expenses', 201, expenseBy(stores, 1)));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(sender.sent.length, 1, 'the first send is waiting');
+    if (taken) db.push.subscribe(laptop, ctxOf(3));
+    sender.release();
+    await notifier.idle();
+    assert.deepEqual(sender.sent.map(s => s.endpoint.split('_')[1]), taken ? ['phone'] : ['phone', 'laptop'], taken ? 'Noah has the laptop now' : 'both of Mara\'s');
+    stores.push.unsubscribe(laptop, ctxOf(taken ? 3 : 2));
+    stores.push.unsubscribe({ endpoint: `https://fcm.googleapis.com/fcm/send/Example_phone_${taken}` }, ctxOf(2));
+  }
+}, { people: 3 }));
+
+test('a member who is set inactive while an earlier send waits gets nothing, and the one who stays still does', () => withLedger(async ({ stores, db }) => {
+  stores.push.subscribe(sub('mara'), ctxOf(2));
+  stores.push.subscribe(sub('noah'), ctxOf(3));
+  const sender = pausedSender();
+  const { notifier } = setup(stores, { sender });
+  const expense = expenseBy(stores, 1, { split: { mode: 'equal', members: [1, 2, 3] } });
+  notifier.afterWrite(wrote(stores, 1, 'POST', '/api/expenses', 201, expense));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stores.members.setActive(3, { active: false, version: stores.members.get(3).version }, ctxOf(1));
+  sender.release();
+  await notifier.idle();
+  assert.deepEqual(sender.sent.map(s => s.endpoint.split('_').pop()), ['mara']);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM push_subscription').n, 1);
+}, { people: 3 }));
+
+test('a kind switched off while an earlier send waits is respected', () => withLedger(async ({ stores }) => {
+  stores.push.subscribe(sub('mara'), ctxOf(2));
+  stores.push.subscribe(sub('noah'), ctxOf(3));
+  const sender = pausedSender();
+  const { notifier } = setup(stores, { sender });
+  notifier.afterWrite(wrote(stores, 1, 'POST', '/api/expenses', 201, expenseBy(stores, 1, { split: { mode: 'equal', members: [1, 2, 3] } })));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stores.push.setKinds({ kinds: { expense: false } }, ctxOf(3));
+  sender.release();
+  await notifier.idle();
+  assert.deepEqual(sender.sent.map(s => s.endpoint.split('_').pop()), ['mara']);
+}, { people: 3 }));
+
+test('a gone answer for a browser that was registered again with new keys while it waited does not delete the new one', () => withLedger(async ({ stores, db }) => {
+  const first = sub('mara');
+  stores.push.subscribe(first, ctxOf(2));
+  const sender = pausedSender('gone');
+  const { notifier } = setup(stores, { sender });
+  notifier.afterWrite(wrote(stores, 1, 'POST', '/api/expenses', 201, expenseBy(stores, 1)));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  stores.push.subscribe({ endpoint: first.endpoint, keys: sub('other').keys }, ctxOf(2));
+  sender.release();
+  await notifier.idle();
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM push_subscription').n, 1, 'the old keys were told gone, the new ones are not');
+}, { people: 3 }));
+
 test('sending never holds the write: afterWrite returns at once even when the push service never answers, and the answer does not change', () => withLedger(async ({ stores }) => {
   stores.push.subscribe(sub('mara'), ctxOf(2));
   let release;

@@ -57,24 +57,34 @@ export async function currentSubscription(win = window) {
 }
 
 /**
- * Turns this device off: tells the server to forget it, then drops the
- * browser's subscription. Each step is tried alone and a failure never throws,
- * because it runs on the way out (sign-out, reset) where nothing may block.
- * The server's own cleanup (a 410 from the push service) catches what a
- * failed call leaves behind. Returns true when a subscription was found.
+ * Turns this device off: drops the browser's subscription and tells the server
+ * to forget it, both at once. The browser's side is what stops the messages, so
+ * it must not wait for the server: a slow answer would keep this device
+ * subscribed past the sign-out that is waiting for it. Each step is tried alone
+ * and a failure never throws, because it runs on the way out (sign-out, reset)
+ * where nothing may block. The server's own cleanup (a 410 from the push
+ * service) catches what a failed call leaves behind. Returns true when a
+ * subscription was found.
  */
 export async function turnOffThisDevice(win = window) {
   const subscription = await currentSubscription(win).catch(() => null);
   if (!subscription) return false;
-  try {
-    await call('DELETE', '/api/push/subscription', { endpoint: subscription.endpoint });
-  } catch {
-    // Not reached, the server forgets a dead address by itself.
-  }
-  try {
-    await subscription.unsubscribe();
-  } catch {
-    // The browser keeps it; the server no longer sends to it.
-  }
+  // Both are started before either is awaited; the address is read first, because the browser forgets it with the subscription.
+  const { endpoint } = subscription;
+  const browser = (async () => {
+    try {
+      await subscription.unsubscribe();
+    } catch {
+      // The browser keeps it; the server no longer sends to it.
+    }
+  })();
+  const server = (async () => {
+    try {
+      await call('DELETE', '/api/push/subscription', { endpoint });
+    } catch {
+      // Not reached, the server forgets a dead address by itself.
+    }
+  })();
+  await Promise.all([browser, server]);
   return true;
 }

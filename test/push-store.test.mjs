@@ -16,7 +16,7 @@ function sub(name = 'one', host = 'fcm.googleapis.com') {
   return { endpoint: `https://${host}/fcm/send/Example_${name}`, keys: { p256dh: toBase64Url(ecdh.getPublicKey()), auth: toBase64Url(randomBytes(16)) } };
 }
 
-const rowsOf = db => db.all('SELECT id, household_id, member_id, endpoint, failures FROM push_subscription ORDER BY id');
+const rowsOf = db => db.all('SELECT id, household_id, member_id, member_id AS member, endpoint, p256dh, auth, failures FROM push_subscription ORDER BY id');
 const at = iso => new Date(iso);
 
 test('the kinds start at their defaults, and the shopping list starts off', () => withLedger(({ stores }) => {
@@ -110,7 +110,7 @@ test('a member keeps at most ten browsers: the eleventh pushes out the one that 
   made.forEach((item, i) => stores.push.subscribe(item, ctxOf(1, at(`2026-12-05T10:${String(i).padStart(2, '0')}:00Z`))));
   assert.equal(stores.push.count(1), 10);
   // The oldest has been heard from, the second oldest has not: the second goes.
-  stores.push.record(rowsOf(db)[0].id, 'ok', at('2026-12-05T12:00:00Z'));
+  stores.push.record(rowsOf(db)[0], 'ok', at('2026-12-05T12:00:00Z'));
   const result = stores.push.subscribe(sub('eleventh'), ctxOf(1, at('2026-12-05T11:00:00Z')));
   assert.deepEqual(result, { devices: 10, took_over: false });
   const kept = rowsOf(db).map(row => row.endpoint);
@@ -181,24 +181,59 @@ test('a send that is good clears the failures; gone deletes the row; a failure c
   stores.push.subscribe(sub('one'), ctxOf(1));
   stores.push.subscribe(sub('two'), ctxOf(1));
   const [one, two] = rowsOf(db);
-  stores.push.record(one.id, 'failed', at('2026-12-05T10:00:00Z'));
-  stores.push.record(one.id, 'failed', at('2026-12-05T11:00:00Z'));
+  stores.push.record(one, 'failed', at('2026-12-05T10:00:00Z'));
+  stores.push.record(one, 'failed', at('2026-12-05T11:00:00Z'));
   let row = db.get('SELECT failures, first_failure_at, last_ok_at FROM push_subscription WHERE id = ?', one.id);
   assert.deepEqual({ ...row }, { failures: 2, first_failure_at: '2026-12-05T10:00:00.000Z', last_ok_at: null }, 'the run began at the first failure');
-  stores.push.record(one.id, 'ok', at('2026-12-05T12:00:00Z'));
+  stores.push.record(one, 'ok', at('2026-12-05T12:00:00Z'));
   row = db.get('SELECT failures, first_failure_at, last_ok_at FROM push_subscription WHERE id = ?', one.id);
   assert.deepEqual({ ...row }, { failures: 0, first_failure_at: null, last_ok_at: '2026-12-05T12:00:00.000Z' });
-  stores.push.record(two.id, 'gone', at('2026-12-05T12:00:00Z'));
+  stores.push.record(two, 'gone', at('2026-12-05T12:00:00Z'));
   assert.deepEqual(rowsOf(db).map(r => r.id), [one.id]);
-  stores.push.record(9999, 'gone', NOW);
-  stores.push.record(9999, 'failed', NOW);
+  stores.push.record({ ...one, id: 9999 }, 'gone', NOW);
+  stores.push.record({ ...one, id: 9999 }, 'failed', NOW);
+}));
+
+test('a result belongs to the subscription it was sent to: a reused id or new keys under the same address is another one', () => withLedger(({ stores, db }) => {
+  stores.push.subscribe(sub('old'), ctxOf(1));
+  const [old] = rowsOf(db);
+  // The row goes and a new browser gets the same id (SQLite reuses the highest one).
+  db.run('DELETE FROM push_subscription WHERE id = ?', old.id);
+  stores.push.subscribe(sub('new'), ctxOf(1));
+  const [replaced] = rowsOf(db);
+  assert.equal(replaced.id, old.id, 'the id was reused');
+  stores.push.record(old, 'gone', NOW);
+  stores.push.record(old, 'failed', NOW);
+  assert.deepEqual(rowsOf(db).map(r => [r.id, r.failures]), [[old.id, 0]], 'the old result neither deleted nor counted against the new browser');
+  // The same address registered again with other keys, while a send to the first keys waited.
+  const again = { endpoint: replaced.endpoint, keys: sub('keys').keys };
+  stores.push.subscribe(again, ctxOf(1));
+  stores.push.record(replaced, 'gone', NOW);
+  assert.equal(rowsOf(db).length, 1, 'the result of the old keys is dropped');
+  stores.push.record(rowsOf(db)[0], 'gone', NOW);
+  assert.equal(rowsOf(db).length, 0, 'the result for what is stored now still counts');
+}));
+
+test('current says whether a row seen earlier is still a valid recipient', () => withLedger(({ stores, db }) => {
+  stores.push.subscribe(sub('mara'), ctxOf(2));
+  const [row] = rowsOf(db);
+  assert.equal(stores.push.current(row, 'expense').id, row.id);
+  assert.equal(stores.push.current(row, 'list'), null, 'the list is off by default');
+  stores.push.setKinds({ kinds: { expense: false } }, ctxOf(2));
+  assert.equal(stores.push.current(row, 'expense'), null, 'switched off since');
+  stores.push.setKinds({ kinds: { expense: true } }, ctxOf(2));
+  stores.push.subscribe(sub('mara'), ctxOf(1));
+  assert.equal(stores.push.current(row, 'expense'), null, 'taken over by Luca');
+  assert.throws(() => stores.push.current(row, 'bogus'), TypeError);
+  db.run('DELETE FROM push_subscription');
+  assert.equal(stores.push.current(row, 'expense'), null, 'gone');
 }));
 
 test('only a long run of failures that reaches back days removes a browser: a burst does not, a slow trickle that is too short does not', () => withLedger(({ stores, db }) => {
   assert.equal(FAIL_LIMIT, 10);
   assert.equal(FAIL_DAYS, 3);
   stores.push.subscribe(sub('burst'), ctxOf(1));
-  const [{ id }] = rowsOf(db);
+  const [id] = rowsOf(db);
   // A push service that is down for an hour: many failures, no removal.
   for (let i = 0; i < 40; i += 1) stores.push.record(id, 'failed', at(`2026-12-05T10:${String(i).padStart(2, '0')}:00Z`));
   assert.equal(rowsOf(db).length, 1, '40 failures within an hour keep it');
@@ -210,7 +245,7 @@ test('only a long run of failures that reaches back days removes a browser: a bu
   assert.equal(rowsOf(db).length, 0, 'ten failures, the first three days ago');
   // Ten failures that are only two days long are not enough.
   stores.push.subscribe(sub('short'), ctxOf(1));
-  const next = rowsOf(db)[0].id;
+  const next = rowsOf(db)[0];
   for (let i = 0; i < 12; i += 1) stores.push.record(next, 'failed', at(`2026-12-1${i % 3}T08:00:00Z`));
   assert.equal(rowsOf(db).length, 1);
 }));

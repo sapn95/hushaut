@@ -163,24 +163,49 @@ export function createPush(db, { householdId, timeZone, chores }) {
   }
 
   /**
-   * Records what a send came to for subscription `id`: `ok` clears the
-   * failures, `gone` deletes the row, `failed` counts one and deletes the row
-   * once FAIL_LIMIT failures in a row reach back FAIL_DAYS days.
+   * The row `seen` (as `recipients` gave it) as it is now, or null: when it is
+   * gone, was taken over by another member or registered again with other
+   * keys, belongs to a member who is no longer active, or the member has
+   * switched `kind` off since. The notifier asks right before each send,
+   * because the sends before it may have taken long.
    */
-  function record(id, outcome, now) {
-    const row = db.get('SELECT failures, first_failure_at FROM push_subscription WHERE household_id = ? AND id = ?', householdId, id);
+  function current(seen, kind) {
+    if (!KINDS.includes(kind)) throw new TypeError(`unknown kind ${String(kind)}`);
+    return db.get(
+      `SELECT s.id, s.member_id AS member, m.language, s.endpoint, s.p256dh, s.auth
+         FROM push_subscription s
+         JOIN member m ON m.id = s.member_id AND m.household_id = s.household_id
+         LEFT JOIN push_kind k ON k.member_id = s.member_id AND k.household_id = s.household_id AND k.kind = ?
+        WHERE s.household_id = ? AND s.id = ? AND s.member_id = ? AND s.endpoint = ? AND s.p256dh = ? AND s.auth = ?
+          AND m.active = 1 AND COALESCE(k.enabled, ?) = 1`,
+      kind, householdId, seen.id, seen.member, seen.endpoint, seen.p256dh, seen.auth, KIND_DEFAULTS[kind] ? 1 : 0,
+    ) ?? null;
+  }
+
+  /**
+   * Records what a send came to for the subscription `seen` (a row as
+   * `recipients` gave it): `ok` clears the failures, `gone` deletes the row,
+   * `failed` counts one and deletes the row once FAIL_LIMIT failures in a row
+   * reach back FAIL_DAYS days. The result belongs to that browser with those
+   * keys: a row of the same id that was replaced while the send waited (the id
+   * can be reused) or registered again with new keys is another subscription,
+   * and a result for the old one is dropped.
+   */
+  function record(seen, outcome, now) {
+    const match = [householdId, seen.id, seen.endpoint, seen.p256dh, seen.auth];
+    const row = db.get('SELECT failures, first_failure_at FROM push_subscription WHERE household_id = ? AND id = ? AND endpoint = ? AND p256dh = ? AND auth = ?', ...match);
     if (!row) return;
     if (outcome === 'gone') {
-      db.run('DELETE FROM push_subscription WHERE household_id = ? AND id = ?', householdId, id);
+      db.run('DELETE FROM push_subscription WHERE household_id = ? AND id = ? AND endpoint = ? AND p256dh = ? AND auth = ?', ...match);
     } else if (outcome === 'ok') {
-      db.run('UPDATE push_subscription SET last_ok_at = ?, failures = 0, first_failure_at = NULL WHERE household_id = ? AND id = ?', now.toISOString(), householdId, id);
+      db.run('UPDATE push_subscription SET last_ok_at = ?, failures = 0, first_failure_at = NULL WHERE household_id = ? AND id = ? AND endpoint = ? AND p256dh = ? AND auth = ?', now.toISOString(), ...match);
     } else {
       const failures = row.failures + 1;
       const first = row.first_failure_at ?? now.toISOString();
       if (failures >= FAIL_LIMIT && now.getTime() - Date.parse(first) >= FAIL_DAYS * DAY_MS) {
-        db.run('DELETE FROM push_subscription WHERE household_id = ? AND id = ?', householdId, id);
+        db.run('DELETE FROM push_subscription WHERE household_id = ? AND id = ? AND endpoint = ? AND p256dh = ? AND auth = ?', ...match);
       } else {
-        db.run('UPDATE push_subscription SET failures = ?, first_failure_at = ? WHERE household_id = ? AND id = ?', failures, first, householdId, id);
+        db.run('UPDATE push_subscription SET failures = ?, first_failure_at = ? WHERE household_id = ? AND id = ? AND endpoint = ? AND p256dh = ? AND auth = ?', failures, first, ...match);
       }
     }
   }
@@ -238,5 +263,5 @@ export function createPush(db, { householdId, timeZone, chores }) {
     return rows;
   }
 
-  return { kinds, setKinds, count, subscribe, has, unsubscribe, recipients, record, dueChores, release, exportKinds };
+  return { kinds, setKinds, count, subscribe, has, unsubscribe, recipients, current, record, dueChores, release, exportKinds };
 }

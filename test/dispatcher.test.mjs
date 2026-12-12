@@ -72,6 +72,21 @@ test('every step refuses before the next one: no token, then the site, then the 
   }, { routes });
 });
 
+test('a notifier that throws after a committed write changes nothing: the answer is the success, and the log has one fixed line', () => {
+  const { ran, routes } = probes();
+  let calls = 0;
+  const push = () => ({ publicKey: 'Example_key', notifier: { afterWrite: () => { calls += 1; throw new Error('boom https://fcm.googleapis.com/Example_secret'); } } });
+  return withHome(async ({ call, members, lines }) => {
+    member(members);
+    const res = await call('/api/echo', { method: 'POST', body: { a: 1 } });
+    assert.equal(res.status, 200, 'the write was answered as written');
+    assert.deepEqual(JSON.parse(res.body).body, { a: 1 });
+    assert.equal(ran.length, 1);
+    assert.equal(calls, 1);
+    assert.deepEqual(lines, ['push: after-write failed'], 'one fixed line, nothing of the error');
+  }, { routes, push });
+});
+
 test('a write is refused unless it comes from this site and carries x-requested-with: the whole table, every variant, every method', () =>
   withHome(async ({ call, members, db }) => {
     member(members);

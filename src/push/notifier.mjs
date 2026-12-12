@@ -89,11 +89,20 @@ export function createNotifier({ stores, sender, log = () => {}, now = () => new
     }
     for (const row of rows) {
       if (!allowed.has(row.member)) continue;
-      const message = buildMessage(spec, { member: row.member, language: row.language });
-      const { ttl, urgency, topic, ...shown } = message;
-      const result = await sender.send(row, shown, { ttl, urgency, topic });
+      // The sends before this one may have waited: the person may have been set inactive since, the kind switched off, or the browser taken over by somebody else or registered again. Ask again, and send to what is there now or to nothing.
+      let live;
       try {
-        bound.push.record(row.id, result.outcome, now());
+        live = bound.push.current(row, spec.kind);
+      } catch {
+        log('push: recipient not checked');
+        continue;
+      }
+      if (!live) continue;
+      const message = buildMessage(spec, { member: live.member, language: live.language });
+      const { ttl, urgency, topic, ...shown } = message;
+      const result = await sender.send(live, shown, { ttl, urgency, topic });
+      try {
+        bound.push.record(live, result.outcome, now());
       } catch {
         log('push: result not recorded');
       }
