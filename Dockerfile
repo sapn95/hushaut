@@ -1,7 +1,7 @@
 # hushaut: Node and the source. No build step and no runtime dependency.
 #
 # The base is pinned by digest; Dependabot moves digest and tag together.
-FROM docker.io/library/node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+FROM docker.io/library/node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 # The one persistent place the program writes. A mounted volume replaces it.
 RUN mkdir /data && chown node:node /data
