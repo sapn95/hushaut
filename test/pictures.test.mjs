@@ -208,3 +208,14 @@ test('routes: a picture upload that grows past its limit without a content-lengt
   assert.equal(res.status, 413);
   assert.equal(res.headers.connection, 'close');
 }));
+
+test('routes: the 413 of an upload that keeps coming reaches the client every time, not as a reset that swallows it', () => withHome(async ({ members, port }) => {
+  people(members);
+  const headers = { 'cf-access-jwt-assertion': token({ email: LUCA }), 'sec-fetch-site': 'same-origin', origin: 'https://hushaut.example.com', 'x-requested-with': 'XMLHttpRequest', 'content-type': 'application/json', 'transfer-encoding': 'chunked' };
+  const piece = size => `${size.toString(16)}\r\n${'A'.repeat(size)}\r\n`;
+  const pieces = ['2\r\n{"\r\n', ...Array.from({ length: 40 }, () => piece(65536)), '0\r\n\r\n'];
+  // A reset that loses the answer is a race: one run in twenty without the fix, so the test asks many times.
+  const statuses = [];
+  for (let i = 0; i < 60; i += 1) statuses.push((await raw(port, { method: 'PUT', target: '/h/1/api/picture', headers, pieces, gap: 0, wait: 3000 })).status);
+  assert.deepEqual(statuses.filter(status => status !== 413), []);
+}));

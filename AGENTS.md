@@ -477,6 +477,27 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   names (`example.com`, `Example_*`). The repository is public and hygiene
   refuses personal data.
 
+- The MCP server (`mcp/`, ADR 14) is a package of its own with no dependency and
+  no import from `src/` or `public/` (its tests aside). It is a client of `/h/<id>/api/...`: it
+  never opens the database and adds no write route. A new tool that is not a
+  read or a pure addition needs a decision first. Its tests (`mcp/test/`) run in
+  the root gate and use the real app through `withAppAt()` in
+  `mcp/test/harness.mjs`, which needs `withApp({ port })` so that the client
+  knows the app's origin before it starts (a write is accepted only with
+  `Origin` equal to `PUBLIC_ORIGIN`). Rules the package keeps: one origin and no
+  redirect followed, a time limit and a size limit on every request, the token
+  in memory only and in no output, standard output for protocol messages
+  only (log lines go to standard error and are fixed), text typed by the
+  household only as JSON strings after the marker line (`results.mjs`), writes
+  never repeated by the server (the one repeat is after a refused sign-in, once)
+  and a `client_id` per booking, returned as `request_id`. The package is not
+  in the image: the Dockerfile copies `bin`, `src` and `public` by name, and
+  `mcp` is in `.dockerignore`.
+- The JSON reads that exist for it (`GET /api/households`, `/api/household`,
+  `/api/balance`, `/api/expenses`, `/api/expenses/:id`, `/api/events`) pick
+  their fields one by one and use the store call of their page. `/api/household`
+  carries no address and no role.
+
 ## Map
 
 | Path | What |
@@ -495,6 +516,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `deploy/kubernetes/example/` | Example manifests with placeholder values |
 | `src/push/` (`crypto`, `endpoint`, `sender`, `messages`, `triggers`, `notifier`), `src/store/push.mjs`, `src/web/routes/push.mjs`, `public/push.js`, `public/lib/push.js` | Web Push. Crypto is RFC 8291/8292 on `node:crypto`. `endpoint.mjs` holds the host list. The dispatcher calls `notifier.afterWrite` after a household write is answered. `bin/hushaut.mjs` ticks the chore reminders every five minutes. Subscriptions and keys never reach the export, a log line or a payload |
 | `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
+| `mcp/` | The MCP server: `bin/hushaut-mcp.mjs` (the command), `src/` (`config`, `token`, `client`, `schema`, `money`, `results`, `tools`, `protocol`), `test/`, `README.md` |
 | `docs/adr/` | Decision records |
 
 ## Traps that happened

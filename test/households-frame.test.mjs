@@ -86,7 +86,7 @@ test('the API answers JSON under the prefix, for the refusals as well', () =>
     for (const [path, method, status] of [
       [`/h/${s.a}/api/nope`, 'POST', 404],
       [`/h/${s.a}/api/expenses/1`, 'DELETE', 405],
-      [`/h/${s.a}/api/expenses`, 'GET', 405],
+      [`/h/${s.a}/api/expenses/1/remove`, 'GET', 405],
     ]) {
       const res = await call(path, { method, body: {} });
       assert.equal(res.status, status, `${method} ${path}`);

@@ -2,6 +2,7 @@
 // and the three downloads.
 //
 // - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved", with `?closed=YYYY-MM` it adds that the payment moved to the open month)
+// - GET  /api/balance                     who owes whom in the open month: the balances and the payments that settle them
 // - POST /api/settlements                 record one (201, or 200 for a repeat of the same client id)
 // - PUT  /api/settlements/:id             change one
 // - POST /api/settlements/:id/remove      delete one softly
@@ -44,6 +45,12 @@ function closedMonth(query, stores) {
 }
 
 export const routes = [
+  {
+    // The two numbers the statement page leads with, as JSON (whole Rappen, positive = the others owe that member).
+    method: 'GET',
+    path: '/api/balance',
+    handler: ({ stores }) => json(200, { month: stores.household.get().open_month, balances: stores.ledger.balances(), transfers: stores.ledger.transfers() }),
+  },
   { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1', closed: closedMonth(ctx.query, ctx.stores) })) },
   {
     method: 'POST',

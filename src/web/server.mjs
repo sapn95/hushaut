@@ -431,7 +431,10 @@ export function createApp(deps) {
     let body = null;
     if (!reads && !sharing) {
       const read = await readJson(req, route.limit);
-      if (read.status) return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
+      if (read.status) {
+        if (read.close) lingerClose(req, res);
+        return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
+      }
       body = read.value;
       // The body may take a while, and an administrator may deactivate the
       // person, or take their address away, in that time. The member row is
@@ -512,6 +515,29 @@ export function createApp(deps) {
       }
     },
   };
+}
+
+/** How long a refused connection may stay open after the answer while the client finishes sending: 5 seconds. */
+const LINGER_MS = 5000;
+
+/**
+ * Closes the connection after the answer without a reset. A server that closes
+ * while the client's body is still arriving makes the kernel send a reset, and
+ * a reset can discard the answer that was just written. So the rest of the body
+ * is thrown away as it comes, the answer is flushed with a FIN, and the socket
+ * is destroyed when the client ends its side, or after `LINGER_MS`.
+ */
+function lingerClose(req, res) {
+  const { socket } = req;
+  if (!socket || socket.destroyed) return;
+  // Node would destroy the socket right after the answer. This takes that over.
+  socket.destroySoon = () => {};
+  req.resume();
+  const timer = setTimeout(() => socket.destroy(), LINGER_MS);
+  timer.unref();
+  socket.once('close', () => clearTimeout(timer));
+  socket.once('end', () => socket.destroy());
+  res.once('finish', () => socket.end());
 }
 
 /** Starts the public server. Resolves once it listens. */

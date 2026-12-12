@@ -44,6 +44,16 @@ const clamp = (day, low, high) => (day < low ? low : day > high ? high : day);
 
 export const routes = [
   {
+    // The occurrences of `from` to `to` (both required, at most 62 days apart), the store call behind the agenda.
+    method: 'GET',
+    path: '/api/events',
+    handler: ({ stores, query }) => {
+      const from = dayParam(query, 'from');
+      const to = dayParam(query, 'to');
+      return json(200, { from, to, occurrences: stores.events.occurrences({ from, to }) });
+    },
+  },
+  {
     method: 'GET',
     path: '/calendar',
     handler: ctx => {

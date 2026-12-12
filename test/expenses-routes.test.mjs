@@ -526,7 +526,9 @@ test('every route of the expenses is refused from another site, without the head
     for (const [method, path] of writes) {
       assert.equal((await call(path, { method, body: {}, site: 'cross-site' })).status, 403, `${method} ${path} cross-site`);
       assert.equal((await call(path, { method, body: {}, xhr: false })).status, 403, `${method} ${path} without the header`);
-      assert.equal((await call(path, { method: 'GET' })).status, 405, `GET ${path}`);
+      // `/api/expenses` and `/api/expenses/:id` are also read by GET (read-api.test.mjs); the other two are writes only.
+      const reads = method === 'POST' && path === '/api/expenses' || method === 'PUT';
+      assert.equal((await call(path, { method: 'GET' })).status, reads ? 200 : 405, `GET ${path}`);
     }
     for (const path of ['/expenses', '/expenses/new', `/expenses/${made.id}`, `/expenses/${made.id}/edit`]) {
       assert.equal((await call(path, { method: 'POST', body: {} })).status, 405, `POST ${path}`);
