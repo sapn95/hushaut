@@ -11,7 +11,7 @@ import { asBody, jpeg, png, webp } from './fixtures/picture.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { ForbiddenError, NotFoundError, ValidationError } from '../src/store/errors.mjs';
 import { PICTURE_MAX } from '../src/store/pictures.mjs';
-import { PICTURE_HOSTS, accessCookie, checkedPictureUrl, createSignInPictures, pictureUrl } from '../src/web/signin-picture.mjs';
+import { PICTURE_HOSTS, accessCookie, checkedPictureUrl, createSignInPictures, pictureClaim, pictureUrl } from '../src/web/signin-picture.mjs';
 
 const TEAM = 'team.example.com';
 const IDENTITY = `https://${TEAM}/cdn-cgi/access/get-identity`;
@@ -80,6 +80,13 @@ test('checkedPictureUrl: https, one of two hosts, a path of the right shape; the
   for (const url of refused) assert.equal(checkedPictureUrl(url), null, String(url));
 });
 
+test('pictureClaim tells an identity that names no picture from one whose claim is refused', () => {
+  assert.deepEqual(pictureClaim({ picture: 'https://example.org/Example_a.png' }), { named: true, url: null });
+  assert.deepEqual(pictureClaim({ oidc_fields: { picture: 'https://lh3.googleusercontent.com/a/Example_x' } }), { named: true, url: 'https://lh3.googleusercontent.com/a/Example_x=s256-c' });
+  assert.deepEqual(pictureClaim({ idp: { type: 'github' }, oidc_fields: { id: 7 } }), { named: true, url: 'https://avatars.githubusercontent.com/u/7?s=256' });
+  for (const none of [null, {}, { picture: '' }, { email: 'luca@example.com' }, { idp: { type: 'google' } }]) assert.deepEqual(pictureClaim(none), { named: false, url: null }, JSON.stringify(none));
+});
+
 test('pictureUrl reads where a generic OIDC provider puts the claims, and the numeric id of a GitHub account, and tolerates every other shape', () => {
   const google = `${GOOGLE}=s96-c`;
   const want = `${GOOGLE}=s256-c`;
@@ -131,7 +138,8 @@ test('the cookie goes to nothing but the Access team address, whatever the ident
   const carrying = t.seen.filter(r => JSON.stringify(r.options.headers ?? {}).includes('CF_Authorization'));
   assert.deepEqual(carrying.map(r => r.url), [IDENTITY]);
   assert.equal(stores.pictures.get(1), undefined);
-  assert.deepEqual(t.lines, [], 'an identity without a usable picture is no failure');
+  assert.deepEqual(t.lines, ['sign-in picture: picture address failed'], 'a claim that is refused is a failure, with a fixed label and no address');
+  assert.equal(stores.pictures.signInState(1).outcome, 'failed');
 }));
 
 test('a picture address that is not on the list is never fetched: another host, http, a port, credentials, a private or loopback address, a lookalike', () => withLedger(async ({ stores }) => {
@@ -561,6 +569,19 @@ test('outcome: an identity with no picture ends in "none", writes no log line an
     const english = (await call('/more/profile', { headers: { cookie: `CF_Authorization=${MARA_JWT()}` }, jwt: MARA_JWT() })).body;
     assert.doesNotMatch(english, /id="signin-upload"/, 'Mara has not been asked yet: no claim about her and no push to upload');
     assert.match(english, /Nothing has been fetched yet/);
+  }, { signInPictures: ({ log }) => createSignInPictures({ teamDomain: TEAM, fetchImpl: net.fetchImpl, log }) });
+});
+
+test('outcome: a picture claim that is refused (a host not on the list) ends in "failed", one fixed line, and never the address', () => {
+  const claim = 'https://example.org/Example_avatar.png';
+  const net = fakeFetch({ [IDENTITY]: () => new Response(JSON.stringify({ email: `luca${AT}example.com`, picture: claim }), { status: 200, headers: { 'content-type': 'application/json' } }) });
+  return withHome(async ({ call, members, stores, lines }) => {
+    people(members);
+    await call('/', { headers: { cookie: `CF_Authorization=${token()}` } });
+    await until(() => stores.pictures.signInState(1).outcome === 'failed');
+    assert.deepEqual(net.seen.map(r => r.url), [IDENTITY], 'the refused address is never asked');
+    assert.deepEqual(lines.filter(l => l.includes('sign-in picture')), ['sign-in picture: picture address failed']);
+    assert.ok(!lines.join('\n').includes('example.org'), 'no address in the log');
   }, { signInPictures: ({ log }) => createSignInPictures({ teamDomain: TEAM, fetchImpl: net.fetchImpl, log }) });
 });
 

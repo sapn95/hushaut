@@ -72,7 +72,7 @@ export function memoryStorage() {
 
 /**
  * The entry for a write, or null when the input is not one: `add` needs a
- * text and takes a note and `base`, the version of the checked row the person
+ * text and takes a note, `at` (when it was added, optional) and `base`, the version of the checked row the person
  * saw when they added it again (or null); `check` and `uncheck` need the item's text and
  * either its id with the version the person saw, or no id (an item that was
  * added on the device and has none yet). Texts are trimmed and cut to what the
@@ -87,7 +87,9 @@ export function makeEntry(op, input) {
     if (chars(note) > NOTE_MAX) return null;
     const base = input.base ?? null;
     if (base !== null && !isId(base)) return null;
-    return { op, text, note, base };
+    // When the person added it, for the words "today" and "yesterday" on the row after a restore. Never sent, never used to order anything. Entries stored before it existed have none.
+    const at = typeof input.at === 'string' && !Number.isNaN(Date.parse(input.at)) ? new Date(input.at).toISOString() : null;
+    return at ? { op, text, note, base, at } : { op, text, note, base };
   }
   const itemId = input.itemId ?? null;
   if (itemId !== null && !isId(itemId)) return null;

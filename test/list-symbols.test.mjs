@@ -47,6 +47,16 @@ test('the longest keyword wins, a short keyword is a whole word only, and an unk
   assert.equal(symbolOf(undefined), 'other');
 });
 
+test('every text gets a group that has a drawing: the empty text, an unknown one and every keyword', () => {
+  // The page calls symbolOf for each stored item and for the empty template; a group with no drawing would leave a `<use>` that points nowhere.
+  for (const text of ['', ' ', 'Example_Zzz', '123', ',', 'und', '\u{1F34E}', 'x'.repeat(80)]) assert.ok(Object.hasOwn(SYMBOL_PATHS, symbolOf(text)), `symbolOf(${JSON.stringify(text)})`);
+  assert.equal(symbolOf(''), NEUTRAL_SYMBOL);
+  assert.equal(symbolOf('Example_Zzz'), NEUTRAL_SYMBOL);
+  for (const group of SYMBOL_GROUPS) assert.ok(Object.hasOwn(SYMBOL_PATHS, group), group);
+  // One text per group, and a frozen word in a compound: whatever comes back is drawn.
+  for (const text of ['Äpfel', 'Brot', 'Milch', 'Poulet', 'Wasser', 'Tiefkühlerbsen', 'Mehl', 'Spülmittel', 'Zahnpasta', 'Katzenfutter']) assert.ok(Object.hasOwn(SYMBOL_PATHS, symbolOf(text)), text);
+});
+
 test('the same text gives the same group however it is written: normalised and case folded', () => {
   assert.equal(symbolOf('ÄPFEL'), symbolOf('äpfel'));
   assert.equal(symbolOf('Äpfel'), 'produce', 'a letter and its accent as two characters');

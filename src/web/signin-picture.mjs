@@ -108,14 +108,24 @@ const firstText = (...values) => values.flat().find(v => typeof v === 'string' &
  * when the identity names one. Anything else, a wrong shape included, is null.
  */
 export function pictureUrl(identity) {
+  return pictureClaim(identity).url;
+}
+
+/**
+ * What an identity says about a picture: `named` is true when it carries a
+ * picture claim or a GitHub account id, `url` is the checked address or null.
+ * `named` with no `url` is a claim that was refused, which is not the same as
+ * an identity that names no picture.
+ */
+export function pictureClaim(identity) {
   const who = identity && typeof identity === 'object' ? identity : {};
   const claim = firstText(who.oidc_fields?.picture, who.custom?.picture, who.custom?.oidc_fields?.picture, who.picture);
-  if (claim) return checkedPictureUrl(claim);
+  if (claim) return { named: true, url: checkedPictureUrl(claim) };
   if (who.idp?.type === 'github') {
     const id = String(firstText(String(who.oidc_fields?.id ?? ''), String(who.custom?.id ?? ''), String(who.github?.id ?? '')) ?? '');
-    if (/^[1-9][0-9]{0,15}$/.test(id)) return checkedPictureUrl(`https://${PICTURE_HOSTS.github}/u/${id}`);
+    if (/^[1-9][0-9]{0,15}$/.test(id)) return { named: true, url: checkedPictureUrl(`https://${PICTURE_HOSTS.github}/u/${id}`) };
   }
-  return null;
+  return { named: false, url: null };
 }
 
 /** The body of `res` as a Buffer. More than `limit` bytes is refused while reading, so an endless answer is cut off and never buffered. */
@@ -214,7 +224,9 @@ export function createSignInPictures({ teamDomain, fetchImpl = fetch, log = () =
       // The try is written down first: a failure or a crash below still counts as the day's one.
       const ctx = { by: member, now };
       stores.pictures.markChecked(member, ctx);
-      const url = pictureUrl(await identityOf(token));
+      const { named, url } = pictureClaim(await identityOf(token));
+      // A claim that was refused (a host that is not allowed, a wrong shape) is a failure, with a fixed label and not the address.
+      if (named && !url) throw new Failure('picture address');
       if (!url) {
         // The usual case with Google behind Access: the identity names no picture at all. The profile page says so in words, so the person knows to upload one.
         stores.pictures.noteOutcome(member, 'none', ctx);

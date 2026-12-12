@@ -531,7 +531,9 @@ test('an item added with no connection is on the page at once, marked, kept, and
   assert.ok(page.add.fields.text.focused);
   assert.equal(page.status.textContent, 'Example_Eggs added');
   const [kept] = plain(await pendingOf(page.storage(), '/h/1', 7));
-  assert.deepEqual(kept, { id: 1, op: 'add', text: 'Example_Eggs', note: '12', base: null }, 'no device time is kept');
+  assert.match(kept.at, /^\d{4}-\d\d-\d\dT/);
+  delete kept.at;
+  assert.deepEqual(kept, { id: 1, op: 'add', text: 'Example_Eggs', note: '12', base: null }, 'the time of the addition is kept, apart from that nothing');
   assert.equal(off(added.pencil), true, 'a row with no server id cannot be edited');
   // A text that is listed already is not a second row; one that is in the cart opens again, marked.
   for (const text of ['example_milk', 'EXAMPLE_EGGS']) {
@@ -1030,5 +1032,21 @@ test('the day words of the rows the server wrote are worked out again at the sta
   assert.match(page.rows[0].who.textContent, /^Mara, (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/, 'hidden: nothing is worked out for nobody');
   page.document.visibilityState = 'visible';
   page.documentEvents.visibilitychange();
-  assert.match(page.rows[0].who.textContent, /^Mara, \d{1,2} [A-Z][a-z]{2}( \d{4})?$/, 'visible again: a date now');
+  assert.match(page.rows[0].who.textContent, /^Mara, \d{1,2} [A-Z][a-z]{2,4}( \d{4})?$/, 'visible again: a date now (en-GB writes "Sept", so the month is three or four letters, whatever day the test runs)');
+});
+
+test('a pending add restored on a later day keeps the day it was added on: "yesterday", not "today"', async () => {
+  // Noon UTC of the household's yesterday is early afternoon in Zurich on that day, whatever the date the test runs on.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich' }).format(new Date());
+  const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - DAY_MS).toISOString();
+  const indexedDB = fakeIndexedDb();
+  const storage = indexedStorage(indexedDB);
+  await enqueue(storage, '/h/1', 7, 'add', { text: 'Example_Eggs', at: yesterday });
+  // An entry stored by an earlier version has no time: it is shown as added now.
+  await enqueue(storage, '/h/1', 7, 'add', { text: 'Example_Rice' });
+  const page = shop({ onLine: false, indexedDB });
+  await quiet();
+  const [eggs, rice] = page.openList.children.slice(-2);
+  assert.deepEqual([eggs.dataset.text, eggs.who.textContent], ['Example_Eggs', 'Luca, yesterday']);
+  assert.deepEqual([rice.dataset.text, rice.who.textContent], ['Example_Rice', 'Luca, today']);
 });
