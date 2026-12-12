@@ -1,4 +1,4 @@
-// Release 0.17.0, review findings: each test fails on the line it guards. Names are Luca, Mara and Example_* only.
+// Gaps of the fixed costs and the standard split: each test fails on the line it guards. Names are Luca, Mara and Example_* only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

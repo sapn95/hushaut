@@ -233,6 +233,8 @@ function render() {
     const rest = restOf(chosen, body.paid_by);
     byId(`rest-${rest}`).textContent = fill(text.tRest, { amount: formatAmount(amountOf.get(rest)) });
   }
+  // Paid directly, each person pays their own share: nobody owes the payer, so no debt sentence is true.
+  if (repeating && byId('pay').value === 'direct') return;
   let anyone = false;
   for (const { member, amount } of result.shares) {
     if (member === body.paid_by || amount === 0) continue;
@@ -379,7 +381,10 @@ if (form) {
   if (repeating) {
     // Each person pays directly: nobody is the payer, so the payer's field goes away.
     const showPayer = () => { byId('payer-field').hidden = byId('pay').value === 'direct'; };
-    byId('pay').addEventListener('input', showPayer);
+    byId('pay').addEventListener('input', () => {
+      showPayer();
+      render();
+    });
     showPayer();
     for (const name of ['first_day', 'interval_months', 'day_of_month', 'weekend', 'last_day']) byId(name).addEventListener('input', () => showSchedulePreview(byId));
     showSchedulePreview(byId);

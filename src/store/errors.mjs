@@ -219,6 +219,7 @@ export const ERROR_KEYS = [...new Set([
   'error.repeat.approx_fixed',
   'error.repeat.expense_only',
   'error.repeat.waiting',
+  'error.repeat.waiting_end',
   'error.repeat.not_approx',
   'error.repeat.not_waiting',
   'error.repeat.due_day',

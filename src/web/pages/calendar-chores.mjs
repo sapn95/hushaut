@@ -83,7 +83,9 @@ export function extraLabel(extra, language) {
 export function fixedRows(due, { language, members, base }) {
   const name = id => members.find(m => m.id === id)?.name ?? t(language, 'expenses.someone');
   const items = due.map(d => {
-    const title = d.kind === 'settlement' ? (d.purpose || t(language, 'settle.row', { from: name(d.from_member), to: name(d.to_member) })) : d.purpose;
+    // A standing order says who pays whom, with its purpose in front when it has one.
+    const who = d.kind === 'settlement' ? t(language, 'settle.row', { from: name(d.from_member), to: name(d.to_member) }) : '';
+    const title = d.kind === 'settlement' ? (d.purpose ? `${d.purpose} (${who})` : who) : d.purpose;
     const words = t(language, d.approx && d.kind === 'expense' ? 'cal.fixed_row_approx' : 'cal.fixed_row', { purpose: title, amount: formatAmount(d.amount) });
     const state = d.state === 'waiting' ? t(language, 'cal.fixed_waiting') : d.state === 'booked' ? t(language, 'cal.fixed_booked') : '';
     return `<li class="waste-day fixed-day">${icon(COIN, 18)}<span class="waste-what"><a href="${esc(base)}/repeating/${d.id}">${esc(words)}</a>${state ? ` <span class="hint">${esc(state)}</span>` : ''}</span></li>`;

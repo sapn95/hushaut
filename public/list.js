@@ -82,8 +82,8 @@ const rowOfText = text => allRows().find(row => textKey(row.dataset.text) === te
 /** Whether the next write may go to the server at once. Not while offline, and not while older changes wait or are on their way: they go first, in order. */
 const direct = () => !storage || (loaded && !offline && waiting === 0 && !sending);
 
-/** Edit, delete and "empty the cart" need the server, and the server must not see them before the changes that came earlier. One rule for all three, the same one the hint words. */
-const locked = () => offline || waiting > 0 || sending || !loaded;
+/** Edit, delete and "empty the cart" need the server, and the server must not see them before the changes that came earlier. One rule for all three, the same one the hint words. A tap on its way counts too: the expense must not name an item that the server still has open. */
+const locked = () => offline || waiting > 0 || sending || !loaded || allRows().some(row => row.dataset.busy);
 
 /**
  * Marks a control as unavailable. It stays focusable (aria-disabled, not
@@ -225,11 +225,13 @@ async function toggle(row) {
     delete row.dataset.busy;
     row.dataset.version = String(result.data.version);
     reachable();
+    lockTools();
     return;
   }
   // No answer: the change is kept on the device and sent later. The row stays where the tap put it.
   if (unanswered(result.status) && await keep(op, row)) {
     delete row.dataset.busy;
+    lockTools();
     // A call that got no answer means there is no connection, whatever the browser says.
     if (tried) setOffline(true);
     return;

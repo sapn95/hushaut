@@ -74,17 +74,23 @@ export function createRepeating(db, { householdId, timeZone }) {
     return entry.skip_before && entry.skip_before > lo ? entry.skip_before : lo;
   }
 
+  /** The day an entry was ended on in the household's zone, or null. What fell due up to it was booked or reported then, and is not taken up again. */
+  const endedOn = entry => (entry.ended_at ? todayIn(new Date(entry.ended_at), timeZone) : null);
+
   /**
    * The due days of an approximate entry that wait for their amount on `today`,
    * oldest first: `[{ due_day, day }]`. A due day waits when it is due (its
    * booking day, after the weekend rule, is not after today), has no row yet
-   * and the entry runs (not paused, not ended). Nothing is stored for it, so
+   * and the entry is not paused. An ended entry keeps the days after the day it
+   * ended on, up to its last day: it was ended with a future end date, and those
+   * days still need their amount. Nothing is stored for it, so
    * a day that is never answered stays here, and cannot be listed twice.
    */
   function waitingDays(entry, today) {
-    if (entry.kind !== 'expense' || !entry.approx || entry.paused || entry.ended_at) return [];
+    if (entry.kind !== 'expense' || !entry.approx || entry.paused) return [];
     const have = new Set(bookedDays(entry));
-    return dueBookings(entry, bookFrom(entry), today).filter(b => !have.has(b.due_day));
+    const ended = endedOn(entry);
+    return dueBookings(entry, bookFrom(entry), today).filter(b => !have.has(b.due_day) && !(ended && b.day <= ended));
   }
 
   /** The entry with what a page needs: how many days are booked, and the day of the next booking (after the weekend rule) that has none. */
@@ -237,11 +243,11 @@ export function createRepeating(db, { householdId, timeZone }) {
     const booked = [];
     const blocked = [];
     const have = new Set(bookedDays(entry));
-    const endedOn = entry.ended_at ? todayIn(new Date(entry.ended_at), timeZone) : null;
+    const ended = endedOn(entry);
     // `dueDay` is the nominal day and the key of the booking; `day` is where the weekend rule puts it.
     const firstOpen = `${requireHousehold(db, householdId).open_month}-01`;
     for (const { due_day: dueDay, day: due } of dueBookings(entry, bookFrom(entry), upTo)) {
-      if (have.has(dueDay) || (endedOn && due <= endedOn)) continue;
+      if (have.has(dueDay) || (ended && due <= ended)) continue;
       const day = due < firstOpen ? firstOpen : due;
       if (entry.kind === 'expense') {
         // An approximate entry never books by itself: the due day waits until a person enters the amount (`confirm`).
@@ -356,6 +362,11 @@ export function createRepeating(db, { householdId, timeZone }) {
       if (rescheduled && bookedDays(stored).length > 0) throw new ConflictError('first_day', 'error.repeat.booked');
       // A due day that waits for its amount is neither dropped by a new schedule nor booked by switching the estimate off.
       if ((rescheduled || (stored.approx && !f.approx)) && waitingDays(stored, todayIn(ctx.now, timeZone)).length > 0) throw new ConflictError('id', 'error.repeat.waiting');
+      // An end date that lies before a waiting due day would make it vanish, and `confirm` would refuse it.
+      if (f.last_day !== stored.last_day) {
+        const today = todayIn(ctx.now, timeZone);
+        if (waitingDays({ ...stored, last_day: f.last_day }, today).length < waitingDays(stored, today).length) throw new ConflictError('last_day', 'error.repeat.waiting_end');
+      }
       // A new schedule is new from today: its due days in a closed month were never due while the entry existed, so they are dropped, not booked on the first open day.
       let skipBefore = stored.skip_before;
       const open = `${requireHousehold(db, householdId).open_month}-01`;
@@ -452,7 +463,7 @@ export function createRepeating(db, { householdId, timeZone }) {
   function waiting({ now }) {
     const today = todayIn(now, timeZone);
     const out = [];
-    for (const row of db.all(`SELECT ${COLUMNS} FROM repeating WHERE household_id = ? AND approx = 1 AND paused = 0 AND ended_at IS NULL ORDER BY id`, householdId)) {
+    for (const row of db.all(`SELECT ${COLUMNS} FROM repeating WHERE household_id = ? AND approx = 1 AND paused = 0 ORDER BY id`, householdId)) {
       const entry = present(row);
       const days = waitingDays(entry, today);
       if (days.length === 0) continue;
@@ -512,11 +523,12 @@ export function createRepeating(db, { householdId, timeZone }) {
     const out = [];
     for (const row of db.all(`SELECT ${COLUMNS} FROM repeating WHERE household_id = ? AND paused = 0 ORDER BY id`, householdId)) {
       const entry = present(row);
-      // Days the booking never covers (before the entry existed, before the books began, before a resume) are no due days. A day that has a row stays, wherever it lies.
+      // Days the booking never covers (before the entry existed, before the books began, before a resume, up to the day the entry was ended) are no due days. A day that has a row stays, wherever it lies.
       const floor = bookFrom(entry);
       const have = new Set(bookedDays(entry));
+      const ended = endedOn(entry);
       for (const { due_day: dueDay, day } of dueBookings(entry, from, to)) {
-        if (day < floor && !have.has(dueDay)) continue;
+        if (!have.has(dueDay) && (day < floor || (ended && day <= ended))) continue;
         const state = have.has(dueDay) ? 'booked' : entry.approx && day <= today ? 'waiting' : 'due';
         out.push({
           day, due_day: dueDay, id: entry.id, kind: entry.kind, purpose: entry.purpose, amount: entry.amount, approx: entry.approx === 1, direct: entry.direct === 1,

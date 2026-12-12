@@ -1,4 +1,4 @@
-// Release 0.17.0: the standard split, finishing the shopping, fixed costs that wait for an amount or are paid by each person directly, and their days in the calendar.
+// The standard split, finishing the shopping, fixed costs that wait for an amount or are paid by each person directly, and their days in the calendar.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NOW, clientId, ctxOf, thrown, withLedger } from './fixtures/ledger.mjs';
