@@ -406,3 +406,61 @@ self.addEventListener('fetch', event => {
     event.respondWith(versioned(request));
   }
 });
+
+// Web Push (0.14.0). The payload is made by the server in the person's own
+// language and holds only a title, a short line, a tag and a path, which is
+// everything a notification shows. A browser requires that every push shows
+// a notification, so a payload that cannot be read still shows the app's name
+// and nothing else. The worker never fetches anything for a push.
+const PUSH_PATH = /^\/h\/([0-9]{1,15})(?:\/[A-Za-z0-9_-]{1,40}){0,3}$/;
+const PUSH_TAG = /^[A-Za-z0-9_-]{1,64}$/;
+const PUSH_TITLE_MAX = 80;
+const PUSH_BODY_MAX = 160;
+
+/** The text of `value` cut to `max` code points (never inside a surrogate pair), or an empty text when it is not text. */
+const pushText = (value, max) => (typeof value === 'string' ? Array.from(value).slice(0, max).join('') : '');
+
+/** A path of a household's page, or the start page for anything else: a tap never leaves the app. */
+const pushPath = value => (typeof value === 'string' && PUSH_PATH.test(value) ? value : '/');
+
+self.addEventListener('push', event => {
+  let parsed = null;
+  try {
+    parsed = event.data ? event.data.json() : null;
+  } catch {
+    // Not JSON: the notification below says only the app's name.
+  }
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  const tag = typeof data.tag === 'string' && PUSH_TAG.test(data.tag) ? data.tag : undefined;
+  event.waitUntil(self.registration.showNotification(pushText(data.title, PUSH_TITLE_MAX) || 'hushaut', {
+    body: pushText(data.body, PUSH_BODY_MAX),
+    tag,
+    // A newer message with the same tag replaces the shown one, and draws attention again.
+    renotify: tag !== undefined,
+    data: { path: pushPath(data.path) },
+    icon: `${BASE}icons/icon-192.png`,
+    badge: `${BASE}icons/icon-48.png`,
+  }));
+});
+
+/**
+ * Brings the person to `path`. A window that already shows exactly that page
+ * is focused. Any other window, of the same household or not, is left as it
+ * is, because it may hold a form that is half filled in and the worker cannot
+ * know; the page opens in a window of its own.
+ */
+async function openPath(path) {
+  const target = new URL(path, self.location.origin);
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const same = windows.find(w => {
+    const url = new URL(w.url);
+    return url.origin === target.origin && url.pathname === target.pathname;
+  });
+  if (!same) return self.clients.openWindow(target.href);
+  return (await same.focus()) ?? same;
+}
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(openPath(pushPath(event.notification.data?.path)));
+});

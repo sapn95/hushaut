@@ -388,3 +388,9 @@ test('chores: on a phone the week\'s chores come first in the overview stack, th
   assert.match(CSS, /\.chore-done \{ border-left-color: var\(--positive\); \}/, 'a done row differs from an open one by colour');
   assert.match(CSS, /\.chore-skipped, \.chore-nobody \{ border-left-color: var\(--muted\); border-left-style: dashed; \}/, 'a skipped one by colour and by shape');
 });
+
+test('the notification switches are grouped by a rule, and the answer to a tap has a place in the switch row', () => {
+  assert.match(CSS, /\.push-kinds \.field \+ \.field \{[^}]*border-top: 1px solid var\(--line\)/, 'a hint is nearer to its own switch than to the next one');
+  assert.match(CSS, /\.push-kinds \.check \{ flex-wrap: wrap; \}/, 'a long error wraps inside the row instead of widening the page');
+  assert.match(CSS, /\.push-saved \{[^}]*margin-left: auto;[^}]*color: var\(--ink\)/, 'the answer is in the ink colour, which the contrast test covers');
+});

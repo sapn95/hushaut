@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { generateVapidKeys, importVapidKeys } from '../src/push/crypto.mjs';
 import { openDatabase } from '../src/store/db.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -229,6 +230,57 @@ test('a database from a newer program ends the start with one line and exit 1', 
   try {
     openDatabase(dir, [{ version: 99, sql: 'SELECT 1' }]).close();
     assertOneLine(failing({ DATA_DIR: dir }), /^hushaut: database is at version 99, newer than this program/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('"hushaut vapid" prints a fresh pair for the operator, writes nothing, and the pair belongs together', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hushaut-cli-'));
+  try {
+    const run = () => spawnSync('node', [...NODE, 'vapid'], { env: envFor({ DATA_DIR: dir }), cwd: dir, encoding: 'utf8' });
+    const one = run();
+    const two = run();
+    assert.equal(one.status, 0);
+    const lines = one.stdout.trim().split('\n');
+    assert.equal(lines.length, 2);
+    const [, publicKey] = /^VAPID_PUBLIC_KEY=([A-Za-z0-9_-]{87})$/.exec(lines[0]);
+    const [, privateKey] = /^VAPID_PRIVATE_KEY=([A-Za-z0-9_-]{43})$/.exec(lines[1]);
+    assert.doesNotThrow(() => importVapidKeys(publicKey, privateKey));
+    assert.notEqual(two.stdout, one.stdout, 'a new pair every time');
+    assert.match(one.stderr, /Keep the private key secret/);
+    assert.ok(!one.stderr.includes(privateKey), 'the private key is on standard output only');
+    assert.deepEqual(readdirSync(dir), [], 'nothing was written, neither a file nor a database');
+    assert.match(spawnSync('node', [...NODE], { env: envFor({}), encoding: 'utf8' }).stdout, /hushaut vapid +print a new key pair/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('with the three VAPID settings the start says push is on, with none it says nothing, with some it names the ones missing, and no key is ever printed', async () => {
+  const pair = generateVapidKeys();
+  const dir = mkdtempSync(join(tmpdir(), 'hushaut-cli-'));
+  const base = { AUTH_MODE: 'none', HOST: '127.0.0.1', PORT: '0', DATA_DIR: dir };
+  const run = async env => {
+    const { app } = await startOnFreePort({ ...base, ...env });
+    try {
+      for (let i = 0; i < 500 && !/auth none: /.test(app.state.out); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+      app.child.kill('SIGTERM');
+      await app.exited;
+      return app.state.out + app.state.err;
+    } finally {
+      app.child.kill('SIGKILL');
+    }
+  };
+  try {
+    const on = await run({ VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: pair.privateKey, VAPID_SUBJECT: 'mailto:admin@example.com' });
+    assert.match(on, /^\S+ push: on, chore notifications at Monday 08:00 and Thursday 18:00 of the household zone, checked every 5 minutes$/m);
+    for (const secret of [pair.privateKey, pair.publicKey, 'admin@example.com']) assert.ok(!on.includes(secret), 'no setting is printed');
+    assert.doesNotMatch(await run({}), /push:/);
+    assert.match(await run({ VAPID_PUBLIC_KEY: pair.publicKey }), /^\S+ push: off, VAPID_PRIVATE_KEY, VAPID_SUBJECT not set$/m);
+    const bad = spawnSync('node', [...NODE, 'web'], { env: envFor({ ...base, VAPID_PUBLIC_KEY: pair.publicKey, VAPID_PRIVATE_KEY: generateVapidKeys().privateKey, VAPID_SUBJECT: 'mailto:admin@example.com' }), encoding: 'utf8' });
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /^VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: the private key does not belong to the public key/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

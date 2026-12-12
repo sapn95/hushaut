@@ -17,6 +17,7 @@ export const SETTINGS = Object.freeze([
   { key: 'profile', href: '/more/profile', label: 'more.link_profile' },
   { key: 'members', href: '/more/members', label: 'more.link_members' },
   { key: 'start', href: '/more/start', label: 'more.link_start' },
+  { key: 'notifications', href: '/more/notifications', label: 'more.link_notifications' },
   { key: 'export', href: '/more/export', label: 'more.link_export' },
   { key: 'privacy', href: '/more/privacy', label: 'more.link_privacy' },
   { key: 'admin', href: '/more/admin', label: 'more.link_admin', admin: true },

@@ -300,8 +300,29 @@ Everything is an environment variable. A missing or invalid value prints
 | `INTERNAL_PORT` | Default 8081. The internal server. `0` turns it off. |
 | `DUMP_TOKEN` | What `/dump` on the internal server asks for, from 0.1.1 on: 32 to 256 characters out of `A-Z a-z 0-9 . _ ~ + / -`, with `=` allowed at the end. `openssl rand -hex 32` makes one. When it is not set or empty there is no `/dump`. |
 | `SIGNIN_PICTURE` | Only `1` turns it on, `0` or unset is off (the default), anything else is refused. Fetches the picture of the sign-in account once a day per member. Needs `AUTH_MODE=access`. Read "The picture of the sign-in account" before you set it. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push, from 0.14.0. All three or none. Keys are base64url P-256, made by `hushaut vapid`. The subject is a `mailto:` address or an `https:` URL that a push service may contact. With none set the feature is off and the Notifications page says "not set up on this server". With only some set it is off and the start line names the missing ones. A wrong value stops the start. Read "Notifications" before you set them. |
 | `DISPLAY_TIME_ZONE` | Default `Europe/Zurich`. Decides what "today" is in the test calendar. |
 | `HUSHAUT_COMMIT` | Set by the image build. Shown by `/version`. |
+
+## Notifications
+
+From 0.14.0 a member can get Web Push notifications on a device: More, Notifications. It is off until an operator sets keys.
+
+Set it up:
+
+1. `hushaut vapid` prints `VAPID_PUBLIC_KEY=...` and `VAPID_PRIVATE_KEY=...`. It writes nothing and makes a new pair every time.
+2. Put the private key in a Secret and both keys plus `VAPID_SUBJECT` (for example `mailto:admin@example.com`) in the environment of the pod. Keep the pair: a new pair makes every subscription useless, and members must turn notifications on again.
+3. Let the pod reach the push services on port 443: `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. The app sends only to these hosts and refuses any other endpoint. A NetworkPolicy that already allows 443 to the internet needs no change.
+
+What a member can choose, per kind and stored on the server: new expense, shopping list changed (off by default), chore due, settlement entered. A member's own actions never notify them. Inactive members get nothing, and setting a member inactive, or taking away their last sign-in address, deletes their subscriptions. A device that is on in another household of the same server says so on the page, and turning it on here moves it.
+
+What a notification shows, and nothing more: for a new expense who entered it, the purpose and the receiver's own share; for a settlement who entered it and the amount; for the list that it changed, collapsed so a newer one replaces the older (tag `list-<household>`, at most one per ten minutes per member); for a chore its name, on Monday at 08:00 for the holder and as a reminder on Thursday at 18:00 if it is still open, in the household's time zone. The payload carries no other person's amounts and no notes text. A chore that is handed over after its message went out sends it again, once, to the new holder. The chores are checked every five minutes, so a message is at most that late. A tap focuses the window that already shows that page and otherwise opens a new one; it never moves a window that may hold a form. Without keys the page offers no switches, because nothing could arrive.
+
+Sending happens after the write is answered, on a bounded queue, and never delays or fails it. The sender follows the same rules as the sign-in picture: https only, no credentials or port, a fixed list of hosts, no redirects, a short timeout, a small payload, TTL and urgency set. The log has one fixed line per failure with the status class, never an endpoint, key or text. A 404 or 410 deletes the subscription. A 429 or 5xx drops that message only. After 10 failures in a row over at least 3 days the subscription is removed. At most 10 subscriptions per member. Signing out of the app, or More, Reset session, turns off this device first.
+
+The JSON export holds each member's chosen kinds. It does not hold endpoints or keys: an endpoint is a bearer address for pushing to a device, and the keys decrypt what is pushed. An export is a file people keep and share, so these stay out. Restoring a backup brings them back with the database, not with the export.
+
+The messages are encrypted per RFC 8291 (aes128gcm) and signed per RFC 8292 with `node:crypto` only. The push service sees the endpoint, the size and the time, not the text. See `docs/adr/0012-web-push-sending.md`.
 
 ## Two servers
 
@@ -652,7 +673,7 @@ nothing but what is saved with the expense. A bill shared from another app stays
 the device when the installed service worker takes the share. Where no worker
 does, the browser's own request `POST /share` carries the file to the server,
 which does not read or store the body but cannot undo that the bytes were sent. The server fetches Cloudflare's public keys and nothing
-else, unless the option `SIGNIN_PICTURE=1` is on (see "The picture of the
+else, unless the option `SIGNIN_PICTURE=1` is on or Web Push is set up (then it also sends encrypted messages to the push service of each subscribed browser) (see "The picture of the
 sign-in account"). Your data lives in one SQLite file, and the page under More, Privacy says in plain words what is in it. An administrator of a household can read
 that household's sign-in addresses and nobody else's. The example backup job copies it
 every night to the bucket you name, and nothing else leaves the pod, with that option off.

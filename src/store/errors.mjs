@@ -182,6 +182,10 @@ export const ERROR_KEYS = [...new Set([
   'error.waste.deleted',
   'error.waste.not_deleted',
   'error.notes.body',
+  // Web Push
+  'error.push.endpoint',
+  'error.push.keys',
+  'error.push.kinds',
   // start balance
   'error.start.month',
   'error.start.balances',

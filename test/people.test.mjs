@@ -267,7 +267,7 @@ test('more page: the links of the settings pages that exist, with what each hold
     await household(ctx);
     const html = (await call('/more')).body;
     const hrefs = [...html.matchAll(/<a class="menu-row" href="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(hrefs, ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/chores', '/h/1/notes', '/h/1/close', '/h/1/more/profile', '/h/1/more/members', '/h/1/more/start', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the planning pages first, then the settings in the order of the list, the administration last, for an administrator');
+    assert.deepEqual(hrefs, ['/h/1/repeating', '/h/1/year', '/h/1/budgets', '/h/1/list', '/h/1/chores', '/h/1/notes', '/h/1/close', '/h/1/more/profile', '/h/1/more/members', '/h/1/more/start', '/h/1/more/notifications', '/h/1/more/export', '/h/1/more/privacy', '/h/1/more/admin'], 'the planning pages first, then the settings in the order of the list, the administration last, for an administrator');
     const asMember = (await call('/more', { jwt: mara() })).body;
     assert.doesNotMatch(asMember, /\/more\/admin/, 'a member has no administration');
     assert.match(html, /<span class="menu-label">Profil<\/span><span class="menu-value">Luca<\/span>/);
@@ -296,7 +296,7 @@ test('more page: a name with markup is shown as text, in the link note, the memb
   }));
 
 test('the list of settings pages: one list, and the export page appears by itself once the table has it', () => {
-  assert.deepEqual(SETTINGS.map(item => item.key), ['profile', 'members', 'start', 'export', 'privacy', 'admin']);
+  assert.deepEqual(SETTINGS.map(item => item.key), ['profile', 'members', 'start', 'notifications', 'export', 'privacy', 'admin']);
   assert.deepEqual(settingsFor([]), []);
   assert.deepEqual(settingsFor(['/more/admin', '/more/privacy']).map(item => item.key), ['privacy'], 'not for a member');
   assert.deepEqual(settingsFor(['/more/admin', '/more/privacy'], { admin: true }).map(item => item.key), ['privacy', 'admin']);

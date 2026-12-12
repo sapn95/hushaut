@@ -8,7 +8,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   const early = expense({ amount: 100, day: '2026-12-01', purpose: 'Example_Early', category: 'other' }, 2);
   const payment = settlement({ amount: 800, day: '2026-12-05' });
   const data = stores.exporter.data();
-  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'carry', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list', 'chores', 'waste', 'notes']);
+  assert.deepEqual(Object.keys(data), ['household', 'members', 'start', 'carry', 'expenses', 'settlements', 'repeating', 'budgets', 'events', 'list', 'chores', 'waste', 'notes', 'push_kinds']);
   assert.deepEqual(data.members, [{ id: 1, name: 'Luca', short: 'LU', moved_in: null, moved_out: null, has_picture: false }, { id: 2, name: 'Mara', short: 'MA', moved_in: null, moved_out: null, has_picture: false }]);
   assert.deepEqual(data.start, { start_month: '2026-12', balances: [{ member: 1, amount: 712 }, { member: 2, amount: -712 }] });
   assert.deepEqual(data.household, { name: 'Home', start_month: '2026-12', open_month: '2026-12' });
@@ -69,5 +69,10 @@ test('the export of an empty household is empty lists and an empty start', () =>
     chores: [],
     waste: [],
     notes: { body: '', version: 0, updated_by: null, updated_at: null },
+    // Nobody has chosen: every member has the defaults.
+    push_kinds: [
+      { member: 1, kind: 'expense', enabled: true }, { member: 1, kind: 'settlement', enabled: true }, { member: 1, kind: 'list', enabled: false }, { member: 1, kind: 'chore', enabled: true },
+      { member: 2, kind: 'expense', enabled: true }, { member: 2, kind: 'settlement', enabled: true }, { member: 2, kind: 'list', enabled: false }, { member: 2, kind: 'chore', enabled: true },
+    ],
   });
 }));

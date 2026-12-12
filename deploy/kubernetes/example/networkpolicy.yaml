@@ -48,7 +48,10 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    # Cloudflare's signing keys, over HTTPS, and nothing private.
+    # Cloudflare's signing keys, over HTTPS, and nothing private. With Web Push
+    # on, the same rule carries the messages to fcm.googleapis.com,
+    # updates.push.services.mozilla.com, *.push.apple.com and
+    # *.notify.windows.com on 443. The app refuses every other host itself.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

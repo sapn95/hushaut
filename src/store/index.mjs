@@ -22,6 +22,7 @@ import { createLedger } from './ledger.mjs';
 import { createMembers } from './members.mjs';
 import { createNotes } from './notes.mjs';
 import { createPictures } from './pictures.mjs';
+import { createPush } from './push.mjs';
 import { createRepeating } from './repeating.mjs';
 import { createSettlements } from './settlements.mjs';
 import { createWaste } from './waste.mjs';
@@ -54,6 +55,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
     const chores = createChores(db, { householdId: id, timeZone });
     const waste = createWaste(db, { householdId: id });
     const notes = createNotes(db, { householdId: id });
+    const push = createPush(db, { householdId: id, timeZone, chores });
     const set = {
       id,
       members: createMembers(db, { householdId: id, timeZone }),
@@ -70,8 +72,9 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       chores,
       waste,
       notes,
+      push,
       feeds: createFeeds(db, { householdId: id, ...(randomBytes ? { randomBytes } : {}) }),
-      exporter: createExporter(db, { householdId: id, household, chores, waste, notes }),
+      exporter: createExporter(db, { householdId: id, household, chores, waste, notes, push }),
     };
     bound.set(id, set);
     return set;

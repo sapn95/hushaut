@@ -141,7 +141,7 @@ function morePage({ registrations, cacheNames, serviceWorker = true, cacheStorag
     return registrations.map(name => ({ unregister: async () => { refuse('unregister'); events.push(`unregister ${name}`); } }));
   };
   const calls = run(['more.js'], {
-    document: { getElementById: id => (id === 'reset' ? button : null) },
+    document: { getElementById: id => (id === 'reset' ? button : null), querySelector: () => null },
     navigator: serviceWorker ? { serviceWorker: { getRegistrations } } : {},
     window: cacheStorage ? { caches } : {},
     ...(cacheStorage ? { caches } : {}),
@@ -183,5 +183,5 @@ test('the reset button reloads even when the browser refuses a step, and still d
 });
 
 test('more.js does not fail on a page without the button', () => {
-  run(['more.js'], { document: { getElementById: () => null }, navigator: {}, window: {}, location: {} });
+  run(['more.js'], { document: { getElementById: () => null, querySelector: () => null }, navigator: {}, window: {}, location: {} });
 });
