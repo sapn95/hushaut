@@ -8,6 +8,7 @@ import { appPage, esc } from './layout.mjs';
 import { amount, banner, bannerSlot, button, card, formAttrs, leader, receipt, rule } from './parts.mjs';
 import { formatDate } from './dates.mjs';
 import { categoryText, effectOf, people, showDay } from './expenses.mjs';
+import { receiptDetailCard, uploadFailedNotice } from './receipt-parts.mjs';
 
 /** Names joined as a sentence does it: "Luca and Mara". */
 const names = (list, language) => new Intl.ListFormat(language === 'en' ? 'en-GB' : 'de-CH', { style: 'long', type: 'conjunction' }).format(list);
@@ -35,6 +36,10 @@ export function changeSentences(op, { who, language }) {
   if (op.action === 'create') return [text('expenses.h_create', { purpose: op.after.purpose, amount: formatAmount(op.after.amount) })];
   if (op.action === 'remove') return [text('expenses.h_remove')];
   if (op.action === 'restore') return [text('expenses.h_restore')];
+  // A receipt is a change of its own and never shows more than that it happened: the row holds no photo, no size and no digest.
+  if (op.action === 'receipt_set') return [text('receipt.h_set')];
+  if (op.action === 'receipt_replace') return [text('receipt.h_replace')];
+  if (op.action === 'receipt_remove') return [text('receipt.h_remove')];
   const { before, after } = op;
   const out = [];
   if (before.amount !== after.amount) out.push(text('expenses.h_amount', { from: formatAmount(before.amount), to: formatAmount(after.amount) }));
@@ -90,7 +95,7 @@ ${button({ label: t(language, 'expenses.delete'), kind: 'danger-fill', type: 'su
  * is true after a save (`?saved=1`). The effect of a deleted expense is the
  * one it would have if it were restored: it counts for nothing today.
  */
-export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false, base = '' }) {
+export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false, base = '', photo = null, uploadFailed = false }) {
   const text = key => t(language, key);
   const who = people({ members, viewer: member.id, language });
   const effect = effectOf(expense, member.id);
@@ -140,12 +145,15 @@ ${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expense
   }
   const notice = [
     saved ? banner({ kind: 'info', text: text('expenses.saved') }) : '',
+    // The expense was saved and its photo was not (`?receipt=failed`): said once, with the way to try again in the text.
+    uploadFailed && !photo ? uploadFailedNotice(language) : '',
     deleted ? banner({ kind: 'info', text: text('expenses.deleted_notice') }) : locked ? banner({ kind: 'info', text: text('expenses.locked_notice'), action: { href: `${base}/close`, label: text('close.card_action') } }) : '',
   ].filter(Boolean).join('\n');
 
   const left = `${notice}
 ${receipt({ label: categoryText(language, expense.category), meta: showDay(expense.day, language, 'full'), body: paper, ariaLabel: text('expenses.receipt') })}
 <div class="detail-meta">${lines.map(l => `<p class="hint">${esc(l)}</p>`).join('\n')}${fromEntry}</div>
+${receiptDetailCard({ language, expense, receipt: photo, editable: !deleted && !locked, base })}
 ${actions}`;
   const right = card({ title: text('expenses.history'), body: historyList({ history, who, language, timeZone }) });
   return appPage({
@@ -157,7 +165,7 @@ ${actions}`;
     exact: false,
     header: { title: text('expenses.detail_title'), back: `/expenses?month=${month}` },
     body: `<div class="page-grid">\n<div class="col">\n${left}\n</div>\n<div class="col">\n${right}\n</div>\n</div>\n${!deleted && !locked ? deleteDialog({ expense, effect, language, base }) : ''}`,
-    script: 'expense-detail.js',
+    script: photo ? ['expense-detail.js', 'receipt-detail.js'] : 'expense-detail.js',
     nav,
   });
 }

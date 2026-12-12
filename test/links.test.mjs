@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ROUTES } from '../src/web/routes/index.mjs';
 import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
+import { asReceipt, jpegOf } from './fixtures/receipt.mjs';
 import { asBody, png } from './fixtures/picture.mjs';
 
 // A link to a page that does not exist is the failure this file is for. A
@@ -293,6 +294,7 @@ test('a page of the app is reached from `/` by links alone', async () => {
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
     await send('POST', '/api/repeating', { client_id: 'links-reach-repeat-01', kind: 'settlement', amount: 65000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-02' });
     await send('PUT', '/api/picture', asBody(png()));
+    await send('PUT', '/api/expenses/1/receipt', asReceipt(jpegOf(), 1));
     await send('POST', '/api/events', { client_id: 'links-reach-event-01', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03' });
 
     // Breadth first over `<a href>` only: which GET routes of the table can a person get to by clicking?

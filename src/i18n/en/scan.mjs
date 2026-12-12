@@ -1,7 +1,7 @@
 // Reading a QR-bill and sharing to hushaut: the texts of the new expense page.
 export default {
   'scan.title': 'Read a bill',
-  'scan.intro': 'What is read only fills in the form. Nothing is booked until you tap Save. The picture and the code stay on your device.',
+  'scan.intro': 'What is read only fills in the form. Nothing is booked until you tap Save. This reading happens on your device only: the picture and the code go nowhere.',
   'scan.camera': 'Scan bill',
   'scan.photo': 'Choose photo',
   'scan.close': 'Close',

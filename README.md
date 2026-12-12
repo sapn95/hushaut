@@ -7,6 +7,12 @@ it has no runtime dependency.
 
 ## State
 
+0.15.0 adds a photo of the receipt on an expense (see "Receipt photos"), kept
+in the database and so in the nightly dump, and, only when an operator sets
+`RECEIPT_MODEL_URL` and `RECEIPT_MODEL`, a button that reads amount, day and
+purpose from the photo with a model the operator runs (see "Reading a receipt
+with your own model"). A reading only fills the form, and the person checks it.
+
 0.13.0 adds chores, waste days and household notes. A chore goes round the
 people you pick, one person a week, and is ticked, handed over for a week or
 skipped. Who has it is computed from the rotation, so a person who moves out
@@ -301,6 +307,8 @@ Everything is an environment variable. A missing or invalid value prints
 | `DUMP_TOKEN` | What `/dump` on the internal server asks for, from 0.1.1 on: 32 to 256 characters out of `A-Z a-z 0-9 . _ ~ + / -`, with `=` allowed at the end. `openssl rand -hex 32` makes one. When it is not set or empty there is no `/dump`. |
 | `SIGNIN_PICTURE` | Only `1` turns it on, `0` or unset is off (the default), anything else is refused. Fetches the picture of the sign-in account once a day per member. Needs `AUTH_MODE=access`. Read "The picture of the sign-in account" before you set it. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push, from 0.14.0. All three or none. Keys are base64url P-256, made by `hushaut vapid`. The subject is a `mailto:` address or an `https:` URL that a push service may contact. With none set the feature is off and the Notifications page says "not set up on this server". With only some set it is off and the start line names the missing ones. A wrong value stops the start. Read "Notifications" before you set them. |
+| `RECEIPT_MODEL_URL`, `RECEIPT_MODEL` | Reading a receipt photo with a model you run yourself, from 0.15.0. Both or none. The first is the base address of an Ollama-compatible API, `http` or `https`, with no user name, password, query or fragment (`http://model.example.com:11434`). The second is the model name (`llava:13b`). With none set the feature is off: there is no button, no route and no sentence about it. With only one set it is off and the start line names the missing one. A malformed value stops the start. Read "Reading a receipt with your own model" before you set them. |
+| `RECEIPT_MODEL_TIMEOUT` | Optional. Seconds the model may take for one photo, 1 to 300, default 60. |
 | `DISPLAY_TIME_ZONE` | Default `Europe/Zurich`. Decides what "today" is in the test calendar. |
 | `HUSHAUT_COMMIT` | Set by the image build. Shown by `/version`. |
 
@@ -563,6 +571,86 @@ a browser that does not support the share target (iOS, desktop). With several
 households and no hint cookie yet, the shared item lands on the choice page and
 is kept for ten minutes, but the form is not opened.
 
+## Receipt photos
+
+From 0.15.0 an expense can carry one photo of its receipt. On "new expense" and
+"edit expense" a person picks a photo or takes one (on a phone the file field
+offers the camera, and a second button asks for it first), sees a preview and
+can take it away again. The expense page shows the photo small, a tap shows it
+large, and "remove receipt" deletes the bytes. The decisions and their reasons
+are in `docs/adr/0013-receipt-photo.md`. In short:
+
+- **The browser scales, the server checks.** The photo is drawn on a canvas at
+  most 1600 pixels on the long side and written as JPEG, which drops the EXIF
+  block with the location before anything is sent. The server takes JPEG, PNG
+  and WebP by their first bytes only, up to **700 KiB** (a base64 body has to
+  stay under the 1 MiB every route is capped at), reads the size from the
+  header and refuses a side above 2400 pixels. It also checks that the file is
+  whole (a header with no image data, or no end marker, is refused) and cuts out
+  the metadata blocks (EXIF, XMP, comments, text chunks), so a raw JPEG sent
+  straight to the API loses its location too. The content type a client sends
+  is not looked at.
+- **The bytes are in the database**, in the table `expense_receipt`, so the
+  nightly dump holds them and there is one place to back up. The dump grows
+  with the photos. Per household at most **300 receipts and 100 MiB**; a write
+  over either is a 409 that says to remove an old receipt.
+- **The JSON export names the receipt and does not hold it.** An expense has
+  `receipt: null` or `{ type, size, digest, width, height }`. The bytes are
+  bulky and are the household's own record, which the dump keeps. The CSV
+  files are unchanged. An export therefore cannot restore the photos; the dump
+  can.
+- **A receipt has the lock of its expense.** In a closed month it can be neither
+  added nor removed, and a deleted expense cannot be changed either. A deleted
+  expense keeps its photo, because expenses are only ever deleted softly and
+  can be restored; nothing purges them. Whoever wants the bytes of a deleted
+  expense gone restores it, removes the receipt and deletes it again.
+- **The history says "receipt added", "replaced" or "removed"** and never holds
+  a byte, a size or a digest.
+- **Serving** is `GET /h/<id>/expenses/<id>/receipt`, behind the same access
+  check as the expense. The type comes from the stored kind, the answer is
+  `nosniff`, an attachment, in a sandbox, and cached privately by digest. The
+  Content-Security-Policy is unchanged: the preview before saving is a canvas.
+- **A failed upload never loses the expense.** The expense is saved first and the
+  photo second. If the photo fails, the person lands on the expense page with a
+  notice that the expense is saved and the photo is not, and edits the expense
+  to try again.
+
+## Reading a receipt with your own model
+
+Off unless you set `RECEIPT_MODEL_URL` and `RECEIPT_MODEL`. With them, "new
+expense" shows a button "Read from the photo" once a photo is chosen, and a
+sentence that says where the photo goes: **to the model on your own server and
+nowhere else.** It is never automatic.
+
+- The server sends the scaled photo to `POST {RECEIPT_MODEL_URL}/api/chat` with
+  `stream: false` and `format: json`, and a fixed prompt that asks for the
+  amount, the currency, the date and the shop. Nothing a person typed goes
+  into the prompt. There is no allow list of hosts, because the address is yours.
+  The request follows no redirect, has no cookies, ends after
+  `RECEIPT_MODEL_TIMEOUT`, and the answer is read up to 64 KiB. One request runs
+  at a time, three may wait, a fifth is told the model is busy.
+- **The answer is untrusted.** A receipt can carry any words, including
+  instructions to the model. Only four values are taken, each under the rules of
+  a typed entry, and every other key is dropped: the amount (a decimal with at
+  most two places within the limits of the app; `1'234.50` and `12,50` are read,
+  anything that could mean two sums is not), the currency (an amount in another
+  currency than CHF is dropped, and the page says so), the day (ISO or `11.12.2026`,
+  not before the open month and not after tomorrow), and the purpose (cut to 80
+  characters, without control characters). The values only fill the form. The
+  person checks and saves, and the page says that a model read them and that
+  they may be wrong. A failed or slow reading says so and leaves the form as it
+  was.
+- **The log has one fixed line per request**, `receipt model: 2xx`, `4xx`, `5xx`,
+  `3xx`, `no answer`, `unusable answer` or `busy`. Never the photo, the answer
+  or the address.
+- **Network:** the pod needs egress to that one address and port. The example
+  network policy has a commented rule for it. The rule for port 443 leaves out
+  private ranges, so a model on your own network needs its own rule.
+
+Which model works is your choice. It must accept images through the `images`
+field of the chat API (`llava`, `llama3.2-vision`, `qwen2.5vl` and the like on
+Ollama). Nothing here checks how well it reads.
+
 ## The picture of the sign-in account
 
 With `SIGNIN_PICTURE=1` a member can have the picture of the account they sign
@@ -653,6 +741,10 @@ provider is asked once a day and not on every page.
 - `POST /share`, the target of "Share to hushaut", is the one write that needs
   no `X-Requested-With`, because a browser cannot add it. It is behind Access,
   never reads its body and only redirects.
+- A receipt photo is the household's, like the booking it belongs to: any member
+  sees it, and a photo of another household is a 404. It is served as a
+  sandboxed attachment with `nosniff`, only JPEG, PNG and WebP can be stored, and
+  its writes are expense writes (version, 409, 423 in a closed month).
 - Closing and reopening a month is a write like a booking: any member of the
   household may do it, a member of another household gets the 404 of any
   household that is not theirs, and the month the page showed is the version
@@ -667,7 +759,7 @@ provider is asked once a day and not on every page.
 ## Privacy
 
 There is no telemetry and no third-party request from the browser: fonts are
-served from the app. A bill that is scanned or chosen stays on the
+served from the app. A receipt photo stays on the server in the database. Only if the operator has set up a model does it leave the pod, and then only to that model's address, when a person presses "Read from the photo". A bill that is scanned or chosen stays on the
 device: the picture and the code are read by the browser and the server gets
 nothing but what is saved with the expense. A bill shared from another app stays on
 the device when the installed service worker takes the share. Where no worker

@@ -44,15 +44,17 @@ export const TIMEOUT_MS = 15_000;
  * `timeout: true`, the server did not answer within TIMEOUT_MS. A 401 means
  * the Access session has ended; the page shows the session notice (form.js).
  * `body` is sent for any method but GET and HEAD, `{}` when there is none,
- * because the server wants a JSON object from every write.
+ * because the server wants a JSON object from every write. A fourth argument
+ * `{ timeoutMs }` gives a call another limit than TIMEOUT_MS: a photo upload
+ * on a slow mobile line, and the model that reads a receipt, take longer.
  */
-export async function call(method, path, body) {
+export async function call(method, path, body, { timeoutMs = TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, TIMEOUT_MS);
+  }, timeoutMs);
   const writes = method !== 'GET' && method !== 'HEAD';
   try {
     const res = await fetch(withBase(path), {

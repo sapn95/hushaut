@@ -56,6 +56,19 @@ spec:
             #       key: private-key
             # - name: VAPID_SUBJECT
             #   value: mailto:admin@example.com
+            # Reading a receipt photo with a model you run yourself (optional,
+            # both or none; off without them). The address is a base address
+            # of an Ollama-compatible API on your own machine. The photo goes
+            # there when somebody presses "Read from the photo", and nowhere
+            # else. The pod needs egress to that one address and port: see the
+            # commented rule in networkpolicy.yaml, and "Reading a receipt
+            # with your own model" in the README.
+            # - name: RECEIPT_MODEL_URL
+            #   value: http://model.example.com:11434
+            # - name: RECEIPT_MODEL
+            #   value: llava:13b
+            # - name: RECEIPT_MODEL_TIMEOUT
+            #   value: "60"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

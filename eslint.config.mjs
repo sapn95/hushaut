@@ -11,7 +11,7 @@ export default [
         process: 'readonly', console: 'readonly', Buffer: 'readonly',
         fetch: 'readonly', URL: 'readonly', URLSearchParams: 'readonly', Response: 'readonly',
         setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly', structuredClone: 'readonly',
-        AbortSignal: 'readonly', Intl: 'readonly', ReadableStream: 'readonly', TextEncoder: 'readonly', setImmediate: 'readonly', Blob: 'readonly',
+        AbortSignal: 'readonly', AbortController: 'readonly', Intl: 'readonly', ReadableStream: 'readonly', TextEncoder: 'readonly', setImmediate: 'readonly', Blob: 'readonly',
       },
     },
     rules: {

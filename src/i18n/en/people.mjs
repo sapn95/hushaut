@@ -41,11 +41,11 @@ export default {
 
   'privacy.title': 'Privacy',
   'privacy.stored_title': 'What is stored',
-  'privacy.stored': 'Name, short code and language of each person, their picture if they upload one, the address of their sign-in, the budgets, and all bookings with their history: who entered or changed what, and when.',
+  'privacy.stored': 'Name, short code and language of each person, their picture if they upload one, the photo of a receipt if they add one to an expense, the address of their sign-in, the budgets, and all bookings with their history: who entered or changed what, and when.',
   'privacy.who_title': 'Who sees it',
   'privacy.who': 'All members see name, short code, bookings and history. Nobody but an administrator of this household sees the sign-in addresses, and only on the administration page. Whoever runs the server can read the database.',
   'privacy.where_title': 'Where it lies',
-  'privacy.where': 'On the household\'s own server and in its nightly copy. hushaut sends nothing to third parties and measures nothing. The one exception is the option “picture from your account”, which only the operator can turn on: the server then asks Cloudflare Access and Google or GitHub once a day for the picture of your sign-in account.',
+  'privacy.where': 'On the household\'s own server and in its nightly copy. hushaut sends nothing to third parties and measures nothing. The one exception is the option “picture from your account”, which only the operator can turn on: the server then asks Cloudflare Access and Google or GitHub once a day for the picture of your sign-in account. If the operator has turned on reading receipts with a model of their own, a receipt photo goes there only when you press “Read from the photo”, to the operator\'s server.',
   'privacy.out_title': 'Taking it along or deleting it',
   'privacy.out': 'You can download the export with all bookings yourself. If details should be removed, ask whoever runs the server.',
   'privacy.export_link': 'Export data',

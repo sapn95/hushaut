@@ -95,7 +95,11 @@ test('the new-expense page: the scan buttons come with the page, the marker is p
   const plain = (await call('/expenses/new')).body;
   for (const id of ['scan-camera', 'scan-photo', 'scan-file', 'scan-video', 'scan-close', 'scan-box', 'scan-creditor', 'scan-iban', 'scan-reference']) assert.match(plain, new RegExp(`id="${id}"`), id);
   assert.match(plain, /accept="image\/\*"/);
-  assert.doesNotMatch(plain, /capture=/, 'no capture attribute, so the person may take a photo or choose one');
+  assert.doesNotMatch(plain, /id="scan-file"[^>]*capture=|id="scan-photo"[^>]*capture=/, 'no capture attribute on the scanner, so the person may take a photo or choose one');
+  // The receipt photo has the one capture hint of the page, on an input of its own that a button opens on a touch screen: the plain field still lets a person choose a file.
+  assert.equal((plain.match(/capture=/g) ?? []).length, 1);
+  assert.match(plain, /id="receipt-camera-file"[^>]*capture="environment"/);
+  assert.doesNotMatch(plain, /id="receipt-file"[^>]*capture=/);
   assert.match(plain, /<script type="module" src="\/static\/0\.0\.0-test\/scan\.js">/);
   assert.match(plain, /Rechnung scannen/);
   assert.match(plain, /Foto wählen/);

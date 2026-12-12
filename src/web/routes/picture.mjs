@@ -22,9 +22,9 @@ export const PICTURE_BODY_LIMIT = Math.ceil(PICTURE_MAX / 3) * 4 + 1024;
 /** Strict base64, as `btoa` writes it: the alphabet, a length in whole groups of four, padding only at the end. */
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-/** The bytes of a base64 text from the body, or a ValidationError on `image`. */
-function decode(text) {
-  if (typeof text !== 'string' || text === '' || !BASE64.test(text)) throw new ValidationError('image', 'error.picture.type');
+/** The bytes of a base64 text from the body, or a ValidationError on `image` with `key` (the receipt route passes its own). */
+export function decode(text, key = 'error.picture.type') {
+  if (typeof text !== 'string' || text === '' || !BASE64.test(text)) throw new ValidationError('image', key);
   return Buffer.from(text, 'base64');
 }
 

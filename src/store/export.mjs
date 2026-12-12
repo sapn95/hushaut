@@ -8,7 +8,7 @@ export function createExporter(db, { householdId, household, chores, waste, note
   /**
    * `{ household, members, start, carry, expenses, settlements, repeating, budgets, events, list }`, oldest booking first.
    * `household` is `{ name, start_month, open_month }`, `carry` is every carry row, `[{ month, member, amount, source }]` (`start` or `close`): the balance of the open month is its carry plus the bookings from its first day on. `members` is `[{ id, name, short, moved_in, moved_out, has_picture }]`, `start` is what `household.start()`
-   * returns, and every expense carries its shares and its parsed split.
+   * returns, and every expense carries its shares, its parsed split and `receipt`: null, or `{ type, size, digest, width, height }` of its photo, never the bytes.
    * An expense carries `period_from`, `period_to` (null when it has no period),
    * `repeating_id` and `due_day` (null unless a repeating entry booked it), and
    * its shares carry `days` with a period. A settlement carries the last two as
@@ -44,6 +44,10 @@ export function createExporter(db, { householdId, household, chores, waste, note
       if (!skipped.has(id)) skipped.set(id, []);
       skipped.get(id).push({ day, reason });
     }
+    // Which expenses have a receipt photo, with its type, size and digest, never the bytes: they are bulky and the dump holds them.
+    const receipts = new Map(db.all(
+      'SELECT expense_id, type, length(bytes) AS size, etag, width, height FROM expense_receipt WHERE household_id = ?', householdId,
+    ).map(row => [row.expense_id, { type: row.type, size: row.size, digest: row.etag, width: row.width, height: row.height }]));
     return {
       household: (({ name, start_month, open_month }) => ({ name, start_month, open_month }))(household.get()),
       // Whether a member has a picture, never the picture: it is personal data and bulky. The dump has it, being the database.
@@ -56,7 +60,7 @@ export function createExporter(db, { householdId, household, chores, waste, note
       carry: db.all('SELECT month, member_id AS member, amount, source FROM carry WHERE household_id = ? ORDER BY month, member_id', householdId),
       expenses: db.all(
         `SELECT id, amount, purpose, day, category, paid_by, split, period_from, period_to, repeating_id, due_day, created_by, created_at, deleted_at FROM expense WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
-      ).map(row => ({ ...row, split: JSON.parse(row.split), shares: byExpense.get(row.id) ?? [] })),
+      ).map(row => ({ ...row, split: JSON.parse(row.split), shares: byExpense.get(row.id) ?? [], receipt: receipts.get(row.id) ?? null })),
       settlements: db.all(
         `SELECT id, from_member, to_member, amount, day, way, repeating_id, due_day, created_by, created_at, deleted_at FROM settlement WHERE household_id = ? ${live} ORDER BY day, id`, householdId,
       ),

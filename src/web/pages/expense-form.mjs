@@ -11,6 +11,7 @@ import { appPage, esc } from './layout.mjs';
 import { banner, bannerSlot, button, card, field, leader, peoplePath } from './parts.mjs';
 import { categoryText } from './expenses.mjs';
 import { scheduleCard } from './repeating-parts.mjs';
+import { receiptFormCard } from './receipt-parts.mjs';
 import { scanBox, scanCard } from './scan.mjs';
 
 /** The texts the script shows, as the data attributes of the form (`data-msg-*` and `data-t-*`). */
@@ -152,7 +153,7 @@ function periodOfField({ language, expense }) {
  * goes to /api/repeating. `expense` is then the stored entry, which has the
  * same fields (purpose, amount, split) and an id and a version of its own.
  */
-export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '', prefill = null }) {
+export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '', prefill = null, receipt = null, receiptReader = null }) {
   const text = key => t(language, key);
   const viewer = member.id;
   const editing = Boolean(expense);
@@ -205,13 +206,15 @@ ${preview({ rows, language, viewer })}
 </fieldset>`,
   });
   const schedule = repeating ? scheduleCard({ language, entry: expense, today }) : '';
+  // A repeating entry is not a purchase: it has no receipt. With `receiptReader` (a new expense, reading on) the card also has the button that reads the photo.
+  const photo = repeating ? '' : receiptFormCard({ language, expense, receipt, reader: editing ? null : receiptReader, base });
   // The stays of every member, for the share of a period: written as data, read once by the script.
   const stays = Object.fromEntries(members.map(m => [String(m.id), { moved_in: m.moved_in ?? null, moved_out: m.moved_out ?? null }]));
   const cancel = repeating ? `${base}/repeating${editing ? `/${expense.id}` : ''}` : editing ? `${base}/expenses/${expense.id}` : `${base}/expenses`;
   return `<form id="expense-form" class="expense-form" novalidate data-viewer="${viewer}" data-members="${rows.map(m => m.id).join(',')}" data-lang="${esc(language)}" data-stays="${esc(JSON.stringify(stays))}"${repeating ? ' data-repeating="expense"' : ''}${editing ? ` data-id="${expense.id}" data-version="${expense.version}"` : ''}${split?.mode === 'fixed' ? ` data-rest="${split.rest}"` : ''}${textAttrs(language)}>
 <div class="form-cols">
 <div class="col">${left}${schedule}</div>
-<div class="col">${right}</div>
+<div class="col">${right}${photo}</div>
 </div>
 ${bannerSlot()}
 <div class="form-actions">
@@ -227,7 +230,7 @@ ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
  * `prefill` is `{ purpose, category }` for a new expense that starts filled
  * (the shopping list does that), and is ignored on an edit.
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null, prefill = null }) {
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null, prefill = null, receipt = null, receiptReader = null }) {
   const editing = Boolean(expense);
   const title = t(language, editing ? 'expenses.edit_title' : 'expenses.new_title');
   return appPage({
@@ -240,9 +243,10 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
     header: { title, back: editing ? `/expenses/${expense.id}` : '/expenses' },
     // A new expense can be filled from a bill: the buttons above the form, the read-only box under it, and a script of its own that only writes into the form's fields.
     body: editing
-      ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base })
-      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, prefill })}\n${scanBox({ language })}`,
-    script: editing ? 'expense-form.js' : ['expense-form.js', 'scan.js'],
+      ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, receipt })
+      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, prefill, receiptReader })}\n${scanBox({ language })}`,
+    // The receipt script, like the scan script, runs after the form's own and only talks to it through the form element.
+    script: editing ? ['expense-form.js', 'receipt.js'] : ['expense-form.js', 'scan.js', 'receipt.js'],
     nav,
   });
 }

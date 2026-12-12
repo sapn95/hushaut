@@ -10,6 +10,7 @@ import { createAccessVerifier } from '../src/web/auth.mjs';
 import { createNotifier } from '../src/push/notifier.mjs';
 import { generateVapidKeys } from '../src/push/crypto.mjs';
 import { createSender } from '../src/push/sender.mjs';
+import { createReader } from '../src/receipt/reader.mjs';
 import { createSignInPictures } from '../src/web/signin-picture.mjs';
 import { startServer } from '../src/web/server.mjs';
 import { startInternalServer } from '../src/web/internal.mjs';
@@ -82,6 +83,7 @@ async function web() {
       verify,
       stores,
       push,
+      receiptReader: config.receiptModel ? createReader({ ...config.receiptModel, log }) : null,
       signInPictures: config.signInPicture ? createSignInPictures({ teamDomain: config.teamDomain, log }) : null,
       founders: config.allowedEmails,
       allowedOrigin: config.publicOrigin,
@@ -107,6 +109,8 @@ async function web() {
   if (internal) log(config.dumpToken ? 'internal: /dump asks for the token in DUMP_TOKEN' : 'internal: there is no /dump, because DUMP_TOKEN is not set or empty');
   if (push) log('push: on, chore notifications at Monday 08:00 and Thursday 18:00 of the household zone, checked every 5 minutes');
   else if (config.vapidMissing.length) log(`push: off, ${config.vapidMissing.join(', ')} not set`);
+  if (config.receiptModel) log('receipt reading: on, receipt photos are sent to the model of RECEIPT_MODEL_URL and nowhere else');
+  else if (config.receiptModelMissing.length) log(`receipt reading: off, ${config.receiptModelMissing.join(', ')} not set`);
   if (config.signInPicture) log('sign-in picture: on, once a day per member, from Google and GitHub only');
   if (config.authMode === 'none') log('auth none: every request is one made-up member; for a laptop only');
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');

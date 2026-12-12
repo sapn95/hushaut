@@ -94,6 +94,8 @@ export const routes = [
         saved: wasSaved(ctx.query),
         members: stores.members.list(),
         locked: isLocked(expense.day, stores.household.get().open_month),
+        photo: stores.receipts.meta(expense.id),
+        uploadFailed: ctx.query.get('receipt') === 'failed',
       }));
     },
   },
@@ -106,7 +108,7 @@ export const routes = [
       const openMonth = stores.household.get().open_month;
       // Nothing to edit on a deleted expense or one in a closed month: its page says why.
       if (expense.deleted_at || isLocked(expense.day, openMonth)) return redirect(`${ctx.base}/expenses/${expense.id}`);
-      return page(expenseFormPage({ ...ctx, expense, members: stores.members.list(), openMonth }));
+      return page(expenseFormPage({ ...ctx, expense, members: stores.members.list(), openMonth, receipt: stores.receipts.meta(expense.id) }));
     },
   },
   {
