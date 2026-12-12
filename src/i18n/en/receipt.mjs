@@ -35,7 +35,7 @@ export default {
   'receipt.read_field_amount': 'amount',
   'receipt.read_field_day': 'date',
   'receipt.read_field_purpose': 'purpose',
-  'receipt.read_currency': 'The receipt is in {currency}. The amount stays empty.',
+  'receipt.read_currency': 'The receipt is in {currency}. No amount was taken from this receipt.',
   'receipt.read_kept': 'Not overwritten, because you entered it yourself: {fields}.',
   'receipt.read_mark': 'Read from the photo. Please check.',
   'receipt.read_busy': 'The model is busy right now. Try again in a moment or enter the values by hand.',

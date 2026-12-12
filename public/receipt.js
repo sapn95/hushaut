@@ -51,6 +51,17 @@ let removeSaved = false;
  */
 let generation = 0;
 
+/** The generation of the reading that is under way, or null. A new choice, or clearing, lets go of it: its answer is for another photo. */
+let reading = null;
+
+/** Gives the read button back, for a photo that was chosen or cleared while an older one was being read. */
+function releaseRead() {
+  reading = null;
+  const button = byId('receipt-read');
+  button?.removeAttribute('aria-disabled');
+  button?.removeAttribute('aria-busy');
+}
+
 /** The bytes of a blob as base64, in pieces so that a long list of arguments does not break. */
 async function base64Of(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -117,6 +128,7 @@ async function scale(file, mine) {
 
 function clear() {
   generation += 1;
+  releaseRead();
   photo = null;
   choosing = null;
   chooseFailed = false;
@@ -143,6 +155,7 @@ function choose(file) {
 
 async function scaleChoice(file) {
   generation += 1;
+  releaseRead();
   const mine = generation;
   chooseFailed = false;
   photo = null;
@@ -248,7 +261,7 @@ function apply(values) {
   const lines = [];
   if (done.length) lines.push(box.dataset.msgReadDone.replace('{fields}', done.join(', ')));
   if (kept.length) lines.push(box.dataset.msgReadKept.replace('{fields}', kept.join(', ')));
-  // The server drops the amount of a receipt in another currency; the page says why the field is still empty.
+  // The server drops the amount of a receipt in another currency; the page says that nothing was taken from the receipt (a typed amount stays).
   if (typeof values?.currency === 'string' && values.currency !== 'CHF' && !amountFilled) lines.push(box.dataset.msgReadCurrency.replace('{currency}', values.currency));
   say('receipt-read-state', lines.join(' '));
   // The note that a model read the values stays as long as the page does.
@@ -260,17 +273,18 @@ function apply(values) {
 async function read() {
   const button = byId('receipt-read');
   // Not `disabled`: a disabled button that has the focus drops it, and the keyboard starts again at the top of the page.
-  if (photo === null || button.getAttribute('aria-disabled') === 'true') return;
+  // A reading of an older photo does not count: choosing or clearing let go of it.
+  if (photo === null || reading !== null) return;
   generation += 1;
   const mine = generation;
+  reading = mine;
   button.setAttribute('aria-disabled', 'true');
   button.setAttribute('aria-busy', 'true');
   say('receipt-read-state', box.dataset.msgReading);
   const result = await call('POST', '/api/receipt/read', { image: photo }, { timeoutMs: Number(box.dataset.readTimeout) || 65_000 });
-  button.removeAttribute('aria-disabled');
-  button.removeAttribute('aria-busy');
-  // A newer choice, or clearing the photo, while the model was reading: its answer is for another photo.
-  if (mine !== generation) return;
+  // A newer choice, or clearing the photo, while the model was reading: its answer is for another photo, and the button belongs to whoever reads now.
+  if (reading !== mine) return;
+  releaseRead();
   if (result.status === 200 && result.data?.values) apply(result.data.values);
   else say('receipt-read-state', result.data?.error ?? box.dataset.msgReadNetwork, { error: true });
 }
@@ -284,9 +298,13 @@ async function read() {
  */
 async function afterSave({ id, version }) {
   // A photo that is still being scaled is waited for: the person chose it, and a save must not drop it silently.
-  if (choosing !== null) {
+  // A choice made meanwhile replaces the one that was waited for, so the wait goes on until none is left.
+  while (choosing !== null) {
     say('receipt-upload-state', box.dataset.msgUploading);
-    await choosing;
+    const waited = choosing;
+    await waited;
+    // The finally of `choose` clears it too; this keeps the loop from ever spinning on a settled choice.
+    if (choosing === waited) choosing = null;
   }
   // A photo that could not be scaled was reported at the field; the save says once more that it did not arrive.
   const lost = photo === null && chooseFailed;

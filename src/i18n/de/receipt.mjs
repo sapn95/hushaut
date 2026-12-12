@@ -35,7 +35,7 @@ export default {
   'receipt.read_field_amount': 'Betrag',
   'receipt.read_field_day': 'Datum',
   'receipt.read_field_purpose': 'Zweck',
-  'receipt.read_currency': 'Der Beleg lautet auf {currency}. Der Betrag bleibt leer.',
+  'receipt.read_currency': 'Der Beleg lautet auf {currency}. Vom Beleg wurde kein Betrag übernommen.',
   'receipt.read_kept': 'Nicht überschrieben, weil du es selbst eingetragen hast: {fields}.',
   'receipt.read_mark': 'Aus dem Foto gelesen. Bitte prüfen.',
   'receipt.read_busy': 'Das Modell ist gerade beschäftigt. Versuche es gleich nochmals oder trage die Werte von Hand ein.',
