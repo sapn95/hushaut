@@ -7,6 +7,12 @@ it has no runtime dependency.
 
 ## State
 
+0.16.0 adds an MCP server for AI assistants, in `mcp/` (see "An MCP server").
+It is a client of the app's own API, acts as the signed-in person and is not in
+the image. The app got a few JSON reads for it: `GET /api/households`,
+`/api/household`, `/api/balance`, `/api/expenses`, `/api/expenses/:id` and
+`/api/events`.
+
 0.15.0 adds a photo of the receipt on an expense (see "Receipt photos"), kept
 in the database and so in the nightly dump, and, only when an operator sets
 `RECEIPT_MODEL_URL` and `RECEIPT_MODEL`, a button that reads amount, day and
@@ -198,7 +204,7 @@ Planned, each release usable on its own:
 2. Moving out (the month close is done).
 3. Receipt photos and the QR bill.
 4. Chores, waste collection and Web Push.
-5. An MCP server.
+5. An MCP server (done, 0.16.0).
 
 ## The shopping list without a connection
 
@@ -280,7 +286,7 @@ npm ci
 npm run web
 ```
 
-Open <http://127.0.0.1:8080>. This runs with `AUTH_MODE=none`, where every
+Open <http://127.0.0.1:8080>. A client that is not a browser (the MCP server in `mcp/`) can write only when `PUBLIC_ORIGIN=http://127.0.0.1:8080` is set too. This runs with `AUTH_MODE=none`, where every
 request counts as the member with the address `dev@example.com`, and keeps the
 database in `.data/`. It listens on `127.0.0.1` only. The welcome form asks
 for a name, a short code of two or three letters and a language. After you
@@ -510,8 +516,33 @@ message that says so, and the script itself fails. It fails on secrets,
 personal data, non-reserved e-mail addresses, tracked images, lockfile URLs
 outside the public registry and personal commit identities.
 
-`AGENTS.md` has the conventions and a map of the code. Decisions are in
+The tests of `mcp/` run in the same gate. `AGENTS.md` has the conventions and a map of the code. Decisions are in
 `docs/adr/`.
+
+## An MCP server
+
+`mcp/` holds `hushaut-mcp`, a server for the Model Context Protocol over
+stdio. An assistant can read the balance, expenses, shopping list, chores and
+calendar of a household, and add a list item, an expense or an event. It cannot
+delete, edit, settle or close anything.
+
+It calls the app's own API as the person who is signed in, so the app's checks
+all apply. With Cloudflare Access the person signs in once with
+`cloudflared access login <url>`, and the server gets the token from
+`cloudflared access token -app=<url>` (`HUSHAUT_TOKEN_COMMAND`). It has no
+dependency, is private for now and is not copied into the image.
+
+```sh
+HUSHAUT_URL=https://hushaut.example.com \
+HUSHAUT_TOKEN_COMMAND='cloudflared access token -app=https://hushaut.example.com' \
+node mcp/bin/hushaut-mcp.mjs
+```
+
+Text that comes back from a household was typed by people. The server hands it
+over as data, apart from its own sentences, but a model that reads it can be
+talked into calling a write tool. Every write is in the history under the
+person's name and can be undone in the app. `mcp/README.md` has the tools, the
+settings, how to register it in a client and the security notes.
 
 ## Reading a bill and sharing to hushaut
 

@@ -37,6 +37,21 @@ const deletedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('deleted') ?? ''
 
 export const routes = [
   {
+    // The month's live expenses as the page lists them (the same store call,
+    // the same `month` and `category` rules). No receipt: a photo is a route of its own.
+    method: 'GET',
+    path: '/api/expenses',
+    handler: ({ stores, query, now, timeZone }) => {
+      const month = given(query, 'month') ?? localDate(now, timeZone).slice(0, 7);
+      return json(200, { month, expenses: stores.expenses.list({ month, category: given(query, 'category') }) });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/expenses/:id',
+    handler: ({ stores, params }) => json(200, stores.expenses.get(params.id)),
+  },
+  {
     method: 'GET',
     path: '/expenses',
     handler: ctx => {

@@ -63,7 +63,7 @@ export default [
   },
   {
     // Fakes implement async interfaces without needing to await anything.
-    files: ['test/**/*.mjs'],
+    files: ['test/**/*.mjs', 'mcp/test/**/*.mjs'],
     rules: { 'require-await': 'off' },
   },
   // .claude/ holds tool worktrees, which are not part of this repository.

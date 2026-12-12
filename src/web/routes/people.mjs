@@ -2,6 +2,7 @@
 // change the person's own details and how the books start. Who is in the
 // household (inviting, roles, removing) is the administrators' page, in
 // admin.mjs, and the start of a household is in welcome.mjs.
+import { localDate } from '../../cal/zone.mjs';
 import { json, page } from '../answers.mjs';
 import { routePaths } from '../pages/more.mjs';
 import { membersPage, privacyPage, profilePage, startPage } from '../pages/people.mjs';
@@ -10,6 +11,25 @@ import { membersPage, privacyPage, profilePage, startPage } from '../pages/peopl
 const by = ({ member, now }) => ({ by: member.id, now });
 
 export const routes = [
+  {
+    // What a client that is not a browser needs to know before it books: the
+    // household, its zone and today in it, who the caller is and who is in it.
+    // Fields are picked one by one, so no address and no role leave with it.
+    method: 'GET',
+    path: '/api/household',
+    handler: ctx => {
+      const { household, members } = ctx.stores;
+      const { id, name, start_month: start, open_month: open } = household.get();
+      return json(200, {
+        household: { id, name, start_month: start, open_month: open },
+        currency: 'CHF',
+        time_zone: ctx.timeZone,
+        today: localDate(ctx.now, ctx.timeZone),
+        me: ctx.member.id,
+        members: members.list().map(m => ({ id: m.id, name: m.name, short: m.short, active: m.active === 1 })),
+      });
+    },
+  },
   {
     method: 'GET',
     path: '/more/members',

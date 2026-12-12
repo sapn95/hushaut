@@ -23,7 +23,8 @@ export const NORA = 'nora@example.com';
  * `access` and `forHousehold(id)`. No household exists yet; the test makes
  * its own (see `withHome` for the usual one). `options.jwt` is the token a
  * call sends (default: one for Luca), or null for none; `auth: 'none'` starts
- * without Access, as AUTH_MODE=none does. `routes` replaces the route table,
+ * without Access, as AUTH_MODE=none does. `port` fixes the port the app listens on
+ * (default: a free one), for a client that must know its own address first. `routes` replaces the route table,
  * for a test that needs a handler of its own. `founders` are the addresses
  * that may start a household: Luca and Mara, as ALLOWED_EMAILS would say, or
  * the made-up address of AUTH_MODE=none. `signInPictures({ log })` builds the
@@ -32,7 +33,7 @@ export const NORA = 'nora@example.com';
  * service for the app, `{ publicKey, notifier }`, the same way (off without it).
  * `receiptReader({ log })` builds the receipt reader (over a fake `fetch`), off without it.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures, push, receiptReader } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, port: listenPort = 0, version = '0.0.0-test', routes, founders, signInPictures, push, receiptReader } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
   const lines = [];
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
@@ -62,7 +63,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     timeZone: 'Europe/Zurich',
     log: line => lines.push(line),
     now: () => new Date(now),
-  }, { port: 0, host: '127.0.0.1' });
+  }, { port: listenPort, host: '127.0.0.1' });
   const { port } = server.address();
 
   /**

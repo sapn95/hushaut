@@ -1,0 +1,25 @@
+{
+  "name": "hushaut-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An MCP server for hushaut: read the balance, expenses, shopping list, chores and calendar, and add a list item, an expense or an event, as the signed-in person.",
+  "type": "module",
+  "bin": {
+    "hushaut-mcp": "bin/hushaut-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MIT",
+  "author": "sapn95",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sapn95/hushaut.git",
+    "directory": "mcp"
+  }
+}
