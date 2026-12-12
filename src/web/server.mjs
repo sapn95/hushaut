@@ -457,8 +457,14 @@ export function createApp(deps) {
     if (inside && signInPictures && reads && !api) signInPictures.refresh({ stores: context.stores, member: inside.member.id, cookie: req.headers.cookie, now: context.now }).catch(() => {});
     try {
       const answer = await route.handler(context);
-      // A write that was answered may tell somebody. The notifier only queues a job and never throws, so nothing it does can change this answer.
-      if (inside && push && !reads) push.notifier.afterWrite({ method: req.method, pattern: route.pattern, answer, member: inside.member, household: inside.household });
+      // A write that was answered may tell somebody. The notifier only queues a job and is written never to throw, but the write is committed here: whatever it does, the answer stays the answer, and a failure is one fixed line.
+      if (inside && push && !reads) {
+        try {
+          push.notifier.afterWrite({ method: req.method, pattern: route.pattern, answer, member: inside.member, household: inside.household });
+        } catch {
+          log('push: after-write failed');
+        }
+      }
       // A page of a household that was shown is the one to come back to.
       // Only a page read with GET sets it: an API answer or a redirect says
       // nothing about where the person was.

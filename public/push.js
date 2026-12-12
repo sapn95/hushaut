@@ -116,13 +116,19 @@ if (kinds) {
     box.addEventListener('change', async () => {
       const wanted = box.checked;
       for (const other of answers) other.textContent = '';
-      const { status: code } = await call('PUT', '/api/push/kinds', { kinds: { [box.name]: wanted } });
-      if (code === 200) {
-        if (answer) answer.textContent = kinds.dataset.msgSaved;
-        return;
+      // One save at a time per switch: two in flight could reach the server in the other order, and an older failure would put back what a newer save changed.
+      box.disabled = true;
+      try {
+        const { status: code } = await call('PUT', '/api/push/kinds', { kinds: { [box.name]: wanted } });
+        if (code === 200) {
+          if (answer) answer.textContent = kinds.dataset.msgSaved;
+          return;
+        }
+        box.checked = !wanted;
+        if (answer) answer.textContent = kinds.dataset.msgServer;
+      } finally {
+        box.disabled = false;
       }
-      box.checked = !wanted;
-      if (answer) answer.textContent = kinds.dataset.msgServer;
     });
   }
 }
