@@ -45,7 +45,9 @@ function world({ gate = null, encode = type => blobOf(type, 3000), size = { widt
     toBlob: (done, type, quality) => {
       canvasCalls.asked.push([type, quality, canvas.width, canvas.height]);
       // With a gate the canvas answers when the test lets it: a photo that is slow to scale.
-      if (gate) void gate.then(() => done(encode(type, quality, canvas)));
+      // A function gate gives each call its own gate, by the order of the calls.
+      const wait = typeof gate === 'function' ? gate(canvasCalls.asked.length - 1) : gate;
+      if (wait) void wait.then(() => done(encode(type, quality, canvas)));
       else done(encode(type, quality, canvas));
     },
   };
@@ -62,7 +64,7 @@ function world({ gate = null, encode = type => blobOf(type, 3000), size = { widt
   const sent = [];
   const fetch = async (url, init) => {
     sent.push({ url, init });
-    const result = answer(url, init);
+    const result = await answer(url, init);
     return { status: result.status, json: async () => { if (result.data === undefined) throw new Error('no json'); return result.data; } };
   };
   const document = { body: { dataset: { base: '/h/1' } }, getElementById: id => ids[id] ?? page.document.getElementById(id) ?? null, createElement: page.document.createElement };
@@ -419,4 +421,60 @@ test('the expense page without the buttons of an owner (deleted or closed) still
   const w = detailWorld({ editable: false });
   w.ids['receipt-open'].listeners.click();
   assert.equal(w.viewer.open, true);
+});
+
+test('a save waits for every choice, also one made while it was waiting for the one before', async () => {
+  const opens = [];
+  const gates = [0, 1].map(i => new Promise(resolve => { opens[i] = resolve; }));
+  const w = world({ gate: n => gates[n], answer: () => ({ status: 200, data: { version: 4 } }) });
+  w.file.files = [{ name: 'Example_a.jpg' }];
+  const a = w.file.listeners.change();
+  await settle();
+  const saved = w.form.afterSave({ id: 9, version: 2 });
+  await settle();
+  // The person chooses another photo while the save waits for the first.
+  w.file.files = [{ name: 'Example_b.jpg' }];
+  const b = w.file.listeners.change();
+  await settle();
+  opens[0]();
+  await a;
+  await settle();
+  assert.deepEqual(w.sent, [], 'the second photo is still being scaled: nothing is sent, nothing is given up');
+  opens[1]();
+  await b;
+  assert.equal(await saved, 'ok');
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0].init.method, 'PUT');
+});
+
+test('reading: choosing another photo gives the button back, and the answer of the first photo neither fills the form nor frees the second reading', async () => {
+  const answers = [];
+  const w = world({
+    answer: () => new Promise(resolve => { answers.push(resolve); }),
+  });
+  const read = w.ids['receipt-read'];
+  await w.choose([{ name: 'Example_a.jpg' }]);
+  read.listeners.click();
+  await settle();
+  assert.equal(w.sent.length, 1);
+  assert.equal(read.attributes['aria-disabled'], 'true');
+  read.listeners.click();
+  await settle();
+  assert.equal(w.sent.length, 1, 'the same photo is not read twice at once');
+  // Another photo: the button is free for it while the first reading still runs.
+  await w.choose([{ name: 'Example_b.jpg' }]);
+  assert.equal(read.attributes['aria-disabled'], undefined);
+  read.listeners.click();
+  await settle();
+  assert.equal(w.sent.length, 2, 'the second photo can be read');
+  assert.equal(read.attributes['aria-disabled'], 'true');
+  // The first answer comes late: it fills nothing and leaves the second reading busy.
+  answers[0]({ status: 200, data: { values: { purpose: 'Example_A' } } });
+  await settle();
+  assert.equal(w.fields.purpose.value, '');
+  assert.equal(read.attributes['aria-busy'], 'true');
+  answers[1]({ status: 200, data: { values: { purpose: 'Example_B' } } });
+  await settle();
+  assert.equal(w.fields.purpose.value, 'Example_B');
+  assert.equal(read.attributes['aria-disabled'], undefined);
 });

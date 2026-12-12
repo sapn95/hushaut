@@ -38,6 +38,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
   // The factory is the test's own code and may throw: run it before any resource exists, so nothing can leak.
   const signIn = signInPictures ? signInPictures({ log: line => lines.push(line) }) : null;
+  const reader = receiptReader ? receiptReader({ log: line => lines.push(line) }) : null;
   const root = mkdtempSync(join(tmpdir(), 'hushaut-test-'));
   const db = openDatabase(root);
   const stores = createStores(db, { timeZone: 'Europe/Zurich' });
@@ -55,7 +56,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     ...(routes ? { routes } : {}),
     ...(signIn ? { signInPictures: signIn } : {}),
     ...(pushService ? { push: pushService } : {}),
-    ...(receiptReader ? { receiptReader: receiptReader({ log: line => lines.push(line) }) } : {}),
+    ...(reader ? { receiptReader: reader } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',

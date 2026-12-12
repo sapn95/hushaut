@@ -117,7 +117,10 @@ async function readLimited(response) {
  */
 export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = () => {} }) {
   let pending = 0;
-  let chain = Promise.resolve();
+  /** The jobs that wait for their turn. A job that is dropped leaves this array with its bytes at once. */
+  const waiting = [];
+  /** True while the model is being asked for one job. */
+  let busy = false;
   /** How many requests each key (a member) has running or waiting. */
   const held = new Map();
 
@@ -192,6 +195,7 @@ export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = (
     pending += 1;
     if (key !== null) held.set(key, (held.get(key) ?? 0) + 1);
     const controller = new AbortController();
+    const job = { bytes };
     let over = false;
     // Once the model has been asked, `ask` logs the missing answer itself.
     let asked = false;
@@ -201,6 +205,10 @@ export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = (
       if (over) return;
       over = true;
       controller.abort();
+      // A dropped job does not wait for the one before it: it leaves the queue and lets go of its photo now.
+      const at = waiting.indexOf(job);
+      if (at >= 0) waiting.splice(at, 1);
+      if (!asked) job.bytes = null;
       finish({ ok: false, reason });
     };
     const timer = setTimeout(() => {
@@ -211,21 +219,26 @@ export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = (
       if (!asked) log('receipt model: cancelled');
       stop('cancelled');
     };
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-    // The chain moves on when this job's own turn is over, so a job dropped while it waits still lets the one before it finish alone.
     // The clock is read as well as the flag: a timer that is due but not yet run must not let a late job through.
     const deadline = Date.now() + timeoutMs;
-    const turn = chain.then(() => {
+    job.start = () => {
       if (over || Date.now() >= deadline) {
         stop('timeout');
-        return { ok: false, reason: 'timeout' };
+        return Promise.resolve();
       }
       asked = true;
-      return ask(bytes, rules, controller.signal);
-    });
-    chain = turn.then(() => {}, () => {});
-    return Promise.race([turn, ended]).finally(() => {
+      return ask(job.bytes, rules, controller.signal).then(result => {
+        job.bytes = null;
+        finish(result);
+      });
+    };
+    if (signal?.aborted) onAbort();
+    else {
+      signal?.addEventListener('abort', onAbort, { once: true });
+      waiting.push(job);
+      void drain();
+    }
+    return ended.finally(() => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       over = true;
@@ -235,5 +248,17 @@ export function createReader({ url, model, timeoutMs, fetchImpl = fetch, log = (
     });
   }
 
-  return { read, timeoutMs };
+  /** Runs the waiting jobs one after the other. */
+  async function drain() {
+    if (busy) return;
+    busy = true;
+    try {
+      for (let job = waiting.shift(); job; job = waiting.shift()) await job.start();
+    } finally {
+      busy = false;
+    }
+  }
+
+  // `queued` is how many photos wait for their turn; a test reads it to see that a dropped job let go.
+  return { read, timeoutMs, get queued() { return waiting.length; } };
 }

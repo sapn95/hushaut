@@ -4,12 +4,16 @@
 // dropped, and about what is never written to the log.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LUCA, MARA, withHome } from './fixtures/app.mjs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LUCA, MARA, withApp, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 import { jpegOf } from './fixtures/receipt.mjs';
 import { ANSWER_MAX, PROMPT, PURPOSE_MAX, QUEUE_MAX, createReader, parseReading } from '../src/receipt/reader.mjs';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import de from '../src/i18n/de.mjs';
+import en from '../src/i18n/en.mjs';
 
 const URL_BASE = 'http://model.example.com:11434';
 const RULES = { today: '2026-12-05', earliest: '2026-12-01' };
@@ -31,6 +35,22 @@ function setup({ answer, timeoutMs = 2000, url = URL_BASE } = {}) {
   };
   const reader = createReader({ url, model: 'Example_model', timeoutMs, fetchImpl, log: line => lines.push(line) });
   return { reader, seen, lines };
+}
+/**
+ * Waits until `condition` holds, in a few turns of the event loop. It fails
+ * when `ended` (the request that should have reached the fake fetch) is
+ * settled first, or after two seconds, so that a dispatch regression is a red
+ * test and never a run that hangs.
+ */
+async function until(condition, ended = null) {
+  let over = false;
+  ended?.then(() => { over = true; }, () => { over = true; });
+  const stop = Date.now() + 2000;
+  while (!condition()) {
+    assert.equal(over, false, 'the request ended before the model was asked');
+    assert.ok(Date.now() < stop, 'the model was not asked in time');
+    await new Promise(resolve => setImmediate(resolve));
+  }
 }
 const values = async (given, rules = RULES) => {
   const { reader } = setup({ answer: () => says(given) });
@@ -211,14 +231,14 @@ test('one request at a time, a few wait, and one more is told the reader is busy
   assert.deepEqual(busy, { ok: false, reason: 'busy' });
   assert.deepEqual(lines, ['receipt model: busy']);
   for (let i = 0; i < jobs.length; i += 1) {
-    while (gates.length === 0) await new Promise(resolve => setImmediate(resolve));
+    await until(() => gates.length > 0, jobs[i]);
     gates.shift()();
     assert.equal((await jobs[i]).ok, true);
   }
   assert.equal(most, 1, 'never two at once');
   // The queue is empty again: a new one runs.
   const next = reader.read(PHOTO, RULES);
-  while (gates.length === 0) await new Promise(resolve => setImmediate(resolve));
+  await until(() => gates.length > 0, next);
   gates.shift()();
   assert.equal((await next).ok, true);
 });
@@ -379,7 +399,7 @@ test('route: a busy model is a 429 with its own text, and one member holds one p
   await withHome(async ({ call, members }) => {
     people(members);
     const first = read(call);
-    while (gates.length < 1) await new Promise(resolve => setImmediate(resolve));
+    await until(() => gates.length > 0, first);
     // The same member again (a second tab) gets no second place.
     const busy = await read(call);
     assert.deepEqual([busy.status, data(busy)], [429, { error: de['receipt.read_busy'], reason: 'busy' }]);
@@ -388,12 +408,12 @@ test('route: a busy model is a 429 with its own text, and one member holds one p
     await new Promise(resolve => setImmediate(resolve));
     gates.shift()();
     assert.equal((await first).status, 200);
-    while (gates.length === 0) await new Promise(resolve => setImmediate(resolve));
+    await until(() => gates.length > 0, other);
     gates.shift()();
     assert.equal((await other).status, 200);
     // The place is free again.
     const again = read(call);
-    while (gates.length === 0) await new Promise(resolve => setImmediate(resolve));
+    await until(() => gates.length > 0, again);
     gates.shift()();
     assert.equal((await again).status, 200);
   }, { receiptReader: ({ log }) => createReader({ url: URL_BASE, model: 'Example_model', timeoutMs: 10_000, log, fetchImpl: async () => { await new Promise(resolve => gates.push(resolve)); return says({ amount: '1' }); } }) });
@@ -434,4 +454,54 @@ test('a client that goes away drops its job, and one member holds one place', as
   late.abort();
   assert.equal((await reader.read(PHOTO, RULES, { key: 8, signal: late.signal })).reason, 'cancelled');
   assert.equal(gates.length, 0, 'only the first photo reached the model');
+});
+
+test('a job that is dropped while it waits leaves the queue with its photo, so cancelling again and again piles nothing up', async () => {
+  const gates = [];
+  const asked = [];
+  const { reader } = setup({ timeoutMs: 10_000, answer: async (target, init) => { asked.push(init.body); await new Promise(resolve => gates.push(resolve)); return says({ amount: '1' }); } });
+  const running = reader.read(PHOTO, RULES, { key: 1 });
+  await until(() => gates.length > 0, running);
+  for (let i = 0; i < 20; i += 1) {
+    const gone = new AbortController();
+    const waiting = reader.read(Buffer.from(PHOTO), RULES, { key: 100 + i, signal: gone.signal });
+    assert.equal(reader.queued, 1, 'it waits behind the running one');
+    gone.abort();
+    assert.equal((await waiting).reason, 'cancelled');
+    assert.equal(reader.queued, 0, 'the dropped job no longer holds its place or its photo');
+  }
+  // A timeout drops a waiting job the same way.
+  const slow = createReader({ url: URL_BASE, model: 'Example_model', timeoutMs: 30, log: () => {}, fetchImpl: () => new Promise(() => {}) });
+  const first = slow.read(PHOTO, RULES);
+  const second = slow.read(PHOTO, RULES);
+  assert.equal(slow.queued, 1);
+  assert.equal((await second).reason, 'timeout');
+  assert.equal(slow.queued, 0);
+  await first;
+  gates.shift()();
+  assert.equal((await running).ok, true);
+  assert.equal(asked.length, 1, 'no dropped photo was ever sent');
+});
+
+test('the foreign-currency notice says that no amount was taken, not that the field is empty, because a typed amount is kept', () => {
+  for (const [text, empty] of [[de['receipt.read_currency'], /leer/i], [en['receipt.read_currency'], /empty/i]]) {
+    assert.match(text, /\{currency\}/);
+    assert.doesNotMatch(text, empty);
+  }
+  assert.match(de['receipt.read_currency'], /kein Betrag übernommen/);
+  assert.match(en['receipt.read_currency'], /No amount was taken/);
+});
+
+test('a receipt reader factory that throws leaves no temporary directory behind', async () => {
+  const before = process.env.TMPDIR;
+  const own = mkdtempSync(join(tmpdir(), 'hushaut-own-'));
+  process.env.TMPDIR = own;
+  try {
+    await assert.rejects(withApp(async () => {}, { receiptReader: () => { throw new Error('no reader'); } }), /no reader/);
+    assert.deepEqual(readdirSync(own), [], 'nothing was allocated before the factory ran');
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    rmSync(own, { recursive: true, force: true });
+  }
 });

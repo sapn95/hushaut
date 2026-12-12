@@ -419,9 +419,9 @@ test('pages: the form carries the photo card, and an edit shows the saved photo 
 test('pages: the repeating form has no receipt card, and no script of it', () => withHome(async ({ call, members }) => {
   people(members);
   const form = await call('/repeating/new');
-  if (form.status === 200) {
-    assert.doesNotMatch(form.body, /receipt-box|receipt\.js/);
-  }
+  assert.equal(form.status, 200, 'the form is there, so the check below looks at real markup');
+  assert.match(form.body, /<form/);
+  assert.doesNotMatch(form.body, /receipt-box|receipt\.js/);
 }));
 
 test('a stranger\'s photo is never an image the server made up: only the three raster kinds are stored and served', () => withHome(async ({ call, members }) => {
@@ -464,6 +464,36 @@ test('checkReceipt cuts metadata out of a JPEG, a PNG and a WebP, whatever clien
   assert.equal(cleaned.bytes[20] & 0x0c, 0, 'the flags no longer announce EXIF or XMP');
   assert.equal(cleaned.bytes.readUInt32LE(4), cleaned.bytes.length - 8, 'the RIFF size is right again');
   assert.deepEqual(cleaned.bytes, webp);
+});
+
+/** A JPEG segment: the marker, the length field and the body. */
+const segment = (marker, body) => Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
+
+test('checkReceipt cuts metadata that sits between the scans of a multi-scan JPEG, and keeps the stuffed bytes and restart markers of the data', () => {
+  const first = jpegOf(800, 600, 64);
+  const head = first.subarray(0, first.length - 2);
+  const scan = Buffer.concat([Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]), Buffer.from([0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33, 0x44, 0xff])]);
+  const end = Buffer.from([0xff, 0xd9]);
+  const dirty = Buffer.concat([head, segment(0xfe, SECRET), segment(0xe1, SECRET), segment(0xed, SECRET), scan, segment(0xfe, SECRET), end]);
+  const cleaned = checkReceipt(dirty);
+  assert.equal(cleaned.bytes.includes(SECRET), false, 'no comment or APPn survives between or after the scans');
+  assert.deepEqual(cleaned.bytes, Buffer.concat([head, scan, end]), 'the data of both scans is untouched');
+  assert.deepEqual([cleaned.width, cleaned.height], [800, 600]);
+  assert.equal(cleaned.etag, digestOf(cleaned.bytes));
+  // Cut anywhere, the answer is a refusal or a clean file, never another error and never a hang.
+  for (let n = 0; n < dirty.length; n += 1) {
+    const cut = dirty.subarray(0, n);
+    try {
+      assert.ok(checkReceipt(cut).bytes.subarray(-2).equals(end), `a prefix of ${n} bytes that passes ends with the end marker`);
+    } catch (e) {
+      assert.ok(e instanceof ValidationError, `a prefix of ${n} bytes is refused, got ${e}`);
+    }
+  }
+  // A scan with no data before the next marker, a second scan cut off, and bytes after the end marker are refused.
+  refused(() => checkReceipt(Buffer.concat([head, scan.subarray(0, 10), segment(0xfe, SECRET), end])), ValidationError, 'error.receipt.unreadable');
+  refused(() => checkReceipt(Buffer.concat([head, scan.subarray(0, 14)])), ValidationError, 'error.receipt.unreadable');
+  refused(() => checkReceipt(Buffer.concat([head, scan, end, segment(0xfe, SECRET)])), ValidationError, 'error.receipt.unreadable');
+  refused(() => checkReceipt(Buffer.concat([head, scan, Buffer.from([0xff])])), ValidationError, 'error.receipt.unreadable');
 });
 
 test('the store keeps and serves the picture without its metadata', () => withLedger(({ stores, ctx, expense }) => {
@@ -509,7 +539,10 @@ test('the form card says what a removal does where the person looks: the hint si
   await put(call, made.id, jpegOf(640, 480), made.version);
   const edit = await call(`/expenses/${made.id}/edit`);
   const current = edit.body.slice(edit.body.indexOf('id="receipt-current"'));
-  assert.ok(current.indexOf('id="receipt-pending-remove"') < current.indexOf('id="receipt-remove-saved"'), 'the hint is under the photo, before the buttons');
+  const hint = current.indexOf('id="receipt-pending-remove"');
+  const button = current.indexOf('id="receipt-remove-saved"');
+  assert.ok(hint >= 0 && button >= 0, 'both the hint and the button are there');
+  assert.ok(hint < button, 'the hint is under the photo, before the buttons');
   // "Remove" is for the saved receipt only; the chosen file is discarded.
   assert.match(edit.body, />Beleg entfernen</);
   assert.match(edit.body, />Auswahl verwerfen</);

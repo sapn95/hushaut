@@ -71,33 +71,70 @@ export function imageSize(bytes, type) {
 /** JPEG segments that carry metadata and no pixel: APP1 (EXIF, XMP), APP13 (IPTC) and comments. */
 const JPEG_DROP = new Set([0xe1, 0xed, 0xfe]);
 
-/** The JPEG without its metadata segments, or null when it has no frame, no scan or no end marker. */
+/**
+ * Where the entropy-coded data of a scan ends: the offset of the first marker
+ * after `from`, or -1 when the file ends first. Inside the data `ff 00` is a
+ * stuffed byte, `ff d0` to `ff d7` a restart marker and `ff ff` a fill byte;
+ * only any other `ff xx` is a real marker.
+ */
+function scanEnd(bytes, from) {
+  let at = from;
+  while (at + 1 < bytes.length) {
+    if (bytes[at] !== 0xff) {
+      at += 1;
+    } else if (bytes[at + 1] === 0x00 || (bytes[at + 1] >= 0xd0 && bytes[at + 1] <= 0xd7)) {
+      at += 2;
+    } else if (bytes[at + 1] === 0xff) {
+      at += 1;
+    } else {
+      return at;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The JPEG without its metadata segments, or null when it has no frame, no scan
+ * with data or no end marker as its last two bytes. The walk goes on after each
+ * scan, because a progressive file has several and may carry a comment or an
+ * APPn segment between them.
+ */
 function cleanJpeg(bytes) {
   const kept = [bytes.subarray(0, 2)];
   let at = 2;
   let framed = false;
-  while (at + 4 <= bytes.length) {
+  let scanned = false;
+  while (at + 2 <= bytes.length) {
     if (bytes[at] !== 0xff) return null;
     const marker = bytes[at + 1];
     if (marker === 0xff) {
       at += 1;
       continue;
     }
+    if (marker === 0xd9) {
+      // The end must be the end of the file, after at least one scan.
+      if (!scanned || at + 2 !== bytes.length) return null;
+      kept.push(bytes.subarray(at));
+      return Buffer.concat(kept);
+    }
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
       kept.push(bytes.subarray(at, at + 2));
       at += 2;
       continue;
     }
-    if (marker === 0xd9) return null;
+    if (at + 4 > bytes.length) return null;
     const length = bytes.readUInt16BE(at + 2);
     if (length < 2 || at + 2 + length > bytes.length) return null;
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) framed = true;
     if (marker === 0xda) {
-      // The scan: its header, then entropy-coded data up to the end marker, which must be there and follow at least one byte of data.
-      const rest = bytes.subarray(at);
-      if (!framed || rest.length < length + 2 + 3 || rest[rest.length - 2] !== 0xff || rest[rest.length - 1] !== 0xd9) return null;
-      kept.push(rest);
-      return Buffer.concat(kept);
+      // A scan: its header, then entropy-coded data of at least one byte up to the next marker.
+      const dataFrom = at + 2 + length;
+      const end = scanEnd(bytes, dataFrom);
+      if (!framed || end < 0 || end === dataFrom) return null;
+      kept.push(bytes.subarray(at, end));
+      scanned = true;
+      at = end;
+      continue;
     }
     if (!JPEG_DROP.has(marker)) kept.push(bytes.subarray(at, at + 2 + length));
     at += 2 + length;
