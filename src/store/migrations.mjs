@@ -1069,4 +1069,47 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'a booking keeps its entry and its part'); END;
     `,
   },
+  {
+    version: 15,
+    // The payee account for the QR bill (0.18.0, docs/adr/0016-payee-account-for-the-qr-bill.md).
+    //
+    // `member_account` holds one account per member: the IBAN of a CH or LI
+    // bank and the holder with a structured address. It is stored in the
+    // clear, because the bill has to be written from it, and so the dump holds
+    // it. The CHECKs repeat the limits of the Swiss payload (the store checks
+    // the characters). A QR-IBAN is refused by the store, not here: SQL would
+    // have to repeat the institution range.
+    //
+    // `member.account_version` counts the writes of a member's account and
+    // survives its removal, so that a page that was open before a removal
+    // cannot overwrite an account entered after it with a version that matches
+    // by accident. The column is the version a form quotes (0 for none yet).
+    sql: `
+      ALTER TABLE member ADD COLUMN account_version INTEGER NOT NULL DEFAULT 0 CHECK (account_version >= 0);
+
+      CREATE TABLE member_account (
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        member_id INTEGER NOT NULL REFERENCES member(id),
+        iban TEXT NOT NULL CHECK (length(iban) = 21 AND substr(iban, 1, 2) IN ('CH', 'LI')),
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 70),
+        street TEXT NOT NULL CHECK (length(street) BETWEEN 1 AND 70),
+        house_number TEXT NOT NULL CHECK (length(house_number) <= 16),
+        postal_code TEXT NOT NULL CHECK (length(postal_code) BETWEEN 1 AND 16),
+        town TEXT NOT NULL CHECK (length(town) BETWEEN 1 AND 35),
+        country TEXT NOT NULL CHECK (country IN ('CH', 'LI')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (household_id, member_id)
+      ) STRICT;
+      -- A member has one account, whichever household the row claims.
+      CREATE UNIQUE INDEX member_account_member ON member_account(member_id);
+
+      CREATE TRIGGER member_account_household_insert BEFORE INSERT ON member_account
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'account is for a member of another household'); END;
+      CREATE TRIGGER member_account_household_update BEFORE UPDATE OF household_id, member_id ON member_account
+      WHEN NEW.household_id IS NOT OLD.household_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM member WHERE id = NEW.member_id)
+      BEGIN SELECT RAISE(ABORT, 'account is for a member of another household'); END;
+    `,
+  },
 ];

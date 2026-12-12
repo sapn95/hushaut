@@ -49,7 +49,7 @@ export default [
     // import from node:. The globals of the blocks above are switched off here
     // and not left to no-undef alone, because the block for public/ scripts
     // hands out the DOM names. Intl and the language's own objects stay.
-    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js', 'public/lib/repeat.js', 'public/lib/subscribe.js', 'public/lib/qrbill.js', 'public/lib/list.js', 'public/lib/offline-queue.js'],
+    files: ['public/lib/money.js', 'public/lib/split.js', 'public/lib/period.js', 'public/lib/repeat.js', 'public/lib/subscribe.js', 'public/lib/qrbill.js', 'public/lib/qrcode.js', 'public/lib/list.js', 'public/lib/offline-queue.js'],
     languageOptions: {
       globals: Object.fromEntries([
         'process', 'console', 'Buffer', 'fetch', 'URL', 'URLSearchParams', 'Response', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'structuredClone',

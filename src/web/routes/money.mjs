@@ -1,7 +1,7 @@
 // The money routes: the statement page, the settlement API, the export page
 // and the three downloads.
 //
-// - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved", with `?closed=YYYY-MM` it adds that the payment moved to the open month)
+// - GET  /settle                          the statement and the settlements (`?undo=<id>` offers an undo, `?saved=1` says "Saved", with `?closed=YYYY-MM` it adds that the payment moved to the open month, `?pay=<member>&amount=<Rappen>` opens the dialog for a payment, as the QR bill page links to it)
 // - GET  /api/balance                     who owes whom in the open month: the balances and the payments that settle them
 // - POST /api/settlements                 record one (201, or 200 for a repeat of the same client id)
 // - PUT  /api/settlements/:id             change one
@@ -44,6 +44,14 @@ function closedMonth(query, stores) {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month < stores.household.get().open_month ? month : null;
 }
 
+/** The payment `?pay=<member>&amount=<Rappen>` asks the dialog to open with, or null for anything else. The dialog still checks everything when it is saved. */
+function payTarget(query, stores, viewer) {
+  const to = /^[1-9][0-9]{0,14}$/.test(query.get('pay') ?? '') ? Number(query.get('pay')) : null;
+  const amount = /^[1-9][0-9]{0,8}$/.test(query.get('amount') ?? '') ? Number(query.get('amount')) : null;
+  if (to === null || amount === null || amount > 10_000_000 || to === viewer) return null;
+  return stores.members.list().some(m => m.id === to && m.active === 1) ? { to, amount } : null;
+}
+
 export const routes = [
   {
     // The two numbers the statement page leads with, as JSON (whole Rappen, positive = the others owe that member).
@@ -55,7 +63,7 @@ export const routes = [
       transfers: stores.ledger.transfers().map(t => ({ from: t.from, to: t.to, amount: t.amount })),
     }),
   },
-  { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1', closed: closedMonth(ctx.query, ctx.stores) })) },
+  { method: 'GET', path: '/settle', handler: ctx => page(settlePage({ ...ctx, undo: undoTarget(ctx.stores, ctx.query), saved: ctx.query.get('saved') === '1', closed: closedMonth(ctx.query, ctx.stores), pay: payTarget(ctx.query, ctx.stores, ctx.member.id) })) },
   {
     method: 'POST',
     path: '/api/settlements',

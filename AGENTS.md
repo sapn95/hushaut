@@ -299,6 +299,27 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the reader exists, and `receipt.js` writes the values with `.value`, never
   markup. A new text key for a reading failure is written out in the route's table
   (the i18n test finds keys by their literal text).
+- A member's payee account is a row of `member_account` (migration 15, cross
+  household triggers) behind `forHousehold(id).accounts` in
+  `src/store/accounts.mjs`. Only the owner writes it, taken from the sign-in and
+  never from the body. It is read in two places: the owner's page
+  `/more/account` and the bill page `/settle/qr`, through `accounts.open` and
+  `accounts.bill`, which refuse every other case with the same
+  `NotFoundError`: no account, nothing owed now (`ledger.transfers()`), a member
+  who is not active, the same person. Do not add a second read. It is in no
+  list, JSON read, export, feed, log line, MCP tool or history text (only
+  `account_set`, `account_change`, `account_remove`), and the dump holds it in
+  the clear. Writes quote `member.account_version`, which survives a removal.
+  `checkAccount` and `buildQrBill` in `public/lib/qrbill.js` are the one check
+  and the one payload. A QR-IBAN (30000 to 31999) is refused, and a curly
+  apostrophe or an en or em dash is read as the plain sign (the one change
+  `swissText` makes). One bill is for `MAX_AMOUNT` at most, so that the payment
+  can be recorded as one settlement. The bill page says when its amount was
+  worked out, shows each detail in a row of its own with a copy button
+  (`public/qrbill.js`), and is limited by `src/web/limit.mjs` and never cached.
+  The account page asks before it removes (a dialog, away from Save). `public/lib/qrcode.js` is
+  the encoder (shared, no Node or DOM names); the test decoder in
+  `test/fixtures/qr-decoder.mjs` must stay independent of it.
 - Web Push is on only with all of `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Sends go only to the hosts in `src/push/endpoint.mjs`, never follow redirects, and log fixed lines. Never log or export an endpoint, key or payload. A new push host or kind needs an ADR change (0012) and a README line.
 - A member's sign-in picture is the option `SIGNIN_PICTURE=1`, off by default
   (`src/web/signin-picture.mjs`). It has its own table and flag
@@ -558,6 +579,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
 | `mcp/` | The MCP server: `bin/hushaut-mcp.mjs` (the command), `src/` (`config`, `token`, `client`, `schema`, `money`, `results`, `tools`, `protocol`), `test/`, `README.md` |
 | `src/web/pages/split-default.mjs`, `routes/split-default.mjs`, `public/split-default.js`, `public/repeating-wait.js` | The standard split page and call; the "enter the amount" form of a waiting fixed cost |
+| `src/store/accounts.mjs`, `src/web/routes/account.mjs`, `routes/qrbill.mjs`, `limit.mjs`, `pages/account.mjs`, `pages/qrbill.mjs`, `public/account.js`, `public/qrbill.js`, `public/lib/qrcode.js` | The payee account and the QR bill: store and access rule, the account page, the bill page, the rate limit, the QR encoder |
 | `docs/adr/` | Decision records |
 
 ## Traps that happened
@@ -682,6 +704,6 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   page and the feed draw them from `waste`.
 - The household notes can hold a password. Never log the body, never put it in
   the feed, and the history row keeps the length only. The JSON export has it.
-- Migration 14 is the newest (0.17.0: the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
+- Migration 15 is the newest (0.18.0: the payee account; 14 is the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.

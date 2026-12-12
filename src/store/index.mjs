@@ -12,6 +12,7 @@ import { NotFoundError } from './errors.mjs';
 import { createExpenses } from './expenses.mjs';
 import { createBudgets } from './budgets.mjs';
 import { createChores } from './chores.mjs';
+import { createAccounts } from './accounts.mjs';
 import { createClose } from './close.mjs';
 import { createEvents } from './events.mjs';
 import { createExporter } from './export.mjs';
@@ -61,6 +62,7 @@ export function createStores(db, { timeZone = DEFAULT_TIME_ZONE, randomBytes } =
       id,
       members: createMembers(db, { householdId: id, timeZone }),
       pictures: createPictures(db, { householdId: id }),
+      accounts: createAccounts(db, { householdId: id, timeZone, ledger }),
       household,
       expenses: createExpenses(db, { householdId: id, timeZone }),
       receipts: createReceipts(db, { householdId: id }),

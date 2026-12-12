@@ -5,6 +5,7 @@ import { LUCA, MARA, withHome } from './fixtures/app.mjs';
 import { token } from './fixtures/access.mjs';
 import { asReceipt, jpegOf } from './fixtures/receipt.mjs';
 import { asBody, png } from './fixtures/picture.mjs';
+import { makeIban } from './fixtures/iban.mjs';
 
 // A link to a page that does not exist is the failure this file is for. A
 // member with data starts at `/` and follows everything a page points at: the
@@ -294,6 +295,8 @@ test('a page of the app is reached from `/` by links alone', async () => {
     await send('POST', '/api/expenses', { client_id: 'links-reach-0000001', amount: 4580, purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] } });
     await send('POST', '/api/repeating', { client_id: 'links-reach-repeat-01', kind: 'settlement', amount: 65000, from_member: 2, to_member: 1, way: 'bank', first_day: '2026-12-02' });
     await send('PUT', '/api/picture', asBody(png()));
+    // Luca owes Mara after her settlement, and she has an account: the settle page then links to the bill.
+    await call('/api/account', { method: 'PUT', jwt: token({ email: MARA }), body: { version: 0, iban: makeIban('CH', '00762', '2'), name: 'Mara Example', street: 'Example_Street', number: '1', postal_code: '3000', town: 'Example_Town', country: 'CH' } });
     await send('PUT', '/api/expenses/1/receipt', asReceipt(jpegOf(), 1));
     await send('POST', '/api/events', { client_id: 'links-reach-event-01', title: 'Example_Bins', start_day: '2026-12-03', end_day: '2026-12-03' });
 

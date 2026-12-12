@@ -394,3 +394,11 @@ test('the notification switches are grouped by a rule, and the answer to a tap h
   assert.match(CSS, /\.push-kinds \.check \{ flex-wrap: wrap; \}/, 'a long error wraps inside the row instead of widening the page');
   assert.match(CSS, /\.push-saved \{[^}]*margin-left: auto;[^}]*color: var\(--ink\)/, 'the answer is in the ink colour, which the contrast test covers');
 });
+
+test('a detail of the QR bill has its label above its value, the value wraps inside the card whatever its length, and the copy button stays at the end', () => {
+  assert.match(rule('.bill-row'), /display: grid;/);
+  assert.match(rule('.bill-row'), /grid-template-columns: minmax\(0, 1fr\) auto;/);
+  assert.match(rule('.bill-value'), /overflow-wrap: anywhere;/);
+  assert.match(rule('.bill-label'), /overflow-wrap: anywhere;/);
+  assert.match(rule('.bill-row > .btn'), /grid-column: 2; grid-row: 1 \/ span 2;/);
+});

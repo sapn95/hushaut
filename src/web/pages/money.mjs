@@ -130,7 +130,7 @@ ${result}`,
 }
 
 /** One open transfer: who pays whom, the amount, and what to do about it. Recording it is the one button under the list. */
-function transferRow({ language, viewer, members, transfer }) {
+function transferRow({ language, viewer, members, transfer, qr = false, base = '' }) {
   const name = plainName(members, language);
   const pays = transfer.from === viewer.id;
   const gets = transfer.to === viewer.id;
@@ -145,6 +145,7 @@ function transferRow({ language, viewer, members, transfer }) {
 ${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
 <div class="btn-row">
 ${button({ label: t(language, 'settle.copy'), kind: 'secondary', extra: { 'data-copy': true, 'data-amount': transfer.amount } })}
+${qr ? button({ label: t(language, 'account.pay_by_bill'), kind: 'secondary', href: `${base}/settle/qr?to=${transfer.to}` }) : ''}
 </div>
 </li>`;
 }
@@ -199,10 +200,10 @@ ${button({ label: text('settle.save'), type: 'submit' })}
  * is loaded again with it and offers "Deleted. Undo" for that settlement, if
  * it is deleted, and `saved=1`: after a save the page says so. Reading
  * either changes nothing. `closed` is a month (`YYYY-MM`) before the open one, from `?closed=`: the
- * payment entered for it was dated on the first open day, and the page says so. With fewer than two active members there is nobody
+ * payment entered for it was dated on the first open day, and the page says so. `pay` is `{ to, amount }` from `?pay=&amount=`, which the bill page links to: the dialog opens with a payment of the viewer to that member, paid by bank. With fewer than two active members there is nobody
  * to settle with, so the page says that and offers no settlement.
  */
-export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false, closed = null, base = '' }) {
+export function settlePage({ member, language, version, timeZone, now, nav, stores, undo, saved = false, closed = null, pay = null, base = '' }) {
   const text = key => t(language, key);
   if (stores.members.list().filter(m => m.active === 1).length < 2) {
     return appPage({
@@ -220,6 +221,8 @@ export function settlePage({ member, language, version, timeZone, now, nav, stor
   const data = statementData(stores);
   const { members } = data;
   const transfers = stores.ledger.transfers();
+  // Whom the viewer can pay by QR bill: ids only, the account itself is read on the bill page.
+  const billable = new Set(stores.accounts.payableBy(member.id));
   const today = localDate(now, timeZone);
   // Who can be picked in the dialog: the active people, and anybody a recorded settlement names (a person who moved out).
   const named = new Set(data.settlements.flatMap(s => [s.from_member, s.to_member]));
@@ -236,7 +239,7 @@ ${button({ label: text('settle.record'), id: 'settle-open', block: true, extra: 
   const how = card({
     title: text('settle.how_title'),
     body: `${transfers.length
-      ? `<ul class="transfers">\n${transfers.map(transfer => transferRow({ language, viewer: member, members, transfer })).join('\n')}\n</ul>\n<p class="sr-only" id="copy-status" role="status"></p>`
+      ? `<ul class="transfers">\n${transfers.map(transfer => transferRow({ language, viewer: member, members, transfer, qr: transfer.from === member.id && billable.has(transfer.to), base })).join('\n')}\n</ul>\n<p class="sr-only" id="copy-status" role="status"></p>`
       : `<p>${esc(text('settle.nothing_open'))}</p>`}
 ${record}`,
   });
@@ -268,7 +271,7 @@ ${live.length
     : empty({ title: text('settle.list_empty_title'), text: text('settle.list_empty') })}
 </section>`;
   const moved = saved && closed ? `${banner({ kind: 'info', text: t(language, 'settle.moved', { month: formatDate(dayDate(`${closed}-15`), language, timeZone, 'month'), day: formatDate(dayDate(`${data.open}-01`), language, timeZone, 'row') }) })}\n` : '';
-  const body = `${saved ? `${banner({ kind: 'info', text: text('settle.saved') })}\n` : ''}${moved}<div class="page-grid" id="settle-root"${attrs({ 'data-msg-copied': text('settle.copied'), 'data-msg-copy-failed': text('settle.copy_failed') })}>
+  const body = `${saved ? `${banner({ kind: 'info', text: text('settle.saved') })}\n` : ''}${moved}<div class="page-grid" id="settle-root"${attrs({ 'data-msg-copied': text('settle.copied'), 'data-msg-copy-failed': text('settle.copy_failed'), ...(pay ? { 'data-open-from': member.id, 'data-open-to': pay.to, 'data-open-amount': pay.amount } : {}) })}>
 <div class="col">
 ${statementReceipt({ language, viewer: member, timeZone, data })}
 </div>

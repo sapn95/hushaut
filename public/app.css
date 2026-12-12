@@ -1079,6 +1079,18 @@ a.row-link:hover { background: var(--card); color: inherit; }
 .history-meta { font-size: 0.75rem; color: var(--muted); }
 .history-lines { display: flex; flex-direction: column; gap: 2px; font-size: 0.875rem; line-height: 1.35; overflow-wrap: anywhere; }
 /* The month close: what closing does, as a short list with room before the button. */
+.input-mono { font-family: var(--mono); letter-spacing: 0.04em; }
+/* The QR code is always dark on white, in the dark theme too: a bank app reads dark modules on a light ground. The svg draws its own white quiet zone. */
+.qr-box { display: flex; justify-content: center; padding: 4px 0 12px; }
+.qr-svg { display: block; width: min(100%, 22rem); height: auto; aspect-ratio: 1; border-radius: 4px; }
+.bill-amount { display: flex; flex-direction: column; gap: 12px; }
+/* The payee details of a bill: the label above its value, the value wrapping inside the card whatever its length, and the copy button at the end of the row. */
+.bill-rows { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.bill-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px dotted var(--dash); }
+.bill-row:last-child { border-bottom: 0; }
+.bill-label { grid-column: 1; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.bill-value { grid-column: 1; font-size: 0.875rem; overflow-wrap: anywhere; }
+.bill-row > .btn { grid-column: 2; grid-row: 1 / span 2; }
 .plain-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding-left: 1.25rem; list-style: disc; }
 
 /* The chevron of a row sits on the middle of the two lines, not on their top edge. */

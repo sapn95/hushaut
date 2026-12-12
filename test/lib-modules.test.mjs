@@ -9,7 +9,7 @@ const ROOT = join(import.meta.dirname, '..');
 // The two modules that run in the browser and on the server. The other files
 // in public/lib (the API client, the form helper) use the DOM and are not
 // bound by these rules.
-const SHARED = ['public/lib/money.js', 'public/lib/period.js', 'public/lib/repeat.js', 'public/lib/split.js', 'public/lib/subscribe.js', 'public/lib/qrbill.js', 'public/lib/list.js', 'public/lib/offline-queue.js'];
+const SHARED = ['public/lib/money.js', 'public/lib/period.js', 'public/lib/repeat.js', 'public/lib/split.js', 'public/lib/subscribe.js', 'public/lib/qrbill.js', 'public/lib/qrcode.js', 'public/lib/list.js', 'public/lib/offline-queue.js'];
 const read = file => readFileSync(join(ROOT, file), 'utf8');
 
 test('the shared modules import nothing from node: and name no DOM object or Node global', () => {
