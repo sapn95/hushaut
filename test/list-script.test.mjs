@@ -30,15 +30,21 @@ const control = act => {
 };
 
 /** One row as the server (or the template) writes it: its data, the three controls and the two texts. */
-function rowOf({ id, text, note = '', version = 1, done = false }) {
+function rowOf({ id, text, note = '', version = 1, done = false, dataset = {} }) {
   const tick = control('toggle');
   const pencil = control('edit');
   const bin = control('remove');
   const label = element({ textContent: text });
   const noteSpan = element({ textContent: note, hidden: !note });
   const tag = element({ hidden: true });
-  const row = element({ dataset: { id: String(id), version: String(version), text, note, done: done ? '1' : '0' }, tick, pencil, bin, label, noteSpan, tag });
-  const parts = { '[data-act="toggle"]': tick, '[data-act="edit"]': pencil, '[data-act="remove"]': bin, '.shop-text': label, '.shop-note': noteSpan, '.shop-pending': tag };
+  // The quiet second line and the symbol: who and when, the badge, the words for a screen reader, and the `<use>` of the sprite.
+  const meta = element({ hidden: true });
+  const badge = element({ hidden: true });
+  const by = element();
+  const who = element();
+  const use = element();
+  const row = element({ dataset: { id: String(id), version: String(version), text, note, done: done ? '1' : '0', ...dataset }, tick, pencil, bin, label, noteSpan, tag, meta, badge, by, who, use });
+  const parts = { '[data-act="toggle"]': tick, '[data-act="edit"]': pencil, '[data-act="remove"]': bin, '.shop-text': label, '.shop-note': noteSpan, '.shop-pending': tag, '.shop-meta': meta, '.shop-badge': badge, '.shop-by': by, '.shop-who': who, '.shop-use': use };
   row.querySelector = selector => parts[selector] ?? null;
   row.cloneNode = () => rowOf({ id: 0, text: '', version: 1 });
   return row;
@@ -63,7 +69,7 @@ function network(answer) {
 }
 
 /** The list page with `rows` open and `doneRows` in the cart, the script loaded. */
-function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, data: { version: 2 } }), undo = false, base = '/h/1', offline = null } = {}) {
+function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, data: { version: 2 } }), undo = false, base = '/h/1', offline = null, elementsExtra = {} } = {}) {
   const lists = [];
   const openList = listOf('open', lists);
   const doneList = listOf('done', lists);
@@ -89,7 +95,7 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
   const windowEvents = {};
   const workerEvents = {};
   const navigator = offline ? { onLine: offline.onLine ?? true, serviceWorker: { addEventListener: (type, fn) => { workerEvents[type] = fn; }, ready: Promise.resolve({ sync: { register: async tag => { registered.push(tag); } } }) } } : undefined;
-  const root = element({ dataset: { ...(offline ? { member: String(offline.member ?? 7), msgOffline: 'Offline.', msgOnlineOnly: 'Needs a connection.', msgUnavailable: 'Cannot keep changes.', msgWaitingOne: 'One change waits.', msgWaiting: '{count} changes wait.', msgSending: 'Sending.', msgSent: 'All sent.', msgDenied: 'Signed out.', msgDropped: 'Not sent: {names}.', msgFull: 'Too many.', msgInvalid: 'Write 1 to 80 characters.' } : {}), msgEdit: 'Edit {name}', msgRemove: 'Delete {name}', msgAdded: '{name} added', msgSaved: '{name} saved', msgCart: '{name} in the cart', msgOpen: '{name} to buy' } });
+  const root = element({ dataset: { zone: 'Europe/Zurich', language: 'en', people: JSON.stringify([{ id: 7, name: 'Luca', short: 'LU', hue: 'blue' }, { id: 8, name: 'Mara', short: 'MA', hue: 'green' }]), msgToday: 'today', msgYesterday: 'yesterday', msgMeta: '{name}, {when}', msgByAdded: 'Added by ', msgByDone: 'Checked by ', ...(offline ? { member: String(offline.member ?? 7), msgOffline: 'Offline.', msgOnlineOnly: 'Needs a connection.', msgUnavailable: 'Cannot keep changes.', msgWaitingOne: 'One change waits.', msgWaiting: '{count} changes wait.', msgSending: 'Sending.', msgSent: 'All sent.', msgDenied: 'Signed out.', msgDropped: 'Not sent: {names}.', msgFull: 'Too many.', msgInvalid: 'Write 1 to 80 characters.' } : {}), msgEdit: 'Edit {name}', msgRemove: 'Delete {name}', msgAdded: '{name} added', msgSaved: '{name} saved', msgCart: '{name} in the cart', msgOpen: '{name} to buy' } });
   const status = element();
   const rowTemplate = { content: { firstElementChild: rowOf({ id: 0, text: '' }) } };
   const noteMore = element({ open: true });
@@ -105,11 +111,13 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
     'list-done-wrap': doneWrap, 'list-expense': expenseLink, 'list-edit-cancel': cancel, 'list-clear': clear,
     ...(offline ? { 'list-sync': syncLine, 'list-sync-text': syncText, 'list-dropped': droppedLine } : {}),
     ...(undo ? { 'undo-box': undoBox.form, undo: undoButton } : {}),
+    ...elementsExtra,
   };
   const byId = id => elements[id] ?? add.slots[id] ?? null;
   const net = network(answer);
   const location = { assigned: [], assign(url) { this.assigned.push(url); } };
-  const globals = { document: { body: { dataset: { base } }, getElementById: byId, createElement: add.document.createElement, activeElement: null }, fetch: net.fetch, location };
+  const documentEvents = {};
+  const globals = { document: { body: { dataset: { base } }, getElementById: byId, createElement: add.document.createElement, activeElement: null, visibilityState: 'visible', addEventListener: (type, fn) => { documentEvents[type] = fn; } }, fetch: net.fetch, location };
   if (offline) {
     Object.assign(globals, {
       navigator,
@@ -120,12 +128,12 @@ function listPage({ rows = [], doneRows = [], answer = () => ({ status: 200, dat
       clearTimeout: () => {},
     });
   }
-  run(['lib/api.js', 'lib/form.js', 'lib/list.js', 'lib/offline-queue.js', 'lib/queue-store.js', 'list.js'], globals);
+  run(['lib/api.js', 'lib/form.js', 'lib/list.js', 'lib/list-meta.js', 'lib/list-symbols.js', 'lib/offline-queue.js', 'lib/queue-store.js', 'list.js'], globals);
   const tap = async (row, act = 'toggle') => {
     root.listeners.click(click(row, act));
     await settle();
   };
-  return { document: globals.document, syncLine, syncText, droppedLine, timers, registered, windowEvents, workerEvents, navigator, root, status, noteMore, rowTemplate, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
+  return { document: globals.document, documentEvents, syncLine, syncText, droppedLine, timers, registered, windowEvents, workerEvents, navigator, root, status, noteMore, rowTemplate, add, edit, openList, doneList, emptyNote, doneWrap, expenseLink, cancel, clear, undoButton, undoBox, rows: open, done, location, tap, ...net };
 }
 
 /** Whether a control is switched off the way the page does it: still focusable, so a screen reader reads why. */
@@ -239,7 +247,7 @@ test('add sends the text and the note, puts the row at the end of the open list 
   assert.deepEqual(plain(page.sent), [{ url: '/h/1/api/list', method: 'POST', body: { text: 'Example_Tea', note: '1 box' } }]);
   assert.deepEqual(page.location.assigned, [], 'no reload');
   const row = page.openList.children.at(-1);
-  assert.deepEqual(plain(row.dataset), { id: '5', version: '1', text: 'Example_Tea', note: '1 box', done: '0' });
+  assert.deepEqual(plain(row.dataset), { id: '5', version: '1', text: 'Example_Tea', note: '1 box', done: '0', addedBy: '', created: '', doneBy: '', doneAt: '' });
   assert.equal(row.label.textContent, 'Example_Tea');
   assert.deepEqual([row.noteSpan.textContent, row.noteSpan.hidden], ['1 box', false]);
   assert.equal(row.pencil.attributes['aria-label'], 'Edit Example_Tea');
@@ -363,7 +371,7 @@ test('edit opens the form with the row\'s text and note at its start and marks t
   assert.deepEqual(plain(page.sent), [{ url: '/h/1/api/list/1', method: 'PUT', body: { text: 'Example_Oat_Milk', note: '', version: 1 } }]);
   assert.deepEqual(page.location.assigned, [], 'no reload');
   assert.equal(page.edit.form.hidden, true);
-  assert.deepEqual(plain(page.rows[0].dataset), { id: '1', version: '2', text: 'Example_Oat_Milk', note: '', done: '0' });
+  assert.deepEqual(plain(page.rows[0].dataset), { id: '1', version: '2', text: 'Example_Oat_Milk', note: '', done: '0', addedBy: '', created: '', doneBy: '', doneAt: '' });
   assert.equal(page.rows[0].label.textContent, 'Example_Oat_Milk');
   assert.equal(page.rows[0].noteSpan.hidden, true);
   assert.equal(page.rows[0].pencil.attributes['aria-label'], 'Edit Example_Oat_Milk');
@@ -931,4 +939,96 @@ test('the link to the expense is switched off while a tap is on its way, and on 
   release();
   await settle();
   assert.equal(off(page.expenseLink), false);
+});
+
+// ---- who and when, and the symbol ----------------------------------------------
+
+const DAY_MS = 86_400_000;
+
+test('after a send the rows are rebuilt from the server and say who added them and when: the initials in the hue of the person, and "Mara, today"', async () => {
+  const added = new Date(Date.now() - 2 * DAY_MS).toISOString();
+  const page = shop({ up: false });
+  await quiet();
+  page.add.fields.text.value = 'Example_Eggs';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  page.net.items = [
+    { id: 1, text: 'Example_Milk', note: '2 l', done: false, version: 1, added_by: 8, created_at: new Date().toISOString(), done_by: null, done_at: null },
+    { id: 2, text: 'Example_Bread', note: '', done: false, version: 4, added_by: 7, created_at: added, done_by: null, done_at: null },
+    { id: 21, text: 'Example_Eggs', note: '', done: true, version: 2, added_by: 7, created_at: added, done_by: 8, done_at: new Date().toISOString() },
+  ];
+  page.net.up = true;
+  page.windowEvents.online();
+  await quiet();
+  const [milk, bread] = page.openList.children;
+  assert.deepEqual([milk.meta.hidden, milk.badge.hidden, milk.badge.textContent, milk.badge.className, milk.by.textContent, milk.who.textContent], [false, false, 'MA', 'cal-badge shop-badge cal-hue-green', 'Added by ', 'Mara, today']);
+  assert.equal(bread.badge.className, 'cal-badge shop-badge cal-hue-blue');
+  assert.match(bread.who.textContent, /^Luca, (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/, 'two days ago is a weekday');
+  const [eggs] = page.doneList.children;
+  assert.deepEqual([eggs.by.textContent, eggs.who.textContent], ['Checked by ', 'Mara, today'], 'the cart names who checked, not who added');
+});
+
+test('a tick puts who checked the item in the cart at once, and an untick shows who added it again; a refusal gives the old line back', async () => {
+  const page = shop({ rows: [{ ...MILK, dataset: { addedBy: '8', created: new Date().toISOString() } }] });
+  await quiet();
+  const row = page.rows[0];
+  await page.tap(row);
+  await quiet();
+  assert.deepEqual([row.by.textContent, row.who.textContent, row.badge.textContent], ['Checked by ', 'Luca, today', 'LU'], 'the person on this page ticked it');
+  assert.equal(row.dataset.doneBy, '7');
+  await page.tap(row);
+  await quiet();
+  assert.deepEqual([row.by.textContent, row.who.textContent, row.badge.textContent], ['Added by ', 'Mara, today', 'MA']);
+
+  const refused = shop({ rows: [{ ...MILK, dataset: { addedBy: '8', created: new Date().toISOString() } }], up: true });
+  refused.net.handler = () => ({ status: 400, data: { error: 'No.', field: 'version' } });
+  await quiet();
+  await refused.tap(refused.rows[0]);
+  await quiet();
+  assert.deepEqual([refused.rows[0].by.textContent, refused.rows[0].who.textContent, refused.rows[0].dataset.doneBy], ['Added by ', 'Mara, today', undefined], 'back where it was, with nobody named as the one who ticked');
+});
+
+test('a row added with no connection says "<me>, today" and carries my id, and the symbol is drawn from its text', async () => {
+  const page = shop({ up: false });
+  await quiet();
+  page.add.fields.text.value = 'Example_Milch';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  const row = page.openList.children.at(-1);
+  assert.deepEqual([row.dataset.addedBy, row.badge.textContent, row.who.textContent, row.by.textContent, row.meta.hidden], ['7', 'LU', 'Luca, today', 'Added by ', false]);
+  assert.equal(row.use.attributes.href, '#sym-dairy', 'the symbol follows the words, as on the server');
+  // An item of no known kind gets the neutral symbol, and an edit that changes the words changes the symbol.
+  page.add.fields.text.value = 'Example_Zzz';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  assert.equal(page.openList.children.at(-1).use.attributes.href, '#sym-other');
+});
+
+test('the count in the heading follows the open list: a tick lowers it, an add raises it', async () => {
+  const count = element({ textContent: '2' });
+  const page = shop({ elementsExtra: { 'list-count': count } });
+  await quiet();
+  await page.tap(page.rows[0]);
+  assert.equal(count.textContent, '1');
+  await page.tap(page.rows[0]);
+  assert.equal(count.textContent, '2');
+});
+
+test('the day words of the rows the server wrote are worked out again at the start and when the page is shown again', async () => {
+  // A page kept by the service worker, or left open past midnight, carries "today" from the clock of the request.
+  const old = { ...MILK, dataset: { addedBy: '8', created: new Date(Date.now() - 3 * DAY_MS).toISOString() } };
+  const page = shop({ rows: [old] });
+  await quiet();
+  assert.match(page.rows[0].who.textContent, /^Mara, (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/, 'the start worked out the weekday, not "today"');
+  assert.equal(page.rows[0].meta.hidden, false);
+  assert.equal(page.rows[0].badge.textContent, 'MA');
+
+  // The person leaves, the day goes by, and the page comes back into view.
+  page.rows[0].dataset.created = new Date(Date.now() - 40 * DAY_MS).toISOString();
+  page.document.visibilityState = 'hidden';
+  page.documentEvents.visibilitychange();
+  assert.match(page.rows[0].who.textContent, /^Mara, (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/, 'hidden: nothing is worked out for nobody');
+  page.document.visibilityState = 'visible';
+  page.documentEvents.visibilitychange();
+  assert.match(page.rows[0].who.textContent, /^Mara, \d{1,2} [A-Z][a-z]{2}( \d{4})?$/, 'visible again: a date now');
 });

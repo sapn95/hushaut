@@ -16,3 +16,13 @@ form?.addEventListener('submit', async event => {
   }
   report(form, result);
 });
+
+// "Upload a picture" is a link to the file field of the card above. A link to a
+// fragment scrolls but leaves the focus where it was, so the field is focused
+// here and a keyboard or a screen reader lands on it.
+document.getElementById('signin-upload')?.addEventListener('click', event => {
+  const field = document.getElementById('picture-file');
+  if (!field) return;
+  event.preventDefault();
+  field.focus();
+});

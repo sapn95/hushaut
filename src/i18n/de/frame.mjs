@@ -9,6 +9,8 @@ export default {
   'nav.overview': 'Übersicht',
   'nav.expenses': 'Ausgaben',
   'nav.settle': 'Abrechnung',
+  'nav.list': 'Einkaufsliste',
+  'nav.list_short': 'Liste',
   'nav.more': 'Mehr',
   'amount.plus': 'plus',
   'amount.minus': 'minus',

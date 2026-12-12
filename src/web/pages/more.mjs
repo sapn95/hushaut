@@ -112,6 +112,10 @@ export function morePage({ member, language, version, nav, paths = [], facts = {
   const settings = links || switchRow ? card({ title: text('more.settings_title'), body: `<nav class="menu" aria-label="${esc(text('more.settings_title'))}">\n${switchRow}${links}\n</nav>` }) : '';
   const planning = planningFor(paths).map(item => row(item, { language, timeZone, facts, base })).join('\n');
   const planningCard = planning ? `${card({ title: text('more.planning_title'), body: `<nav class="menu" aria-label="${esc(text('more.planning_title'))}">\n${planning}\n</nav>` })}\n` : '';
+  // The statement has no place in the phone bar (the rail has it), so a phone finds it first on this page. The card is hidden from the rail on.
+  const settleRow = new Set(paths).has('/settle')
+    ? `${card({ className: 'phone-only', body: `<nav class="menu" aria-label="${esc(text('nav.settle'))}">\n${row({ key: 'settle', href: '/settle', label: 'nav.settle' }, { language, timeZone, facts, base })}\n</nav>` })}\n`
+    : '';
   const install = card({ title: text('install.title'), body: `<p>${esc(text('install.android'))}</p>\n<p>${esc(text('install.ios'))}</p>` });
   // Cloudflare Access ends the session at this path, on its own edge: the app
   // has no route there. Without Access (AUTH_MODE=none) there is no session to end.
@@ -134,7 +138,7 @@ export function morePage({ member, language, version, nav, paths = [], facts = {
     current: 'more',
     exact: true,
     header: { title: text('nav.more') },
-    body: `<div class="page-cols">\n<div class="col">\n${planningCard}${settings}${settings ? '\n' : ''}${install}\n</div>\n<div class="col">\n${session}\n${about}\n</div>\n</div>`,
+    body: `<div class="page-cols">\n<div class="col">\n${settleRow}${planningCard}${settings}${settings ? '\n' : ''}${install}\n</div>\n<div class="col">\n${session}\n${about}\n</div>\n</div>`,
     script: 'more.js',
     nav,
   });

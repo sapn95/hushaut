@@ -1112,4 +1112,20 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'account is for a member of another household'); END;
     `,
   },
+  {
+    version: 16,
+    // What the last try to fetch a sign-in picture ended in (0.19.0).
+    //
+    // `outcome` is one of a small fixed set: `stored` (a picture was kept),
+    // `none` (the sign-in answered and named no picture to fetch) and `failed`
+    // (the identity request, the picture request or the checks went wrong). It
+    // is NULL while no try has finished, and after the switch was turned on
+    // again. It holds no address and nothing the provider sent, so the profile
+    // page can say in plain words why no picture shows. Rows that already hold
+    // a picture are `stored`; the others stay NULL until the next try.
+    sql: `
+      ALTER TABLE member_signin_picture ADD COLUMN outcome TEXT CHECK (outcome IS NULL OR outcome IN ('stored', 'none', 'failed'));
+      UPDATE member_signin_picture SET outcome = 'stored' WHERE bytes IS NOT NULL;
+    `,
+  },
 ];

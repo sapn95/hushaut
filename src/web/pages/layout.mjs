@@ -58,8 +58,10 @@ export const icon = (inner, size = 22) => `<svg class="icon" aria-hidden="true" 
 /** One entry of the navigation. */
 function navItem(item, { language, current, exact, base }) {
   const label = esc(t(language, item.label));
+  // The phone bar writes the short word and hides the full one from the eye; the full name stays what a screen reader and the title say.
+  const short = item.short ? `<span class="nav-short" aria-hidden="true">${esc(t(language, item.short))}</span>` : '';
   const here = item.key === current ? ` aria-current="${exact ? 'page' : 'true'}"` : '';
-  return `<a class="nav-item${item.primary ? ' nav-new' : ''}" data-nav="${esc(item.key)}" href="${esc(base + item.href)}"${here} title="${label}">${icon(item.icon, item.primary ? 24 : 22)}<span class="nav-label">${label}</span></a>`;
+  return `<a class="nav-item${item.primary ? ' nav-new' : ''}" data-nav="${esc(item.key)}" href="${esc(base + item.href)}"${here} title="${label}">${icon(item.icon, item.primary ? 24 : 22)}<span class="nav-label">${label}</span>${short}</a>`;
 }
 
 /**

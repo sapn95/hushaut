@@ -303,7 +303,7 @@ test('a 0.17.0 database (version 14) upgrades to the payee account: rows unchang
   old.close();
   const db = openDatabase(dir);
   try {
-    assert.equal(db.version(), 15);
+    assert.equal(db.version(), 16);
     assert.deepEqual(db.all('SELECT * FROM member ORDER BY id').map(({ account_version: v, ...rest }) => { assert.equal(v, 0); return rest; }), before);
     assert.equal(db.get('SELECT COUNT(*) AS n FROM member_account').n, 0);
     assert.deepEqual(db.all('PRAGMA foreign_key_check'), []);

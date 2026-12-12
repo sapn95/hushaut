@@ -346,19 +346,30 @@ main:focus { outline: none; }
 }
 
 /* The markup puts "new" first, so a keyboard starts with it. On the phone it
-   stands in the middle: overview, expenses, new, calendar, statement, more.
-   Six places share the bar, so the labels are a little smaller and cut with
-   an ellipsis rather than pushing a neighbour at 320px. */
+   stands in the middle: overview, expenses, new, list, calendar, more. The
+   statement is in the markup for the rail and is gone from the phone bar
+   (display: none takes it out of the tab order too); a phone reaches it from
+   the balance card and from the top of the More page. Six places share the
+   bar, so the labels are a little smaller and cut with an ellipsis rather
+   than pushing a neighbour at 320px. "Einkaufsliste" would be cut, so the
+   bar writes the short word under that icon. */
 @media (max-width: 47.99rem) {
   .nav-item[data-nav="overview"] { order: 1; }
   .nav-item[data-nav="expenses"] { order: 2; }
   .nav-new { order: 3; }
-  .nav-item[data-nav="calendar"] { order: 4; }
-  .nav-item[data-nav="settle"] { order: 5; }
+  .nav-item[data-nav="list"] { order: 4; }
+  .nav-item[data-nav="calendar"] { order: 5; }
   .nav-item[data-nav="more"] { order: 6; }
+  .nav-item[data-nav="settle"] { display: none; }
   .nav { padding-left: 2px; padding-right: 2px; }
   .nav-item:not(.nav-new) { font-size: 0.625rem; }
-  .nav-item:not(.nav-new) .nav-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-item:not(.nav-new) .nav-label, .nav-short { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-item:has(.nav-short) .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* From the rail on, the full name is the one shown (by the rail's own rules); the short word is only for the phone bar. */
+@media (min-width: 48rem) {
+  .nav-short { display: none; }
+  .phone-only { display: none; }
 }
 
 /* A tablet: a rail of 5rem at the left with the icons. The names stay for a screen reader, and as the title. */
@@ -1626,7 +1637,7 @@ form[hidden] { display: none; }
 .shop-items { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 /* An empty list takes no room: the page writes it without whitespace, and the script empties it. */
 .shop-items:empty { display: none; }
-.shop-item { display: flex; align-items: center; gap: 2px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.shop-item { container: shop-row / inline-size; display: flex; align-items: center; gap: 2px; min-height: 44px; border-bottom: 1px solid var(--line); }
 /* The row under edit: a bar on its edge and a tint, so the form says which item it belongs to. */
 .shop-item[data-editing] { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 3px 0 0 var(--ink); }
 .shop-item[data-editing] .shop-tick { padding-left: 10px; }
@@ -1634,7 +1645,7 @@ form[hidden] { display: none; }
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   min-height: 44px;
   /* The right padding keeps a long word, and the focus ring of the next control, apart. */
@@ -1678,6 +1689,28 @@ form[hidden] { display: none; }
   cursor: pointer;
 }
 .shop-tool:hover { color: var(--ink); background: var(--bg); }
+/* The symbol of an item: one small stroke drawing from the sprite on the page, quiet, between the box and the text. The shape carries the meaning, never the colour. */
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.shop-sym { display: flex; flex: none; color: var(--muted); }
+/* Who put the item on the list, or checked it, and when: a quiet second line. */
+.shop-meta { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; color: var(--muted); font-size: 0.75rem; }
+.shop-meta[hidden], .shop-badge[hidden] { display: none; }
+.shop-who { min-width: 0; overflow-wrap: anywhere; }
+/* A row asks about its own width, not the window's: on a 320px phone the row is about 256px and the text column is what is left after the box and the two 44px tools. The symbol is a hint and goes first; the who-and-when line then keeps to one line, so that a name breaks only when the word is longer than the column. */
+@container shop-row (max-width: 19rem) {
+  .shop-sym { display: none; }
+  .shop-tick { gap: 8px; padding-right: 4px; }
+  .shop-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+}
+.shop-count { display: inline-block; min-width: 1.5rem; margin-left: 0.25rem; padding: 0 0.4rem; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 0.8125rem; font-weight: 600; text-align: center; vertical-align: 1px; }
+/* The empty state is a flex box, which beats the hidden attribute. */
+.shop-empty[hidden] { display: none; }
+.shop-empty { color: var(--muted); }
+/* The list is the main column on a desktop and the add form the narrow one, which stays in view while the list scrolls. */
+@media (min-width: 64rem) {
+  .list-cols { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); }
+  .list-side { position: sticky; top: 1.5rem; }
+}
 /* The note field hides behind a line, so that the add form is one field and a button high. */
 .shop-more summary { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 0.9375rem; cursor: pointer; list-style: none; }
 .shop-more summary::-webkit-details-marker { display: none; }

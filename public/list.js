@@ -21,6 +21,8 @@
 import { TIMEOUT_MS, baseOf, call, go, withBase } from './lib/api.js';
 import { report, send, values } from './lib/form.js';
 import { expenseHref, purposeOf, textKey } from './lib/list.js';
+import { whenWords } from './lib/list-meta.js';
+import { symbolOf } from './lib/list-symbols.js';
 import { SYNC_TAG, droppedNames, enqueue, flush, pendingOf } from './lib/offline-queue.js';
 import { indexedStorage } from './lib/queue-store.js';
 
@@ -39,6 +41,7 @@ const clearButton = document.getElementById('list-clear');
 const syncLine = document.getElementById('list-sync');
 const syncText = document.getElementById('list-sync-text');
 const droppedLine = document.getElementById('list-dropped');
+const countBadge = document.getElementById('list-count');
 
 // The offline queue. `storage` is null where the browser keeps nothing (then a
 // failed write is shown as an error, as it always was); the queue also needs
@@ -58,6 +61,14 @@ let localSeq = 0;
 let sentTimer = null;
 // How long "All changes sent." stays on screen. The status region has announced it by then.
 const SENT_SHOWN_MS = 5000;
+
+// The people of the household, by id, as the server wrote them (name, short code, hue). A row names who put an item on the list or checked it from this.
+const people = new Map();
+try {
+  for (const person of JSON.parse(root?.dataset.people ?? '[]')) people.set(person.id, person);
+} catch {
+  // A page without the list of people shows the day alone.
+}
 
 /** The rows of a list, as an array. */
 const rowsOf = list => Array.from(list.children);
@@ -159,9 +170,55 @@ function setOffline(value) {
   showState();
 }
 
+/**
+ * Says who put the item on the list (or, in the cart, who checked it) and when:
+ * the initials in the person's hue and "Luca, today". The same parts the server
+ * writes, so a row made here and a row from the server look alike. The day is
+ * the household's day, taken from the page.
+ */
+function showMeta(row) {
+  const meta = row.querySelector('.shop-meta');
+  if (!meta) return;
+  const done = row.dataset.done === '1';
+  const at = done ? row.dataset.doneAt : row.dataset.created;
+  meta.hidden = !at;
+  if (!at) return;
+  const person = people.get(Number(done ? row.dataset.doneBy : row.dataset.addedBy)) ?? null;
+  const when = whenWords({ at, now: new Date(), zone: root.dataset.zone, language: root.dataset.language, words: { today: said('msgToday'), yesterday: said('msgYesterday') } });
+  const badge = row.querySelector('.shop-badge');
+  if (badge) {
+    badge.hidden = !person;
+    badge.textContent = person ? person.short : '';
+    badge.className = person ? `cal-badge shop-badge cal-hue-${person.hue}` : 'cal-badge shop-badge';
+  }
+  row.querySelector('.shop-by').textContent = said(done ? 'msgByDone' : 'msgByAdded');
+  row.querySelector('.shop-who').textContent = person ? (root.dataset.msgMeta ?? '').replace('{name}', () => person.name).replace('{when}', () => when) : when;
+}
+
+/**
+ * Words the day of every row again. The server wrote "today" with its clock at
+ * the time of the request, and that page may have been kept by the service
+ * worker for days, or left open past midnight, so the words are worked out
+ * here, from the times in the rows, at the start and whenever the page comes
+ * back into view.
+ */
+function showAllMeta() {
+  for (const row of allRows()) showMeta(row);
+}
+
+/** Draws the symbol of the item's text: the sprite on the page holds each group. */
+function showSymbol(row) {
+  row.querySelector('.shop-use')?.setAttribute('href', `#sym-${symbolOf(row.dataset.text)}`);
+}
+
 /** Writes an item (as the API answers it) into a row: its data, its texts and the labels of its two tools. */
 function fill(row, item) {
-  Object.assign(row.dataset, { id: String(item.id), version: String(item.version), text: item.text, note: item.note, done: item.done ? '1' : '0' });
+  Object.assign(row.dataset, {
+    id: String(item.id), version: String(item.version), text: item.text, note: item.note, done: item.done ? '1' : '0',
+    addedBy: String(item.added_by ?? ''), created: item.created_at ?? '', doneBy: String(item.done_by ?? ''), doneAt: item.done_at ?? '',
+  });
+  showSymbol(row);
+  showMeta(row);
   row.querySelector('.shop-text').textContent = item.text;
   const note = row.querySelector('.shop-note');
   note.textContent = item.note;
@@ -172,12 +229,19 @@ function fill(row, item) {
   markPending(row, false);
 }
 
+/** The id of the person on this page as text, or '' for a page that has none. A row made on the device is theirs. */
+const me = () => (Number.isSafeInteger(member) && member > 0 ? String(member) : '');
+
+/** A row of an item made on this device, not sent yet: it has no id the server knows and is the person's own, from now. */
+const localItem = (input, seq) => ({ id: `q${seq}`, version: 0, text: input.text, note: input.note, done: false, added_by: me(), created_at: new Date().toISOString() });
+
 /** The numeric id of an item the server knows, or null for a row made on the device that has none yet. */
 const serverId = row => (/^[0-9]+$/.test(row.dataset.id) ? Number(row.dataset.id) : null);
 
 /** Shows or hides what depends on how many rows each list has, and points the expense link at the checked items. */
 function refresh() {
   emptyNote.hidden = rowsOf(openList).length > 0;
+  if (countBadge) countBadge.textContent = String(rowsOf(openList).length);
   doneWrap.hidden = rowsOf(doneList).length === 0;
   const cart = rowsOf(doneList);
   expenseLink.href = withBase(expenseHref(purposeOf(cart.map(row => row.dataset.text)), cart.map(serverId).filter(id => id !== null)));
@@ -187,6 +251,7 @@ function refresh() {
 /** Puts a row in the open list or in the cart, and says so to assistive technology. */
 function place(row, done, quiet = false) {
   row.dataset.done = done ? '1' : '0';
+  showMeta(row);
   const tick = row.querySelector('[data-act="toggle"]');
   tick.setAttribute('aria-pressed', String(done));
   // The cart shows the newest first, the open list keeps the order of adding.
@@ -216,6 +281,9 @@ async function toggle(row) {
   const home = was ? doneList : openList;
   const index = [...home.children].indexOf(row);
   row.dataset.busy = '1';
+  // The cart says who ticked the item and when, from the tap on; the answer gives the server's own time.
+  const before = { doneBy: row.dataset.doneBy, doneAt: row.dataset.doneAt };
+  if (!was) Object.assign(row.dataset, { doneBy: me(), doneAt: new Date().toISOString() });
   place(row, !was);
   const op = was ? 'uncheck' : 'check';
   // A row made on the device has no id the server knows: its tap waits behind its add, whatever the state of the queue.
@@ -224,6 +292,10 @@ async function toggle(row) {
   if (result.status === 200) {
     delete row.dataset.busy;
     row.dataset.version = String(result.data.version);
+    if ('done_at' in result.data) {
+      Object.assign(row.dataset, { doneBy: String(result.data.done_by ?? ''), doneAt: result.data.done_at ?? '' });
+      showMeta(row);
+    }
     reachable();
     lockTools();
     return;
@@ -237,6 +309,7 @@ async function toggle(row) {
     return;
   }
   delete row.dataset.busy;
+  Object.assign(row.dataset, before);
   place(row, was);
   // Back to where it was, not to the end the normal move would give it.
   home.insertBefore(row, [...home.children].filter(other => other !== row)[index] ?? null);
@@ -305,7 +378,7 @@ async function keep(op, rowOrEntry, input) {
 function showEntry(entry) {
   if (entry.op === 'add') {
     const same = rowOfText(entry.text);
-    if (!same) markPending(addRow({ id: `q${++localSeq}`, version: 0, text: entry.text, note: entry.note, done: false }), true);
+    if (!same) markPending(addRow(localItem(entry, ++localSeq)), true);
     else if (same.dataset.done === '1') {
       place(same, false, true);
       markPending(same, true);
@@ -496,7 +569,7 @@ function added(item) {
 /** An item added with no connection: its row is on the page at once, marked as not sent. */
 function addedHere(input) {
   const same = rowOfText(input.text);
-  if (!same) markPending(addRow({ id: `q${++localSeq}`, version: 0, text: input.text, note: input.note, done: false }), true);
+  if (!same) markPending(addRow(localItem(input, ++localSeq)), true);
   else if (same.dataset.done === '1') {
     place(same, false, true);
     markPending(same, true);
@@ -640,4 +713,15 @@ if (root && storage) {
     showState();
     if (waiting > 0 && !offline) void sendQueue();
   })();
+}
+
+// The day words of the rows the server wrote, and again when the person comes
+// back to the page (another tab, the phone unlocked, a page restored from the
+// back/forward cache): the day may have changed while it was away.
+if (root) {
+  showAllMeta();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') showAllMeta();
+  });
+  if (typeof window !== 'undefined') window.addEventListener('pageshow', showAllMeta);
 }

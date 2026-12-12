@@ -112,7 +112,7 @@ test('the page: open items, the cart, the notes, and the add form with the earli
   const donePart = html.slice(html.indexOf('id="list-done"'));
   assert.deepEqual([...openPart.matchAll(/data-text="([^"]*)"/g)].map(m => m[1]), ['Example_Milk', 'Example_Eggs']);
   assert.deepEqual([...donePart.matchAll(/data-text="([^"]*)"/g)].map(m => m[1]), ['Example_Bread']);
-  assert.match(html, new RegExp(`<li class="shop-item" data-id="${milk.id}" data-version="1" data-text="Example_Milk" data-note="2 l" data-done="0">`));
+  assert.match(html, new RegExp(`<li class="shop-item" data-id="${milk.id}" data-version="1" data-text="Example_Milk" data-note="2 l" data-done="0" data-added-by="1" data-created="[^"]+" data-done-by="" data-done-at="">`));
   assert.match(html, /<span class="shop-note">2 l<\/span>/);
   assert.match(html, /<span class="shop-note" hidden><\/span>/, 'an empty note is hidden, not left out, so that the script can fill it');
   assert.match(donePart, /data-done="1"[\s\S]*aria-pressed="true"/);
@@ -159,7 +159,7 @@ test('the API: a text that is on the list already is a 409 on update and restore
 test('the page: an empty list says so and hides the cart, and the expense link has no purpose yet', () => withHome(async ({ call, members }) => {
   people(members);
   const html = (await call('/list')).body;
-  assert.match(html, /<p class="hint" id="list-empty">Nichts zu kaufen/);
+  assert.match(html, /<div class="empty shop-empty" id="list-empty">[\s\S]*<p class="empty-title">Nichts zu kaufen<\/p>/);
   assert.match(html, /id="list-done-wrap" hidden>/);
   assert.match(html, /href="\/h\/1\/expenses\/new\?category=groceries" id="list-expense"/);
 }));
@@ -341,4 +341,100 @@ test('every page of a household names the ids of the person\'s memberships for t
   // The API, a redirect and a download carry none.
   assert.equal((await call(`/h/${one.household}/api/list`)).headers['x-hushaut-memberships'], undefined);
   assert.equal((await call('/static/0.0.0-test/app.css')).headers['x-hushaut-memberships'], undefined);
+}));
+
+// ---- the navigation, who and when, the symbols, the layout -----------------------------
+
+test('the page: the list has its own place in the navigation, between expenses and calendar, and is the current one (exactly) on its own page', () => withHome(async ({ call, members }) => {
+  people(members);
+  const html = (await call('/list')).body;
+  const keys = [...html.matchAll(/data-nav="([a-z]+)"/g)].map(m => m[1]);
+  assert.deepEqual(keys, ['new', 'overview', 'expenses', 'list', 'calendar', 'settle', 'more']);
+  assert.match(html, /<a class="nav-item" data-nav="list" href="\/h\/1\/list" aria-current="page" title="Einkaufsliste">/);
+  assert.equal(html.match(/aria-current/g).length, 1, 'only the list is current, no longer "more"');
+  assert.match(html, /<span class="nav-label">Einkaufsliste<\/span><span class="nav-short" aria-hidden="true">Liste<\/span>/, 'the full name for a screen reader and the rail, the short word for the phone bar');
+  assert.doesNotMatch(html, /class="back"/, 'a place of the bar needs no way back to More');
+  const en = (await call('/list', { jwt: MARA_JWT() })).body;
+  assert.match(en, /<span class="nav-label">Shopping list<\/span><span class="nav-short" aria-hidden="true">List<\/span>/);
+  // Any other page leaves it unmarked.
+  assert.doesNotMatch((await call('/more')).body, /data-nav="list"[^>]*aria-current/);
+}));
+
+test('the More page has the statement at its top for the phone, in a card the rail hides', () => withHome(async ({ call, members }) => {
+  people(members);
+  const html = (await call('/more')).body;
+  assert.match(html, /<div class="col">\n<section class="card phone-only">\n<nav class="menu" aria-label="Abrechnung">\n<a class="menu-row" href="\/h\/1\/settle"><span class="menu-label">Abrechnung<\/span>/);
+  assert.equal(html.match(/class="menu-row" href="\/h\/1\/settle"/g).length, 1);
+}));
+
+test('the page: every row says who added the item and when, in the hue of the person, and an item in the cart says who checked it', () => withHome(async ({ call, members }) => {
+  people(members);
+  const list = api(call);
+  const milk = json(await list.add('Example_Milk'));
+  const bread = json(await list.add('Example_Bread', undefined, MARA_JWT()));
+  await list.act(bread.id, 'check', 1);
+  await list.add('Example_Eggs', undefined, MARA_JWT());
+  const html = (await call('/list')).body;
+  const rowOf = id => html.match(new RegExp(`<li class="shop-item" data-id="${id}"[\\s\\S]*?</li>`))[0];
+  const open = rowOf(milk.id);
+  assert.match(open, /<span class="shop-meta"><span class="cal-badge shop-badge cal-hue-blue" aria-hidden="true">LU<\/span><span class="sr-only shop-by">Hinzugefügt von <\/span><span class="shop-who">Luca, heute<\/span><\/span>/);
+  const checked = rowOf(bread.id);
+  assert.match(checked, /data-done="1" data-added-by="2" data-created="[^"]+" data-done-by="1" data-done-at="[^"]+"/);
+  assert.match(checked, /<span class="cal-badge shop-badge cal-hue-blue" aria-hidden="true">LU<\/span><span class="sr-only shop-by">Abgehakt von <\/span><span class="shop-who">Luca, heute<\/span>/, 'checked by Luca, who is not the one who added it');
+  const english = (await call('/list', { jwt: MARA_JWT() })).body;
+  assert.match(english, /<span class="cal-badge shop-badge cal-hue-green" aria-hidden="true">MA<\/span><span class="sr-only shop-by">Added by <\/span><span class="shop-who">Mara, today<\/span>/);
+  // Nothing of an address, and the people for the script are ids, names, short codes and hues.
+  assert.doesNotMatch(html, new RegExp(`${LUCA.replace('.', '\\.')}|${MARA.replace('.', '\\.')}`));
+  const people_ = JSON.parse(html.match(/data-people="([^"]*)"/)[1].replaceAll('&quot;', '"'));
+  assert.deepEqual(people_, [{ id: 1, name: 'Luca', short: 'LU', hue: 'blue' }, { id: 2, name: 'Mara', short: 'MA', hue: 'green' }]);
+  assert.match(html, /data-zone="Europe\/Zurich" /);
+}));
+
+test('the page: the day words follow the household\'s zone and the clock of the server', () => withHome(async ({ call, members, db }) => {
+  people(members);
+  const list = api(call);
+  const old = json(await list.add('Example_Old'));
+  const yesterday = json(await list.add('Example_Yesterday'));
+  // The clock of the test app is 2026-12-05 14:05 UTC, a Saturday.
+  db.run('UPDATE list_item SET created_at = ? WHERE id = ?', '2026-12-04T10:00:00.000Z', yesterday.id);
+  db.run('UPDATE list_item SET created_at = ? WHERE id = ?', '2025-03-04T12:00:00.000Z', old.id);
+  const html = (await call('/list')).body;
+  assert.match(html, /<span class="shop-who">Luca, gestern<\/span>/);
+  assert.match(html, /<span class="shop-who">Luca, 4\.3\.2025<\/span>/);
+}));
+
+test('the page: the symbol of a row follows its words, the sprite holds every group once, and the template has the neutral one', () => withHome(async ({ call, members }) => {
+  people(members);
+  const list = api(call);
+  const milk = json(await list.add('Example_Milch'));
+  await list.add('Example_Zahnpasta');
+  await list.add('Example_Nothing_Known');
+  const html = (await call('/list')).body;
+  const rowOf = id => html.match(new RegExp(`<li class="shop-item" data-id="${id}"[\\s\\S]*?</li>`))[0];
+  assert.match(rowOf(milk.id), /<span class="shop-sym"><svg class="icon"[^>]*><use class="shop-use" href="#sym-dairy"><\/use><\/svg><\/span>/);
+  assert.deepEqual([...html.matchAll(/href="#sym-([a-z]+)"/g)].map(m => m[1]), ['other', 'dairy', 'hygiene', 'other'], 'the template, then the rows');
+  assert.deepEqual([...html.matchAll(/<symbol id="sym-([a-z]+)" viewBox="0 0 24 24">/g)].map(m => m[1]), ['produce', 'bread', 'dairy', 'meat', 'drinks', 'frozen', 'pantry', 'household', 'hygiene', 'pets', 'other']);
+  assert.match(html, /<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">/);
+  assert.doesNotMatch(html.slice(html.indexOf('<body')), /<svg[^>]*\sstyle=|<img|\.svg"/, 'the symbols are in the page: no file, no image, no style attribute');
+  // The list is not sorted by them: the order is still the order of adding.
+  assert.deepEqual([...html.slice(html.indexOf('id="list-open"')).matchAll(/data-text="([^"]*)"/g)].map(m => m[1]).slice(0, 3), ['Example_Milch', 'Example_Zahnpasta', 'Example_Nothing_Known']);
+}));
+
+test('the page: the heading of the open items carries their number, the add form is the narrow column and the list the main one, and an empty list has a real empty state', () => withHome(async ({ call, members }) => {
+  people(members);
+  const empty = (await call('/list')).body;
+  assert.match(empty, /<h2 class="card-title">Zu kaufen <span class="shop-count" id="list-count">0<\/span><\/h2>/);
+  assert.match(empty, /<div class="empty shop-empty" id="list-empty">\n<svg class="icon"[^>]*>[\s\S]*?<\/svg>\n<p class="empty-title">Nichts zu kaufen<\/p>\n<p>Schreib ins Feld, was du brauchst\. Alle im Haushalt sehen die Liste\.<\/p>\n<\/div>/);
+  const list = api(call);
+  await list.add('Example_Milk');
+  await list.add('Example_Bread');
+  const two = (await call('/list')).body;
+  assert.match(two, /id="list-count">2<\/span>/);
+  const eggs = json(await list.add('Example_Eggs'));
+  await list.act(eggs.id, 'check', 1);
+  assert.match((await call('/list')).body, /id="list-count">2<\/span>/, 'an item in the cart is not counted');
+  assert.match(two, /id="list-empty" hidden>/);
+  // The grid: the first column (the form) is the narrow one, the second holds the list.
+  assert.match(two, /<div class="page-grid list-cols" id="list-root"/);
+  assert.ok(two.indexOf('class="col list-side"') < two.indexOf('id="list-open"'), 'the form comes first, as on a phone');
 }));

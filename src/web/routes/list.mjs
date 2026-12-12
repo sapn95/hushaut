@@ -38,7 +38,7 @@ export const routes = [
           if (!(err instanceof NotFoundError)) throw err;
         }
       }
-      return page(listPage({ ...ctx, items: stores.list.list(), suggestions: stores.list.suggestions(), removed }));
+      return page(listPage({ ...ctx, items: stores.list.list(), suggestions: stores.list.suggestions(), members: stores.members.list(), removed }));
     },
   },
   {

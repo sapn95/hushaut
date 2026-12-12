@@ -116,7 +116,8 @@ browser, as an installed app, and in a desktop browser.
   PDF of a bill can be shared to hushaut from another app. It opens the form
   for a new expense, which reads a QR code in the picture and otherwise takes
   the shared title or text as the purpose.
-- Shopping list (More, Shopping list, and a card on the overview): anybody in
+- Shopping list (0.19.0: its own place in the navigation, and a card on the
+  overview): anybody in
   the household adds an item with an optional quantity or note, with the items
   of earlier shopping offered as suggestions. The field keeps the focus after
   an add, so several items in a row need no extra tap. A tap checks an item
@@ -128,6 +129,16 @@ browser, as an installed app, and in a desktop browser.
   edit or an undo that would make a second one is refused. "Finish shopping" opens the form for a new expense with the
   checked items as the purpose and the category groceries, and nothing is
   booked and nothing leaves the cart until you save it. The JSON export holds the list as `list`.
+  Each row says who put the item on the list and when ("Mara, yesterday"), and
+  an item in the cart says who checked it. The day is the household's day. A
+  small symbol from the words of the item (fruit and vegetables, bread, dairy
+  and eggs, meat and fish, drinks, frozen, pantry, household, hygiene, pets,
+  otherwise a plain bag) is drawn inline, in German and English words alike.
+  The heading shows how many items are open. A row added without a connection
+  is shown as yours, from now, until it is sent; the server then records the time it
+  received it.
+  On a phone the statement is not in the bar (the list took its place); it is
+  one tap away from the balance card on the overview and at the top of More.
   Without a connection (in the shop, no reception) the list still opens with
   the items it showed last, an add, a tick and an untick are kept on the device
   and shown at once with the words "not sent yet", and they are sent in order
@@ -789,7 +800,11 @@ Zero Trust. For Google the provider must be set up as OpenID Connect with the
 picture claim: when the identity names a numeric GitHub account id, the public
 avatar `https://avatars.githubusercontent.com/u/<id>` is used, and without one
 there is no picture. Whatever is not found is no error: the member keeps the
-initials.
+initials, and the profile page says why in plain words. It keeps one word per
+member for how the last try ended (`stored`, `none` when the sign-in handed over no picture,
+or `failed`), never an address. With Google behind Access the identity usually
+holds no picture at all, so the page says "Your sign-in did not hand over a
+picture. Upload one here." and offers the upload.
 
 This is a request from the server to an address that comes out of a token, so
 it is kept narrow. The host is one of two fixed names, and the address that is

@@ -25,8 +25,10 @@
 // - Every answer is read with a size limit applied while reading, under a
 //   short timeout, and the picture goes through the same checks as an upload.
 //
-// Every failure is silent for the person. It is one log line with a fixed
-// label and no address, no query and no personal data.
+// A failure is silent for the person while it happens, and is one log line with
+// a fixed label and no address, no query and no personal data. How the last try
+// ended is kept per member as one word of a small fixed set (`outcome`) and
+// shown on the profile page.
 import { PICTURE_MAX } from '../store/pictures.mjs';
 
 /** The only hosts a picture is fetched from. */
@@ -213,11 +215,20 @@ export function createSignInPictures({ teamDomain, fetchImpl = fetch, log = () =
       const ctx = { by: member, now };
       stores.pictures.markChecked(member, ctx);
       const url = pictureUrl(await identityOf(token));
-      if (!url) return;
+      if (!url) {
+        // The usual case with Google behind Access: the identity names no picture at all. The profile page says so in words, so the person knows to upload one.
+        stores.pictures.noteOutcome(member, 'none', ctx);
+        return;
+      }
       stores.pictures.setSignIn(member, await download(url), ctx);
     } catch (err) {
       // A fixed label and nothing else: no address, no query, no member.
       log(`sign-in picture: ${err instanceof Failure ? err.label : 'not stored'} failed`);
+      try {
+        stores.pictures.noteOutcome(member, 'failed', { by: member, now });
+      } catch {
+        // The outcome is a convenience for the profile page; the log line above is already written.
+      }
     }
   }
 

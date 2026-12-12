@@ -43,7 +43,7 @@ export const routes = [
     // The member of the request has no version; the form needs the stored one.
     handler: ctx => page(profilePage({
       ...ctx,
-      member: { ...ctx.stores.members.get(ctx.member.id), picture_source: ctx.stores.pictures.source(ctx.member.id), signin_picture: ctx.stores.pictures.signInState(ctx.member.id).enabled },
+      member: (state => ({ ...ctx.stores.members.get(ctx.member.id), picture_source: ctx.stores.pictures.source(ctx.member.id), signin_picture: state.enabled, signin_outcome: state.outcome }))(ctx.stores.pictures.signInState(ctx.member.id)),
       saved: ctx.query.get('saved') === '1',
     })),
   },
