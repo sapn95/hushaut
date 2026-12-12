@@ -87,7 +87,8 @@ test('the More page says that an account is set and never what it is', () => wit
   const more = (await call('/more')).body;
   assert.match(more, /href="\/h\/1\/more\/account"><span class="menu-label">Konto für die QR-Rechnung<\/span><span class="menu-value">Erfasst<\/span>/);
   assert.ok(!more.includes(IBAN.slice(4)) && !more.includes('Example_Street'));
-  assert.match((await call('/more', { jwt: MARA_JWT })).body, /href="\/h\/1\/more\/account"><span class="menu-label">Account for the QR bill<\/span><\/a>|href="\/h\/1\/more\/account"><span class="menu-label">Account for the QR bill<\/span><span class="menu-value"><\/span>/.source ? /Account for the QR bill/ : /x/);
+  // Mara has no account: the link is there, with its label and no value beside it.
+  assert.match((await call('/more', { jwt: MARA_JWT })).body, /href="\/h\/1\/more\/account"><span class="menu-label">Account for the QR bill<\/span>(?!<span class="menu-value")/);
 }));
 
 test('the calls write the own account only, answer with the version and no account, and need the headers of every write', () => withHome(async env => {

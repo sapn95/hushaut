@@ -78,8 +78,8 @@ test('the texts have the lengths of the standard and its character set, and the 
 });
 
 test('only the characters of the standard are accepted: Latin letters with their accents, no line break, no control character, no other script, no emoji', () => {
-  for (const ok of ['Müller-Äbi AG', 'Rue de l\'Éclair', 'Zoë O\'Brien', 'Łódź', 'Šárka', 'Å', 'a & b', 'Fr. 5/10', '(x) [y] {z} #1 @ ~ ` ´ £']) assert.notEqual(swissText(ok, 70), null, ok);
-  for (const bad of ['Иван', '张伟', 'a\nb', 'a\tb', 'a\u0000b', 'a‮b', '\u{1f600}', 'a​b', '÷', '×', 'x€', '', '   ', null, 5]) assert.equal(swissText(bad, 70), null, JSON.stringify(bad));
+  for (const ok of ['Müller-Äbi AG', 'Rue de l\'Éclair', 'Zoë O\'Brien', 'Łódź', 'Šárka', 'Å', 'a & b', 'Fr. 5/10', '(x) [y] {z} #1 @ ~ ` ´ £', 'Ștefan Țuțu', 'ș ț', 'Fr. 5 €']) assert.notEqual(swissText(ok, 70), null, ok);
+  for (const bad of ['Иван', '张伟', 'a\nb', 'a\tb', 'a\u0000b', 'a‮b', '\u{1f600}', 'a​b', '÷', '×', '', '   ', null, 5]) assert.equal(swissText(bad, 70), null, JSON.stringify(bad));
   assert.equal(swissText('Äb'.repeat(35), 70), 'Äb'.repeat(35));
   assert.equal(swissText('Äb'.repeat(36), 70), null, 'characters are counted, not bytes');
   assert.equal(swissText('é', 5), 'é', 'a composed letter is one character');
@@ -153,5 +153,5 @@ test('the curly apostrophe and the dashes of a phone keyboard are taken as the p
   assert.equal(result.account.name, "Luca O'Example-Test");
   assert.equal(result.account.street, "Example's - Street");
   assert.equal(swissText('\u2018x\u2019', 10), "'x'");
-  for (const sign of ['\u201c', '\u2026', '\u20ac', '\u00d7', '\u0300']) refused({ name: `Luca ${sign}` }, 'name', 'error.account.name');
+  for (const sign of ['\u201c', '\u2026', '\u00d7', '\u0300']) refused({ name: `Luca ${sign}` }, 'name', 'error.account.name');
 });

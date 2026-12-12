@@ -224,13 +224,16 @@ export function sharedPurpose({ title, text }) {
 /**
  * The characters the standard allows in a text field: the printable ASCII
  * range, the letters of the Latin-1 block (not the signs for multiply and
- * divide), the pound sign and the acute accent, and Latin Extended-A. A line
+ * divide), the pound sign and the acute accent, Latin Extended-A, the Romanian
+ * letters with a comma below (Ș ș Ț ț) and the euro sign. The extras rest on
+ * the reviewer's citation of section 4.1.1 of the SIX implementation
+ * guidelines, and were not checked against its text. A line
  * with anything else, a control character or a line break is refused rather
  * than changed, because a name on a payment must be the name on the account.
  * The one change made first is for the smart punctuation of a phone keyboard,
  * see `TYPOGRAPHIC`: the same sign, in another shape.
  */
-const SWISS_CHARS = /^[ -~£´À-ÖØ-öø-ÿĀ-ſ]+$/;
+const SWISS_CHARS = /^[ -~£´À-ÖØ-öø-ÿĀ-ſȘșȚț€]+$/;
 
 /** The curly apostrophe and the quotes, and the en and em dash, which a phone keyboard types for ' and -. They are the same signs as the plain ones the standard has. */
 const TYPOGRAPHIC = [[/[\u2018\u2019]/g, "'"], [/[\u2013\u2014]/g, '-']];
