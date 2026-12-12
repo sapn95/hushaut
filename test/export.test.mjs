@@ -14,7 +14,7 @@ test('the export holds members, the start balance, expenses with shares and sett
   assert.deepEqual(data.household, { name: 'Home', start_month: '2026-12', open_month: '2026-12' });
   assert.deepEqual(data.carry, [{ month: '2026-12', member: 1, amount: 712, source: 'start' }, { month: '2026-12', member: 2, amount: -712, source: 'start' }]);
   assert.deepEqual(data.expenses.map(e => e.id), [early.id, coop.id], 'oldest day first');
-  assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'period_from', 'period_to', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at', 'shares']);
+  assert.deepEqual(Object.keys(data.expenses[1]), ['id', 'amount', 'purpose', 'day', 'category', 'paid_by', 'split', 'period_from', 'period_to', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at', 'shares', 'receipt']);
   assert.deepEqual(data.expenses[1].split, { mode: 'percent', members: [1, 2], percent: { 1: 60, 2: 40 } });
   assert.deepEqual(data.expenses[1].shares, [{ member: 1, amount: 2748 }, { member: 2, amount: 1832 }]);
   assert.deepEqual(Object.keys(data.settlements[0]), ['id', 'from_member', 'to_member', 'amount', 'day', 'way', 'repeating_id', 'due_day', 'created_by', 'created_at', 'deleted_at']);

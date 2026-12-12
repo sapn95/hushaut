@@ -4,7 +4,7 @@
 // sends the booking. It reads the fields, never keeps a copy of them: what is
 // on screen is what is sent.
 import { go } from './lib/api.js';
-import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, showBanner } from './lib/form.js';
+import { clearErrors, clientId, fieldError, focusFirstInvalid, report, resetClientId, send, setBusy, showBanner } from './lib/form.js';
 import { formatAmount, parseAmount } from './lib/money.js';
 import { normalizePeriod, periodDays } from './lib/period.js';
 import { readSchedule, scheduleProblems, showSchedulePreview } from './lib/schedule.js';
@@ -317,14 +317,23 @@ async function submitForm() {
   const result = await send(form, editing ? 'PUT' : 'POST', editing ? `${api}/${editing}` : api, body);
   if (result.busy) return;
   if (result.status === 200 || result.status === 201) {
-    resetClientId(form);
     if (repeating) {
+      resetClientId(form);
       go(Number.isSafeInteger(result.data?.id) ? `/repeating/${result.data.id}?saved=1` : '/repeating?saved=1');
       return;
     }
+    // The receipt photo (receipt.js) goes after the expense, in a request of its own, so that a failed photo never loses the expense. The client id stays until then: a second press books nothing twice.
+    const id = editing ? Number(editing) : result.data?.id;
+    let photo = null;
+    if (typeof form.afterSave === 'function' && Number.isSafeInteger(id)) {
+      setBusy(form, true);
+      photo = await form.afterSave({ id, version: result.data?.version });
+    }
+    resetClientId(form);
     const month = typeof result.data?.day === 'string' ? result.data.day.slice(0, 7) : null;
-    // The flag makes the target page say that the save arrived.
-    go(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
+    // The flags make the target page say that the save arrived, and when the photo did not.
+    if (photo === 'failed') go(`/expenses/${id}?saved=1&receipt=failed`);
+    else go(editing ? `/expenses/${editing}?saved=1` : month ? `/expenses?month=${month}&saved=1` : '/expenses?saved=1');
     return;
   }
   // Somebody else saved first. The answer names the stored version: sending

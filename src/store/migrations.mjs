@@ -977,4 +977,40 @@ export const MIGRATIONS = [
       BEGIN SELECT RAISE(ABORT, 'push due crosses households'); END;
     `,
   },
+  {
+    version: 13,
+    // The receipt photo of an expense (0.15.0, docs/adr/0013-receipt-photo.md).
+    //
+    // One row per expense at most: the expense id is the key. The bytes are in
+    // the database so that the dump, which is the database, holds them and no
+    // second place has to be backed up. `type` is what the first bytes said
+    // (src/store/pictures.mjs `sniffImage`), never what a client claimed. The
+    // size limit here is the one of src/store/receipts.mjs (700 KiB) written a
+    // second time on purpose: a row that bypasses the store still cannot be
+    // bigger. `etag` is the first 16 hex characters of the SHA-256 and goes
+    // into the address of the picture. There is no `created_by`: the history
+    // row says who, and a member must stay removable. A trigger refuses a row
+    // whose household is not the household of its expense.
+    sql: `
+      CREATE TABLE expense_receipt (
+        expense_id INTEGER PRIMARY KEY REFERENCES expense(id),
+        household_id INTEGER NOT NULL REFERENCES household(id),
+        type TEXT NOT NULL CHECK (type IN ('image/jpeg', 'image/png', 'image/webp')),
+        bytes BLOB NOT NULL CHECK (length(bytes) BETWEEN 1 AND 716800),
+        etag TEXT NOT NULL CHECK (length(etag) = 16),
+        width INTEGER NOT NULL CHECK (width BETWEEN 1 AND 2400),
+        height INTEGER NOT NULL CHECK (height BETWEEN 1 AND 2400),
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX expense_receipt_household ON expense_receipt(household_id);
+
+      CREATE TRIGGER expense_receipt_household_insert BEFORE INSERT ON expense_receipt
+      WHEN NEW.household_id IS NOT (SELECT household_id FROM expense WHERE id = NEW.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'receipt crosses households'); END;
+      CREATE TRIGGER expense_receipt_household_update BEFORE UPDATE ON expense_receipt
+      WHEN NEW.household_id IS NOT OLD.household_id OR NEW.expense_id IS NOT OLD.expense_id
+        OR NEW.household_id IS NOT (SELECT household_id FROM expense WHERE id = NEW.expense_id)
+      BEGIN SELECT RAISE(ABORT, 'receipt crosses households'); END;
+    `,
+  },
 ];

@@ -125,6 +125,13 @@ export const ERROR_KEYS = [...new Set([
   'error.picture.size',
   'error.picture.type',
   'error.picture.switch',
+  // receipt photos
+  'error.receipt.empty',
+  'error.receipt.size',
+  'error.receipt.type',
+  'error.receipt.unreadable',
+  'error.receipt.dimensions',
+  'error.receipt.quota',
   // events
   'error.event.title',
   'error.event.place',

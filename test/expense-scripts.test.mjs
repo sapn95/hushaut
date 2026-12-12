@@ -699,3 +699,44 @@ test('a repeating expense with a wrong schedule is refused before anything is se
   await gap.submit();
   assert.equal(gap.slots['interval_months-error'].textContent, 'Interval.');
 });
+
+// ----- the receipt photo hook (public/receipt.js sets `form.afterSave`) ----------
+
+test('a saved new expense calls the receipt hook with its id and version, and goes on to the list; a failed photo goes to the expense page', async () => {
+  const w = formWorld({ answer: () => ({ status: 201, json: async () => ({ id: 7, version: 1, day: '2026-12-04' }) }) });
+  const asked = [];
+  w.form.afterSave = async arg => { asked.push(arg); return 'ok'; };
+  await w.submit();
+  assert.deepEqual(plain(asked), [{ id: 7, version: 1 }]);
+  assert.deepEqual(w.location.assigned, ['/expenses?month=2026-12&saved=1']);
+  w.form.dataset.clientId = undefined;
+  const failing = formWorld({ answer: () => ({ status: 201, json: async () => ({ id: 8, version: 1, day: '2026-12-04' }) }) });
+  failing.form.afterSave = async () => 'failed';
+  await failing.submit();
+  assert.deepEqual(failing.location.assigned, ['/expenses/8?saved=1&receipt=failed'], 'the expense is saved, and the page says the photo is not');
+  const nothing = formWorld({ answer: () => ({ status: 201, json: async () => ({ id: 9, version: 1, day: '2026-12-04' }) }) });
+  nothing.form.afterSave = async () => null;
+  await nothing.submit();
+  assert.deepEqual(nothing.location.assigned, ['/expenses?month=2026-12&saved=1'], 'no photo, nothing changes');
+});
+
+test('an edit calls the hook with the version the save answered, and an expense that was not saved never calls it', async () => {
+  const edit = formWorld({ dataset: { id: '5', version: '2' }, answer: () => ({ status: 200, json: async () => ({ id: 5, version: 3, day: '2026-12-04' }) }) });
+  const asked = [];
+  edit.form.afterSave = async arg => { asked.push(arg); return 'ok'; };
+  await edit.submit();
+  assert.deepEqual(plain(asked), [{ id: 5, version: 3 }]);
+  assert.deepEqual(edit.location.assigned, ['/expenses/5?saved=1']);
+  const refused = formWorld({ answer: () => ({ status: 400, json: async () => ({ error: 'Bad.', field: 'amount' }) }) });
+  let called = 0;
+  refused.form.afterSave = async () => { called += 1; return 'ok'; };
+  await refused.submit();
+  assert.equal(called, 0);
+  assert.deepEqual(refused.location.assigned, []);
+  // A repeating entry has no receipt, whatever the form holds.
+  const entry = formWorld({ repeating: true, answer: () => ({ status: 201, json: async () => ({ id: 7 }) }) });
+  entry.form.afterSave = async () => { called += 1; return 'failed'; };
+  await entry.submit();
+  assert.equal(called, 0);
+  assert.deepEqual(entry.location.assigned, ['/repeating/7?saved=1']);
+});

@@ -30,8 +30,9 @@ export const NORA = 'nora@example.com';
  * fetcher of the sign-in picture for the app (with a fetch of the test's own),
  * and the option is off without it. `push({ stores, log })` builds the Web Push
  * service for the app, `{ publicKey, notifier }`, the same way (off without it).
+ * `receiptReader({ log })` builds the receipt reader (over a fake `fetch`), off without it.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures, push } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, version = '0.0.0-test', routes, founders, signInPictures, push, receiptReader } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
   const lines = [];
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
@@ -54,6 +55,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
     ...(routes ? { routes } : {}),
     ...(signIn ? { signInPictures: signIn } : {}),
     ...(pushService ? { push: pushService } : {}),
+    ...(receiptReader ? { receiptReader: receiptReader({ log: line => lines.push(line) }) } : {}),
     allowedOrigin: origin,
     version,
     timeZone: 'Europe/Zurich',

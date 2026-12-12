@@ -1,7 +1,7 @@
 // Die QR-Rechnung einlesen und das Teilen an hushaut: die Texte der Seite für eine neue Ausgabe.
 export default {
   'scan.title': 'Rechnung einlesen',
-  'scan.intro': 'Die Angaben füllen nur das Formular aus. Gebucht wird erst, wenn du auf Speichern tippst. Das Bild und der Code bleiben auf deinem Gerät.',
+  'scan.intro': 'Die Angaben füllen nur das Formular aus. Gebucht wird erst, wenn du auf Speichern tippst. Dieses Auslesen läuft nur auf deinem Gerät: Das Bild und der Code gehen nirgends hin.',
   'scan.camera': 'Rechnung scannen',
   'scan.photo': 'Foto wählen',
   'scan.close': 'Schliessen',

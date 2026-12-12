@@ -38,6 +38,8 @@ test('access mode with everything set: defaults, normalisation, and a frozen res
     signInPicture: false,
     vapid: null,
     vapidMissing: [],
+    receiptModel: null,
+    receiptModelMissing: [],
     commit: 'unknown',
   });
   assert.ok(Object.isFrozen(config));

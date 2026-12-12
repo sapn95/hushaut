@@ -59,6 +59,48 @@ function vapidSettings(env) {
   return { vapid: Object.freeze({ publicKey: env.VAPID_PUBLIC_KEY, publicBytes: keys.publicBytes, privateKey: keys.privateKey, subject }), missing: [] };
 }
 
+/** How long the receipt model may take, in seconds, when RECEIPT_MODEL_TIMEOUT says nothing. */
+export const RECEIPT_MODEL_TIMEOUT_DEFAULT = 60;
+
+/**
+ * The settings of reading a receipt photo with the operator's own model. Both
+ * RECEIPT_MODEL_URL and RECEIPT_MODEL missing is the normal case: the feature
+ * is off and `receiptModel` is null. One of them missing is a half-finished
+ * setup, which also leaves it off, and `missing` names the variable so that the
+ * start can say so. A value that is there but wrong is a ConfigError, whichever
+ * way the other one stands, because it would only show up when somebody presses
+ * the button. The address is the operator's own: there is no list of hosts,
+ * but it must be a bare base address (http or https, a host, no credentials, no
+ * query, no fragment) and the message never repeats it.
+ */
+function receiptModelSettings(env) {
+  let url = null;
+  if (env.RECEIPT_MODEL_URL) {
+    let parsed;
+    try {
+      parsed = new URL(env.RECEIPT_MODEL_URL);
+    } catch {
+      throw new ConfigError('RECEIPT_MODEL_URL must be a URL such as http://model.example.com:11434');
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new ConfigError('RECEIPT_MODEL_URL must be an http or https URL');
+    if (!parsed.hostname) throw new ConfigError('RECEIPT_MODEL_URL must name a host');
+    if (parsed.username || parsed.password) throw new ConfigError('RECEIPT_MODEL_URL must not carry a user name or a password');
+    if (parsed.search || parsed.hash) throw new ConfigError('RECEIPT_MODEL_URL must be a base address, without a query or a fragment');
+    url = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  }
+  if (env.RECEIPT_MODEL && !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/.test(env.RECEIPT_MODEL)) {
+    throw new ConfigError('RECEIPT_MODEL must be a model name such as llava:13b (letters, digits and . _ : / @ -, at most 100)');
+  }
+  let timeoutS = RECEIPT_MODEL_TIMEOUT_DEFAULT;
+  if (env.RECEIPT_MODEL_TIMEOUT) {
+    timeoutS = Number(env.RECEIPT_MODEL_TIMEOUT);
+    if (!/^\d{1,3}$/.test(env.RECEIPT_MODEL_TIMEOUT) || timeoutS < 1 || timeoutS > 300) throw new ConfigError('RECEIPT_MODEL_TIMEOUT must be a whole number of seconds from 1 to 300');
+  }
+  const missing = ['RECEIPT_MODEL_URL', 'RECEIPT_MODEL'].filter(name => !env[name]);
+  if (missing.length) return { receiptModel: null, missing: missing.length === 2 ? [] : missing };
+  return { receiptModel: Object.freeze({ url, model: env.RECEIPT_MODEL, timeoutMs: timeoutS * 1000 }), missing: [] };
+}
+
 /**
  * Turns `env` into the configuration, or throws a ConfigError. Pure: the
  * caller passes process.env, a test passes an object.
@@ -141,6 +183,7 @@ export function loadConfig(env) {
   if (!/^[0-9A-Za-z._-]{1,64}$/.test(commit)) throw new ConfigError('HUSHAUT_COMMIT must be a short commit id');
 
   const { vapid, missing: vapidMissing } = vapidSettings(env);
+  const { receiptModel, missing: receiptModelMissing } = receiptModelSettings(env);
 
   return Object.freeze({
     authMode,
@@ -157,6 +200,8 @@ export function loadConfig(env) {
     signInPicture,
     vapid,
     vapidMissing: Object.freeze(vapidMissing),
+    receiptModel,
+    receiptModelMissing: Object.freeze(receiptModelMissing),
     commit,
   });
 }

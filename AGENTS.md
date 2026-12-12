@@ -44,7 +44,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the icons, `node:sqlite` for storage.
 - Only `src/store/db.mjs` imports `node:sqlite`. A test enforces it.
 - A household owns every row. Stores are bound: `stores.forHousehold(id)`
-  returns `members`, `household`, `expenses`, `settlements`, `events`,
+  returns `members`, `household`, `expenses`, `receipts`, `settlements`, `events`,
   `list`, `feeds` (a member's own link), `repeating`, `ledger`, `close` and `exporter` for that one household, and a handler reaches them through
   `ctx.stores`. Only `stores.access` is unbound (memberships, starting a
   household), and `stores.feeds.lookup(token)`, which has no household because
@@ -263,6 +263,42 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   `has_picture`), and the dump holds it. The pages write the digest into the
   address (`?v=`), which makes the cached answer `immutable`. A preview is the
   canvas, because `img-src` has no `blob:`.
+- An expense's receipt photo is a row of `expense_receipt` (migration 13, key =
+  expense id, cross-household trigger) behind `forHousehold(id).receipts` in
+  `src/store/receipts.mjs`. It is a write on the expense: `set` and `remove`
+  quote the expense `version`, go through `guardStored` (deleted is 409, a closed
+  month 423), bump the version and write a history row (`receipt_set`,
+  `receipt_replace`, `receipt_remove`, no snapshot). The limits live in that file
+  (`RECEIPT_MAX` 700 KiB, because a base64 body has to stay under the 1 MiB
+  `LIMIT_MAX` of a route; 2400 pixels, read from the header by
+  `src/store/image-size.mjs`; 300 receipts and 100 MiB per household, a 409) and
+  the table repeats the size check. `checkReceipt` is the one check, used by the
+  store and by the reading route. The bytes are in no export (`receipt` is
+  `null` or `{ type, size, digest, width, height }`), no log line and no history
+  row, and the dump holds them. Expenses are only deleted softly, so a receipt
+  stays with a deleted expense; if a purge is ever added it deletes the receipt in
+  the same transaction. The browser scales (`public/receipt.js`: 1600 pixels,
+  white background, JPEG, so EXIF is gone), the preview is a canvas, and the CSP
+  has no `blob:`. The photo goes after the expense, in a request of its own:
+  `expense-form.js` calls `form.afterSave({ id, version })` (set by `receipt.js`)
+  and lands on `/expenses/<id>?saved=1&receipt=failed` when it answers `'failed'`.
+  `checkReceipt` also walks the whole file (`cleanImage`: a header with no data or no end marker is refused) and cuts the metadata out, so the server does not rely on the browser for the location. The answer is `private, no-cache`, never `immutable`: a removal has to reach a browser. A page that shows the photo still writes `?v=<digest>` into its address.
+- Reading a receipt is off unless `RECEIPT_MODEL_URL` and `RECEIPT_MODEL` are set
+  (`receiptModel` in the config, null otherwise; one of the two alone is off and
+  named at the start, a malformed value stops it). `src/receipt/reader.mjs` is the
+  one place that talks to the model: a fixed prompt, `POST {url}/api/chat`,
+  `redirect: 'manual'`, a deadline over the whole request, an answer read up to 64
+  KiB, one request at a time and three waiting, one place per member (`key`), a time limit that counts from the ask, and a dropped job when the client disconnects (`signal`). The answer is untrusted:
+  `parseReading` keeps four values under the rules of a typed entry (`parseAmount`,
+  `isDay`, the purpose cut to 80 characters without control characters) and drops
+  every other key. It logs one fixed line with the class of the status and never
+  the photo, the answer or the address. `POST /api/receipt/read` is a 404 without
+  the settings, checks the photo with `checkReceipt` before it goes anywhere and
+  answers `{ values }` or 429, 502, 504 with a text. The page shows the button, the
+  sentence about where the photo goes and the note that a model read it only when
+  the reader exists, and `receipt.js` writes the values with `.value`, never
+  markup. A new text key for a reading failure is written out in the route's table
+  (the i18n test finds keys by their literal text).
 - Web Push is on only with all of `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Sends go only to the hosts in `src/push/endpoint.mjs`, never follow redirects, and log fixed lines. Never log or export an endpoint, key or payload. A new push host or kind needs an ADR change (0012) and a README line.
 - A member's sign-in picture is the option `SIGNIN_PICTURE=1`, off by default
   (`src/web/signin-picture.mjs`). It has its own table and flag
@@ -451,6 +487,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/web/routes/`, `pages/` | One file per feature: its routes, and the HTML they answer with. `admin` is the administration page, `switch` the choice between households, `calendar` and the `calendar-*` pages the calendar, `repeating` the repeating entries (list, form, one entry) and `year` the year view, `list` the shopping list and `close` the month close. `choice.mjs` picks the household for a path without one |
 | `src/store/` | The one SQLite module, migrations, and a store per kind of row: members, pictures, household, expenses, settlements, budgets, events, the shopping list (`list.mjs`), feeds, ledger, the month close (`close.mjs`), export, plus `access.mjs` (memberships, starting a household) and `index.mjs` (`forHousehold`) |
 | `src/export/` | The CSV writer |
+| `src/store/receipts.mjs`, `image-size.mjs`, `src/receipt/reader.mjs`, `src/web/routes/receipt.mjs`, `pages/receipt-parts.mjs`, `public/receipt.js`, `public/receipt-detail.js` | The receipt photo and reading it with the operator's model. Limits and checks in the store, the model client in `reader.mjs`, the cards of the form and the expense page in `receipt-parts.mjs` |
 | `src/cal/` | iCalendar writer, zone arithmetic, repetition (`occurrences.mjs`), the days an occurrence is shown on (`span.mjs`), a member's feed (`feed.mjs`), the categories (`categories.mjs`), the test feed |
 | `src/i18n/` | German and English texts, one file per feature |
 | `public/` | Browser scripts (`scan.js` reads a bill into the new-expense form), stylesheet, service worker (also takes a shared item and keeps the shopping list page for offline use), fonts, icon source |
@@ -567,7 +604,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   from `household.carry().source`: `settle.start_balance` in the first month,
   `settle.carry_close` ("Carried over from {month}") after a close. Reading the
   start rows alone (`household.start()`) shows nothing after a close.
-- `test/i18n.test.mjs` lists the key prefixes it looks for: `close` is one.
+- `test/i18n.test.mjs` lists the key prefixes it looks for: `close` and `receipt` are two.
+- `expense-detail.mjs` imports the till `receipt()` from `parts.mjs`. The photo of an expense is passed to the page as `photo`, never as `receipt`, which would shadow it.
+- A base64 body of a photo has to stay under `LIMIT_MAX` (1 MiB) of the router. That is why a receipt may weigh 700 KiB and not 1.5 MB.
 - The export holds `carry` (every row) and `household.open_month`. The member
   page of the administration reads `carry` to decide who can be removed,
   because a carry row, even one of 0, refers to a member.
@@ -580,6 +619,6 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   page and the feed draw them from `waste`.
 - The household notes can hold a password. Never log the body, never put it in
   the feed, and the history row keeps the length only. The JSON export has it.
-- Migration 12 is the newest. A new test of a table list (`db.test.mjs`) and
+- Migration 13 is the newest (the receipt photo; 12 is Web Push). A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.

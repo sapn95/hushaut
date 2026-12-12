@@ -1748,3 +1748,43 @@ form[hidden] { display: none; }
 .notes-current { display: flex; flex-direction: column; gap: 6px; }
 .notes-current[hidden] { display: none; }
 .waste-label[hidden] { display: none; }
+
+/* ---- the receipt photo: on the expense form and on the expense page ------------ */
+
+.receipt-thumb { display: block; max-width: 100%; max-height: 14rem; width: auto; height: auto; object-fit: contain; border-radius: 8px; border: 1.5px solid var(--line); background: var(--card); }
+.receipt-open { display: block; max-width: 100%; margin: 0 0 12px; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.receipt-current { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.receipt-tools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.receipt-preview { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.receipt-canvas { display: block; max-width: 100%; max-height: 20rem; width: auto; height: auto; border-radius: 8px; border: 1.5px solid var(--line); }
+.receipt-read { margin-top: 12px; }
+.receipt-state { margin: 12px 0 0; font-weight: 600; }
+.receipt-preview[hidden], .receipt-read[hidden], .receipt-state[hidden], .receipt-current [hidden], #receipt-read-note[hidden] { display: none; }
+#receipt-read-note { margin-top: 12px; }
+/* A failed reading is an error, in the colour of one, with a sign, so that it is not taken for the success line. */
+.receipt-state[data-state="error"] { color: var(--negative); }
+.receipt-state[data-state="error"]::before { content: "\26A0\FE0E\00A0"; }
+/* The label under a field that a reading filled. The text carries the meaning; the left edge only helps the eye. */
+.read-mark { margin: 4px 0 0; padding-left: 8px; border-left: 3px solid var(--ink); font-weight: 600; }
+.read-mark[hidden] { display: none; }
+/* A saved photo marked for removal no longer looks kept. */
+.receipt-current[data-removing] .receipt-thumb { opacity: 0.4; filter: grayscale(1); border-style: dashed; }
+/* The reading button while it works: dimmed, still focusable. */
+#receipt-read[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+/* The large photo: as big as the screen allows, never beyond it. */
+.receipt-dialog { width: min(48rem, 100%); }
+.receipt-large { display: block; max-width: 100%; max-height: 75vh; width: auto; height: auto; margin: 0 auto; object-fit: contain; }
+
+/* The file field keeps the browser's own control; only its button takes the theme, so it is readable in the dark theme too. */
+#receipt-file::file-selector-button,
+#receipt-camera-file::file-selector-button {
+  margin-right: 12px;
+  padding: 6px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
