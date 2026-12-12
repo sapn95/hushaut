@@ -95,7 +95,7 @@ ${button({ label: t(language, 'expenses.delete'), kind: 'danger-fill', type: 'su
  * is true after a save (`?saved=1`). The effect of a deleted expense is the
  * one it would have if it were restored: it counts for nothing today.
  */
-export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false, base = '', photo = null, uploadFailed = false }) {
+export function expenseDetailPage({ member, language, version, nav, timeZone, expense, history, members, locked, saved = false, base = '', photo = null, uploadFailed = false, stayed = 0 }) {
   const text = key => t(language, key);
   const who = people({ members, viewer: member.id, language });
   const effect = effectOf(expense, member.id);
@@ -143,8 +143,14 @@ ${button({ label: text('expenses.delete'), kind: 'danger', id: 'delete-open' })}
 ${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expenses/${expense.id}/edit` })}
 </div>`;
   }
+  // Any live expense can start a fixed cost, also one in a closed month: the template books from today on.
+  const repeat = !deleted && !expense.repeating_id
+    ? `<div class="btn-row">${button({ label: text('expenses.repeat_action'), kind: 'secondary', href: `${base}/repeating/new?kind=expense&from=${expense.id}` })}</div>\n<p class="hint">${esc(text('expenses.repeat_hint'))}</p>`
+    : '';
   const notice = [
     saved ? banner({ kind: 'info', text: text('expenses.saved') }) : '',
+    // Items that stayed on the shopping list because somebody unchecked them while the form was open.
+    stayed > 0 ? banner({ kind: 'info', text: t(language, 'expenses.finish_left', { count: stayed }) }) : '',
     // The expense was saved and its photo was not (`?receipt=failed`): said once, with the way to try again in the text.
     uploadFailed && !photo ? uploadFailedNotice(language) : '',
     deleted ? banner({ kind: 'info', text: text('expenses.deleted_notice') }) : locked ? banner({ kind: 'info', text: text('expenses.locked_notice'), action: { href: `${base}/close`, label: text('close.card_action') } }) : '',
@@ -154,7 +160,8 @@ ${button({ label: text('expenses.edit'), kind: 'primary', href: `${base}/expense
 ${receipt({ label: categoryText(language, expense.category), meta: showDay(expense.day, language, 'full'), body: paper, ariaLabel: text('expenses.receipt') })}
 <div class="detail-meta">${lines.map(l => `<p class="hint">${esc(l)}</p>`).join('\n')}${fromEntry}</div>
 ${receiptDetailCard({ language, expense, receipt: photo, editable: !deleted && !locked, base })}
-${actions}`;
+${actions}
+${repeat}`;
   const right = card({ title: text('expenses.history'), body: historyList({ history, who, language, timeZone }) });
   return appPage({
     member,

@@ -175,11 +175,13 @@ test('the page: the link "record as expense" carries the checked items as the pu
   const html = (await call('/list')).body;
   const href = /<a class="btn btn-primary" href="([^"]*)" id="list-expense"/.exec(html)[1];
   // The newest checked comes first, as in the cart.
-  assert.equal(href, `/h/1/expenses/new?purpose=${encodeURIComponent('Example_Bread & Butter, Example_Milk')}&amp;category=groceries`);
+  assert.equal(href, `/h/1/expenses/new?purpose=${encodeURIComponent('Example_Bread & Butter, Example_Milk')}&amp;category=groceries&amp;finish=${b.id}.${a.id}`);
   const form = (await call(href.replaceAll('&amp;', '&'))).body;
   assert.match(form, /<input id="purpose" name="purpose"[^>]* value="Example_Bread &amp; Butter, Example_Milk"/);
   assert.match(form, /<option value="groceries" selected>Lebensmittel<\/option>/);
   assert.doesNotMatch(form, /<option value="" selected>/);
+  // The ids go on to the form, which sends them with the expense: the cart is emptied by that save and by nothing else.
+  assert.match(form, new RegExp(`data-finish="${b.id},${a.id}"`));
 }));
 
 test('the new-expense form without a query is as it was, and a bad purpose or category is left out', () => withHome(async ({ call, members }) => {

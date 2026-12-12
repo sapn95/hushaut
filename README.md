@@ -7,6 +7,12 @@ it has no runtime dependency.
 
 ## State
 
+0.17.0 closes gaps between the concept and the app. The household has a
+standard split (More, Standard split). The shopping list ends with "Finish
+shopping". Fixed costs can be approximate or paid by each person directly, a
+fixed cost can be made from an expense, and the calendar shows the days they
+fall due. See the feature list below and decision 15.
+
 0.16.0 adds an MCP server for AI assistants, in `mcp/` (see "An MCP server").
 It is a client of the app's own API, acts as the signed-in person and is not in
 the image. The app got a few JSON reads for it: `GET /api/households`,
@@ -115,15 +121,52 @@ browser, as an installed app, and in a desktop browser.
   deletes them in one step. An item can be edited and deleted, and "Undo"
   brings a deleted one back. A thing is listed once, without regard to case
   (umlauts too): adding a text that is open already changes nothing, and an
-  edit or an undo that would make a second one is refused. "Record as expense" opens the form for a new expense with the
+  edit or an undo that would make a second one is refused. "Finish shopping" opens the form for a new expense with the
   checked items as the purpose and the category groceries, and nothing is
-  booked until you save it. The JSON export holds the list as `list`.
+  booked and nothing leaves the cart until you save it. The JSON export holds the list as `list`.
   Without a connection (in the shop, no reception) the list still opens with
   the items it showed last, an add, a tick and an untick are kept on the device
   and shown at once with the words "not sent yet", and they are sent in order
   when the connection is back. Editing, deleting and "Empty the cart" need the
   connection and are switched off with a hint meanwhile. See "The shopping list
   without a connection".
+- Standard split (0.17.0, More, Standard split): the household says how a new
+  expense is shared when nobody chooses: equal among every active member
+  (what it always was), or whole percentages that add up to 100. Any member
+  may change it, as any member may enter an expense, and the history says who.
+  A new expense form starts from it and can still be changed. The MCP tool
+  `hushaut_expense_add` uses it when it gets no split and says which one it
+  used. A saved percent split that no longer fits the active members (somebody
+  moved out or in) is not used: the form starts equal and says so, and the
+  saved percentages come back when the same people fit again. Expenses that
+  exist never change. The JSON export holds it as `default_split`.
+- Finish shopping (0.17.0): when the cart has items, the list page leads with
+  "Finish shopping". It opens the new-expense form with the checked items as
+  the purpose. The cart is emptied only when that expense is saved, in the
+  same transaction, so an abandoned form loses nothing, and a refused save
+  keeps the cart. "Empty the cart" stays as the smaller action. Offline, the
+  link is switched off like the other actions that need the connection, with
+  the same hint: the form and the save need the server, and an expense
+  entered while changes still wait on the device would not match the cart.
+- Fixed costs, 0.17.0. "Amount is approximate" (an electricity bill): the
+  entry waits on its due day. The overview and the fixed-costs page show
+  "due: enter the amount" with the last amount as the suggestion, and the
+  amount you confirm books the day and becomes the next estimate. While a due
+  day waits, the entry cannot be paused, ended, rescheduled or made exact, and
+  the next due days wait behind it (the page shows the oldest and counts the
+  rest). The clock never books an estimate and sends no new notification.
+  "Each person pays directly" (rent each flatmate pays the landlord): the
+  entry books each person's part as paid by that person for that person, so
+  the month view counts it and nobody owes anybody. "Repeat" on an expense
+  opens the template form prefilled from it. The top of the page shows the
+  monthly sums for the household and for you (a yearly cost over 12, a
+  quarterly one over 3, estimates marked, direct entries with your part).
+- The calendar shows the due days of fixed costs (a mark in the month grid,
+  the day panel and the agenda), with the amount for members only. The
+  calendar feed does not hold them.
+- Overview (0.17.0): the shopping card names the first five open items and
+  counts the rest, a card lists fixed costs that wait for an amount, and the
+  chores card already shows the household's week with your own first.
 - Budgets (0.7.0, More, Budgets): a monthly amount in CHF per category, set
   by any member, for the categories that need one. A budget holds from a month
   on, until it is changed, so a raise in March does not rewrite January. The

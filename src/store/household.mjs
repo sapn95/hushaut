@@ -3,8 +3,9 @@
 // row is made by `access.createHousehold`, never from a GET, because the
 // month it names depends on the time zone.
 import { MAX_AMOUNT } from '../../public/lib/money.js';
+import { normalizeSplit } from '../../public/lib/split.js';
 import { ConflictError, ValidationError } from './errors.mjs';
-import { checkContext, cleanText, isMonth, monthOf, requireAdmin, requireHousehold, todayIn, writeOp } from './shared.mjs';
+import { checkContext, checkVersion, cleanText, isMonth, monthOf, requireAdmin, requireHousehold, todayIn, writeOp } from './shared.mjs';
 
 const ID_KEY = /^[1-9][0-9]{0,14}$/;
 
@@ -128,5 +129,82 @@ export function createHousehold(db, { householdId, timeZone }) {
     });
   }
 
-  return { get, rename, start, carry, setStart };
+  /** The ids of the active members, ascending. */
+  const activeIds = () => db.all('SELECT id FROM member WHERE household_id = ? AND active = 1 ORDER BY id', householdId).map(row => row.id);
+
+  /**
+   * The standard split of the household, as it applies today: `{ mode, members,
+   * percent, version, fell_back, saved }`. `mode` is `equal` or `percent`,
+   * `members` the active members, `percent` the table of a percent default
+   * (member id to whole percent, null for equal) and `version` the number of
+   * saves (0: nobody saved one, the split is equal). A percent default holds
+   * the table of the members it was saved for. When the active members are
+   * not exactly those any more (somebody joined, left or was set inactive) it
+   * no longer fits: the split is then equal, `fell_back` is true and `saved`
+   * is the table that no longer fits, so a page can say so. The row is kept:
+   * a member who comes back makes it fit again. Nothing here ever changes an
+   * expense that was booked.
+   */
+  function defaultSplit() {
+    const row = db.get('SELECT mode, percent, version FROM household_split_default WHERE household_id = ?', householdId);
+    const members = activeIds();
+    if (!row) return { mode: 'equal', members, percent: null, version: 0, fell_back: false, saved: null };
+    if (row.mode === 'equal') return { mode: 'equal', members, percent: null, version: row.version, fell_back: false, saved: null };
+    const table = JSON.parse(row.percent);
+    const named = Object.keys(table).map(Number).sort((a, b) => a - b);
+    const fits = named.length === members.length && named.every((id, i) => id === members[i]);
+    return fits
+      ? { mode: 'percent', members, percent: table, version: row.version, fell_back: false, saved: null }
+      : { mode: 'equal', members, percent: null, version: row.version, fell_back: true, saved: table };
+  }
+
+  /**
+   * Saves the standard split: `input` is `{ version, mode: 'equal' }` or
+   * `{ version, mode: 'percent', percent: { '<memberId>': whole percent } }`
+   * with a percentage for every active member, adding up to 100. `version` is
+   * the one the caller read (0 while nobody saved one), a stale one is a
+   * StaleError. Any member may do it, as any member may book an expense; the
+   * history row says who did. Percent needs two active members. Returns the
+   * split as `defaultSplit()` reads it.
+   */
+  function setDefaultSplit(input, ctx) {
+    checkContext(ctx, db, householdId);
+    const version = input?.version;
+    if (!Number.isSafeInteger(version) || version < 0) throw new ValidationError('version', 'error.version.missing');
+    if (input.mode !== 'equal' && input.mode !== 'percent') throw new ValidationError('mode', 'error.split.mode');
+    return db.transaction(() => {
+      const row = db.get('SELECT mode, percent, version FROM household_split_default WHERE household_id = ?', householdId);
+      checkVersion(row?.version ?? 0, version);
+      let percent = null;
+      if (input.mode === 'percent') {
+        const members = activeIds();
+        if (members.length < 2) throw new ValidationError('mode', 'error.split_default.members');
+        const checked = normalizeSplit({ mode: 'percent', members, percent: input.percent });
+        if (!checked.ok) throw new ValidationError('percent', checked.key);
+        percent = checked.split.percent;
+      }
+      const before = row ? { mode: row.mode, percent: row.percent === null ? null : JSON.parse(row.percent), version: row.version } : null;
+      if (row) {
+        db.run(
+          'UPDATE household_split_default SET mode = ?, percent = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE household_id = ?',
+          input.mode, percent === null ? null : JSON.stringify(percent), ctx.by, ctx.now.toISOString(), householdId,
+        );
+      } else {
+        db.run(
+          'INSERT INTO household_split_default (household_id, mode, percent, version, updated_by, updated_at) VALUES (?, ?, ?, 1, ?, ?)',
+          householdId, input.mode, percent === null ? null : JSON.stringify(percent), ctx.by, ctx.now.toISOString(),
+        );
+      }
+      writeOp(db, householdId, ctx, { entity: 'split_default', action: 'set', before, after: { mode: input.mode, percent, version: (row?.version ?? 0) + 1 } });
+      return defaultSplit();
+    });
+  }
+
+  /** The saved row for the export, or null: `{ mode, percent, version, updated_by, updated_at }`. */
+  function exportSplit() {
+    const row = db.get('SELECT mode, percent, version, updated_by, updated_at FROM household_split_default WHERE household_id = ?', householdId);
+    return row ? { ...row, percent: row.percent === null ? null : JSON.parse(row.percent) } : null;
+  }
+
+  return { get, rename, start, carry, setStart, defaultSplit, setDefaultSplit, exportSplit };
 }

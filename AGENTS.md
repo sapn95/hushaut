@@ -498,6 +498,44 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   their fields one by one and use the store call of their page. `/api/household`
   carries no address and no role.
 
+- The standard split (migration 14, table `household_split_default`, one row per
+  household, `household.defaultSplit()` and `setDefaultSplit()`). No row means
+  equal, as before. Any member may save it (as any may enter an expense), with
+  the version they read (0 while none is saved). A percent default that does
+  not match the active members exactly is not used: `defaultSplit()` answers
+  equal with `fell_back: true`, and the saved row waits. It is only a start for
+  a new form and a default for the MCP tool, never applied to a stored
+  expense. A new place that creates an expense without a split reads it from
+  here.
+- Finishing the shopping: `?finish=1.2.3` on the new-expense form, `data-finish`,
+  `finish_list` in the body of `POST /api/expenses`, `finishItems()` in
+  `src/store/list.mjs` inside the create transaction. Only checked, live items
+  of the household go; the rest is left alone. A refused or repeated save
+  takes nothing. The link on the list page is switched off offline.
+- Approximate fixed costs (`repeating.approx`): waiting is derived, never stored
+  (`waitingDays`: due, no row yet, entry runs). The clock (`bookDue`) skips
+  them; `confirm` books the oldest waiting day with the typed amount and makes
+  it the next estimate, and a repeat for a day that has a row writes nothing.
+  Pause, end, a new schedule and switching `approx` off are refused while a day
+  waits (`error.repeat.waiting`). Only expenses, and not with a fixed split.
+- Direct fixed costs (`repeating.direct`): one booking per person
+  (`expense.repeat_part` is the person's id, 0 for an ordinary booking), each
+  paid by that person for that person alone, so the month counts it and the
+  balance does not move. The unique index is `(repeating_id, due_day,
+  repeat_part)`. The first person of the split is the stored payer.
+- A direct part keeps its payer: `expenses.update` refuses another one
+  (`error.expense.part_payer`, field `paid_by`) before the CHECK of migration 14
+  does, and the edit form offers only that person (`partOf()`). The amount of a
+  direct entry is cut with the period and the stays, like any period expense, in
+  the store and in `buildYear`. A confirmed amount is booked with
+  `created_by` of the person who entered it; the clock books as the system.
+  `dueOn()` leaves out a day that `bookFrom()` never books, unless it has a row.
+  The page is called "Fixkosten" / "Fixed costs" everywhere, and the monthly
+  parts of the people are cut from the rounded household month, so they add up.
+- `dayExtras` (calendar) takes the clock and adds `fixed` per day from
+  `repeating.dueOn()`. The days of fixed costs are in the month, day panel and
+  agenda for members, and not in the feed.
+
 ## Map
 
 | Path | What |
@@ -517,6 +555,7 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 | `src/push/` (`crypto`, `endpoint`, `sender`, `messages`, `triggers`, `notifier`), `src/store/push.mjs`, `src/web/routes/push.mjs`, `public/push.js`, `public/lib/push.js` | Web Push. Crypto is RFC 8291/8292 on `node:crypto`. `endpoint.mjs` holds the host list. The dispatcher calls `notifier.afterWrite` after a household write is answered. `bin/hushaut.mjs` ticks the chore reminders every five minutes. Subscriptions and keys never reach the export, a log line or a payload |
 | `src/store/chores.mjs`, `waste.mjs`, `notes.mjs` | Chores and their rotation (`holdersBetween`, `leaveRotations`), waste days, the household notes. `src/cal/week.mjs` is the week arithmetic, `src/cal/waste.mjs` the days of a waste entry. Pages: `chores*.mjs`, `notes.mjs`, `calendar-chores.mjs` |
 | `mcp/` | The MCP server: `bin/hushaut-mcp.mjs` (the command), `src/` (`config`, `token`, `client`, `schema`, `money`, `results`, `tools`, `protocol`), `test/`, `README.md` |
+| `src/web/pages/split-default.mjs`, `routes/split-default.mjs`, `public/split-default.js`, `public/repeating-wait.js` | The standard split page and call; the "enter the amount" form of a waiting fixed cost |
 | `docs/adr/` | Decision records |
 
 ## Traps that happened
@@ -641,6 +680,6 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   page and the feed draw them from `waste`.
 - The household notes can hold a password. Never log the body, never put it in
   the feed, and the history row keeps the length only. The JSON export has it.
-- Migration 13 is the newest (the receipt photo; 12 is Web Push). A new test of a table list (`db.test.mjs`) and
+- Migration 14 is the newest (0.17.0: the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.

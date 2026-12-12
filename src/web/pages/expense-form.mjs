@@ -146,6 +146,27 @@ function periodOfField({ language, expense }) {
 }
 
 /**
+ * The two choices of a fixed cost that the concept names: who pays, and
+ * whether the amount is an estimate. "Each person pays directly" hides the
+ * payer (the script does, and the store books each person as their own
+ * payer); the sentence under the choice says what it does to the balance.
+ */
+function payerGroup({ language, expense, payers }) {
+  const text = key => t(language, key);
+  const direct = expense?.direct === 1;
+  const options = [['one', 'repeating.pay_one'], ['direct', 'repeating.pay_direct']].map(([value, key]) => ({ value, label: text(key), selected: (value === 'direct') === direct }));
+  return `${field({ id: 'pay', label: text('repeating.f_pay'), options, hint: text('repeating.f_pay_hint') })}
+<div id="payer-field"${direct ? ' hidden' : ''}>${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}</div>`;
+}
+
+/** The checkbox that makes the amount of a fixed cost an estimate. */
+function approxField({ language, expense }) {
+  const text = key => t(language, key);
+  return `<div class="check"><input type="checkbox" id="approx" name="approx" aria-describedby="approx-hint"${expense?.approx === 1 ? ' checked' : ''}><label for="approx">${esc(text('repeating.f_approx'))}</label></div>
+<p class="hint" id="approx-hint">${esc(text('repeating.f_approx_hint'))}</p>`;
+}
+
+/**
  * The form itself, without the page around it. `expense` is the stored
  * expense for an edit, or undefined for a new one. `members` is every member
  * (`stores.members.list()`). With `repeating` the same form writes a
@@ -153,14 +174,20 @@ function periodOfField({ language, expense }) {
  * goes to /api/repeating. `expense` is then the stored entry, which has the
  * same fields (purpose, amount, split) and an id and a version of its own.
  */
-export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '', prefill = null, receipt = null, receiptReader = null }) {
+export function expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, repeating = false, base = '', prefill = null, receipt = null, receiptReader = null, defaultSplit = null, finish = [], source = null, scheduleStart = null, lockedPayer = false }) {
   const text = key => t(language, key);
   const viewer = member.id;
   const editing = Boolean(expense);
   const rows = formRows({ members, viewer, expense });
   const two = rows.length === 2;
   const today = localDate(now, timeZone);
-  const split = expense?.split;
+  // A stored expense of somebody who has left cannot start a new fixed cost: the form then starts as a plain one.
+  const active = new Set(rows.map(m => m.id));
+  const usable = !editing && source && [...source.split.members, source.paid_by].every(id => active.has(id)) ? source : null;
+  const basis = expense ?? usable;
+  // A new form starts from the household's standard split when it is a percent one (equal is what the form does anyway).
+  const standard = !basis && defaultSplit?.mode === 'percent' ? { mode: 'percent', members: defaultSplit.members, percent: defaultSplit.percent } : null;
+  const split = basis?.split ?? standard ?? undefined;
   const mode = split?.mode ?? 'equal';
   const participants = new Set(split ? split.members : rows.map(m => m.id));
   const percent = split?.mode === 'percent'
@@ -172,8 +199,9 @@ export function expenseFormHtml({ member, language, timeZone, now, members, open
   const fixed = new Map(split?.mode === 'fixed' ? Object.entries(split.fixed).map(([id, amount]) => [Number(id), formatAmount(amount)]) : []);
   const start = { participants, percent, fixed };
 
-  const payers = rows.map(m => ({ value: m.id, label: shownName(m, { language, viewer }), selected: m.id === (expense?.paid_by ?? viewer) }));
-  const categories = [{ value: '', label: text('expenses.f_category_none'), selected: !expense && !prefill?.category }, ...CATEGORIES.map(c => ({ value: c, label: categoryText(language, c), selected: expense ? expense.category === c : prefill?.category === c }))];
+  // The part of a direct fixed cost keeps its payer (the store refuses another one), so the field offers only that person.
+  const payers = rows.filter(m => !lockedPayer || m.id === expense?.paid_by).map(m => ({ value: m.id, label: shownName(m, { language, viewer }), selected: m.id === (basis?.paid_by ?? viewer) }));
+  const categories = [{ value: '', label: text('expenses.f_category_none'), selected: !basis && !prefill?.category }, ...CATEGORIES.map(c => ({ value: c, label: categoryText(language, c), selected: basis ? basis.category === c : prefill?.category === c }))];
 
   // The days of the dates a person may pick. A repeating entry has no day of its own: its schedule has the days.
   const dayFields = repeating
@@ -182,14 +210,14 @@ export function expenseFormHtml({ member, language, timeZone, now, members, open
   const left = card({
     body: `<div class="field">
 <label for="amount">${esc(text('expenses.f_amount'))}</label>
-<div class="amount-input"><span class="amount-unit" aria-hidden="true">CHF</span><input class="input-amount" id="amount" name="amount" inputmode="decimal" autocomplete="off" aria-describedby="amount-hint amount-error" placeholder="0.00" aria-required="true" value="${esc(expense ? formatAmount(expense.amount) : '')}"></div>
+<div class="amount-input"><span class="amount-unit" aria-hidden="true">CHF</span><input class="input-amount" id="amount" name="amount" inputmode="decimal" autocomplete="off" aria-describedby="amount-hint amount-error" placeholder="0.00" aria-required="true" value="${esc(basis ? formatAmount(basis.amount) : '')}"></div>
 <p class="hint" id="amount-hint">${esc(`${text('expenses.f_amount_hint')} ${text('form.amount_hint')}`)}</p>
 <p class="field-error" id="amount-error" aria-live="polite" hidden></p>
 </div>
-${field({ id: 'purpose', label: text('expenses.f_purpose'), value: expense?.purpose ?? prefill?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
-${field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}${dayFields}
+${field({ id: 'purpose', label: text('expenses.f_purpose'), value: basis?.purpose ?? prefill?.purpose ?? '', extra: { maxlength: 80, autocomplete: 'off', 'aria-required': 'true' } })}
+${repeating ? payerGroup({ language, expense, payers }) : field({ id: 'paid_by', label: text('expenses.f_paid_by'), options: payers })}${dayFields}
 ${field({ id: 'category', label: text('expenses.f_category'), options: categories, extra: { 'aria-required': 'true' } })}
-${repeating ? periodOfField({ language, expense }) : periodGroup({ language, expense, mode })}`,
+${repeating ? `${periodOfField({ language, expense })}\n${approxField({ language, expense })}` : periodGroup({ language, expense, mode })}`,
   });
 
   const modes = ['equal', 'percent', 'fixed'].map(m => `<button type="button" id="mode-${m}" aria-pressed="${m === mode}">${esc(text(`expenses.mode_${m}`))}</button>`).join('');
@@ -205,13 +233,13 @@ ${rows.map(m => splitRow(m, { language, viewer, start, slider: two })).join('\n'
 ${preview({ rows, language, viewer })}
 </fieldset>`,
   });
-  const schedule = repeating ? scheduleCard({ language, entry: expense, today }) : '';
+  const schedule = repeating ? scheduleCard({ language, entry: expense ?? scheduleStart, today }) : '';
   // A repeating entry is not a purchase: it has no receipt. With `receiptReader` (a new expense, reading on) the card also has the button that reads the photo.
   const photo = repeating ? '' : receiptFormCard({ language, expense, receipt, reader: editing ? null : receiptReader, base });
   // The stays of every member, for the share of a period: written as data, read once by the script.
   const stays = Object.fromEntries(members.map(m => [String(m.id), { moved_in: m.moved_in ?? null, moved_out: m.moved_out ?? null }]));
   const cancel = repeating ? `${base}/repeating${editing ? `/${expense.id}` : ''}` : editing ? `${base}/expenses/${expense.id}` : `${base}/expenses`;
-  return `<form id="expense-form" class="expense-form" novalidate data-viewer="${viewer}" data-members="${rows.map(m => m.id).join(',')}" data-lang="${esc(language)}" data-stays="${esc(JSON.stringify(stays))}"${repeating ? ' data-repeating="expense"' : ''}${editing ? ` data-id="${expense.id}" data-version="${expense.version}"` : ''}${split?.mode === 'fixed' ? ` data-rest="${split.rest}"` : ''}${textAttrs(language)}>
+  return `<form id="expense-form" class="expense-form" novalidate data-viewer="${viewer}" data-members="${rows.map(m => m.id).join(',')}" data-lang="${esc(language)}" data-stays="${esc(JSON.stringify(stays))}"${repeating ? ' data-repeating="expense"' : ''}${!repeating && !editing && finish.length > 0 ? ` data-finish="${esc(finish.join(','))}"` : ''}${editing ? ` data-id="${expense.id}" data-version="${expense.version}"` : ''}${split?.mode === 'fixed' ? ` data-rest="${split.rest}"` : ''}${textAttrs(language)}>
 <div class="form-cols">
 <div class="col">${left}${schedule}</div>
 <div class="col">${right}${photo}</div>
@@ -230,7 +258,7 @@ ${button({ label: text('expenses.save'), kind: 'primary', type: 'submit' })}
  * `prefill` is `{ purpose, category }` for a new expense that starts filled
  * (the shopping list does that), and is ignored on an edit.
  */
-export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null, prefill = null, receipt = null, receiptReader = null }) {
+export function expenseFormPage({ member, language, version, nav, timeZone, now, members, openMonth, expense, base = '', shared = null, prefill = null, receipt = null, receiptReader = null, defaultSplit = null, finish = [], lockedPayer = false }) {
   const editing = Boolean(expense);
   const title = t(language, editing ? 'expenses.edit_title' : 'expenses.new_title');
   return appPage({
@@ -243,8 +271,8 @@ export function expenseFormPage({ member, language, version, nav, timeZone, now,
     header: { title, back: editing ? `/expenses/${expense.id}` : '/expenses' },
     // A new expense can be filled from a bill: the buttons above the form, the read-only box under it, and a script of its own that only writes into the form's fields.
     body: editing
-      ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, receipt })
-      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, prefill, receiptReader })}\n${scanBox({ language })}`,
+      ? expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, receipt, lockedPayer })
+      : `${scanCard({ language, shared })}\n${expenseFormHtml({ member, language, timeZone, now, members, openMonth, expense, base, prefill, receiptReader, defaultSplit, finish })}\n${scanBox({ language })}`,
     // The receipt script, like the scan script, runs after the form's own and only talks to it through the form element.
     script: editing ? ['expense-form.js', 'receipt.js'] : ['expense-form.js', 'scan.js', 'receipt.js'],
     nav,

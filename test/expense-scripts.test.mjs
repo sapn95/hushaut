@@ -41,11 +41,11 @@ const PERIOD_TEXTS = {
 function formWorld({ base = '', globals = {}, members = [[1, 'Luca'], [2, 'Mara']], viewer = 1, mode = 'equal', answer = () => ({ status: 201, json: async () => ({ day: '2026-12-04' }) }), dataset = {}, values = {}, period = false, repeating = false } = {}) {
   // A page with the period group has its fields and the fieldset that carries the refusal; a repeating one has a schedule where a booking has a day.
   const names = repeating
-    ? ['amount', 'purpose', 'category', 'paid_by', 'first_day', 'last_day', 'day_of_month', 'interval_months', 'weekend', 'period_of']
+    ? ['amount', 'purpose', 'category', 'paid_by', 'first_day', 'last_day', 'day_of_month', 'interval_months', 'weekend', 'period_of', 'pay']
     : ['amount', 'purpose', 'day', 'category', 'paid_by', ...(period ? ['period', 'period_from', 'period_to'] : [])];
   const page = fakeForm({
     names,
-    values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), first_day: '2026-12-01', last_day: '', day_of_month: '', interval_months: '1', weekend: 'on', period_of: '', period_from: '', period_to: '', ...values },
+    values: { amount: '23.15', purpose: 'Example_Coop', day: '2026-12-04', category: 'groceries', paid_by: String(viewer), first_day: '2026-12-01', last_day: '', day_of_month: '', interval_months: '1', weekend: 'on', period_of: '', pay: 'person', period_from: '', period_to: '', ...values },
     dataset: {
       members: members.map(m => m[0]).join(','), viewer: String(viewer), ...TEXTS, ...PERIOD_TEXTS, lang: 'de', ...(repeating ? { repeating: 'expense' } : {}), ...dataset,
     },
@@ -67,6 +67,8 @@ function formWorld({ base = '', globals = {}, members = [[1, 'Luca'], [2, 'Mara'
   extra['split-error'] = slotError;
   extra['preview-hint'] = element({ hidden: false });
   extra['owes-none'] = element({ hidden: true });
+  // The repeating form: the box that says the amount is approximate, and the payer's field that goes when each person pays directly.
+  if (repeating) Object.assign(extra, { approx: element({ checked: false }), 'payer-field': element({ hidden: false }) });
   for (const m of ['equal', 'percent', 'fixed']) extra[`mode-${m}`] = element();
   const rows = {};
   for (const [id, name] of members) {
@@ -669,7 +671,7 @@ test('a repeating expense sends its schedule instead of a day and a period, to t
   assert.equal(options.method, 'POST');
   assert.deepEqual(plain(w.body()), {
     amount: 2315, purpose: 'Example_Coop', category: 'groceries', paid_by: 1, split: { mode: 'equal', members: [1, 2] },
-    first_day: '2026-12-01', last_day: '2027-12-31', day_of_month: 31, interval_months: 3, weekend: 'on', period_of: '', kind: 'expense', client_id: 'Example-uuid-00000001',
+    first_day: '2026-12-01', last_day: '2027-12-31', day_of_month: 31, interval_months: 3, weekend: 'on', period_of: '', approx: false, direct: false, kind: 'expense', client_id: 'Example-uuid-00000001',
   });
   assert.deepEqual(w.location.assigned, ['/repeating/7?saved=1']);
 });
@@ -739,4 +741,14 @@ test('an edit calls the hook with the version the save answered, and an expense 
   await entry.submit();
   assert.equal(called, 0);
   assert.deepEqual(entry.location.assigned, ['/repeating/7?saved=1']);
+});
+
+test('finishing the shopping: when fewer items were taken off than were named, the person lands on the expense that says how many stayed', async () => {
+  const answer = finished => () => ({ status: 201, json: async () => ({ id: 9, day: '2026-12-04', finished }) });
+  const some = formWorld({ dataset: { finish: '1,2,3' }, answer: answer([1, 3]) });
+  await some.submit();
+  assert.deepEqual(some.location.assigned, ['/expenses/9?saved=1&left=1']);
+  const all = formWorld({ dataset: { finish: '1,2,3' }, answer: answer([1, 2, 3]) });
+  await all.submit();
+  assert.deepEqual(all.location.assigned, ['/expenses?month=2026-12&saved=1'], 'nothing stayed: the usual place');
 });

@@ -27,6 +27,8 @@ export const routes = [
         today: localDate(ctx.now, ctx.timeZone),
         me: ctx.member.id,
         members: members.list().map(m => ({ id: m.id, name: m.name, short: m.short, active: m.active === 1 })),
+        // The standard split as it applies today: `percent` (member id to whole percent) only for a percent split that still fits the active members.
+        default_split: (({ mode, percent, fell_back: fellBack, version }) => ({ mode, percent, fell_back: fellBack, version }))(household.defaultSplit()),
       });
     },
   },

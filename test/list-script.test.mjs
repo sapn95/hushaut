@@ -146,7 +146,7 @@ test('a tap checks the item at once: the row is in the cart before the answer, t
   assert.equal(page.rows[0].tick.attributes['aria-pressed'], 'true');
   assert.equal(page.doneWrap.hidden, false);
   assert.equal(page.emptyNote.hidden, true);
-  assert.equal(page.expenseLink.href, '/h/1/expenses/new?purpose=Example_Milk&category=groceries');
+  assert.equal(page.expenseLink.href, '/h/1/expenses/new?purpose=Example_Milk&category=groceries&finish=1');
   release();
   await settle();
   assert.deepEqual(plain(page.sent), [{ url: '/h/1/api/list/1/check', method: 'POST', body: { version: 1 } }]);
@@ -160,13 +160,13 @@ test('the cart shows the newest first, the purpose lists the checked items, and 
   await page.tap(page.rows[0]);
   await page.tap(page.rows[1]);
   assert.deepEqual(page.doneList.children.map(r => r.dataset.text), ['Example_Bread', 'Example_Milk']);
-  assert.equal(page.expenseLink.href, `/h/1/expenses/new?purpose=${encodeURIComponent('Example_Bread, Example_Milk')}&category=groceries`);
+  assert.equal(page.expenseLink.href, `/h/1/expenses/new?purpose=${encodeURIComponent('Example_Bread, Example_Milk')}&category=groceries&finish=2.1`);
   assert.equal(page.emptyNote.hidden, false, 'nothing left to buy');
   await page.tap(page.rows[0]);
   assert.deepEqual(plain(page.sent.at(-1)), { url: '/h/1/api/list/1/uncheck', method: 'POST', body: { version: 2 } });
   assert.deepEqual(page.openList.children.map(r => r.dataset.text), ['Example_Milk']);
   assert.equal(page.rows[0].tick.attributes['aria-pressed'], 'false');
-  assert.equal(page.expenseLink.href, '/h/1/expenses/new?purpose=Example_Bread&category=groceries');
+  assert.equal(page.expenseLink.href, '/h/1/expenses/new?purpose=Example_Bread&category=groceries&finish=2');
   await page.tap(page.rows[1]);
   assert.equal(page.doneWrap.hidden, true);
   assert.equal(page.expenseLink.href, '/h/1/expenses/new?category=groceries', 'without checked items the purpose is left to the person');
@@ -435,7 +435,7 @@ test('a household prefix other than 1 is kept on every call and every move', asy
   const page = listPage({ rows: [MILK], base: '/h/4' });
   await page.tap(page.rows[0]);
   assert.equal(page.sent[0].url, '/h/4/api/list/1/check');
-  assert.equal(page.expenseLink.href, '/h/4/expenses/new?purpose=Example_Milk&category=groceries');
+  assert.equal(page.expenseLink.href, '/h/4/expenses/new?purpose=Example_Milk&category=groceries&finish=1');
   await page.tap(page.rows[0], 'remove');
   assert.deepEqual(page.location.assigned, ['/h/4/list?removed=1']);
 });

@@ -56,8 +56,13 @@ as the app says it.
 - Date: today in the household's zone.
 - Paid by: the signed-in person. Another member is named by name or short code.
 - Category: `other`. One of `groceries`, `drinks`, `household`, `fixed`, `going_out`, `other`.
-- Split: equal among every active member (the app has no stored standard split).
-  `split: { "mode": "equal", "members": ["Mara"] }` narrows it.
+- Split: the household's standard split, which is equal among every active
+  member until the household saves percentages under More (a saved percent
+  split that no longer fits the active members falls back to equal, and the
+  answer says so). The answer always says which split was used.
+  `split: { "mode": "equal", "members": ["Mara"] }` narrows it to an equal split,
+  and `split: { "mode": "percent", "percent": [{ "member": "Luca", "percent": 60 }, { "member": "Mara", "percent": 40 }] }`
+  gives whole percentages that add up to 100.
 
 ### Writing twice
 

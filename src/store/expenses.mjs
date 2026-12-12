@@ -5,6 +5,7 @@ import { MAX_AMOUNT } from '../../public/lib/money.js';
 import { normalizePeriod } from '../../public/lib/period.js';
 import { computeShares, normalizeSplit } from '../../public/lib/split.js';
 import { ConflictError, ValidationError, NotFoundError } from './errors.mjs';
+import { finishItems } from './list.mjs';
 import {
   checkContext, checkDay, cleanText, guardStored, insertShares, isActiveMember, isMonth, nextMonthStart, parseOp, periodOf,
   readStays, requireHousehold, requireId, requireVersion, shareOut, writeOp,
@@ -49,6 +50,11 @@ export function createExpenses(db, { householdId, timeZone }) {
     const expense = load(requireId(id));
     if (!expense) throw new NotFoundError();
     return expense;
+  }
+
+  /** The person whose part of a direct fixed cost this expense is, or 0 for any other expense. */
+  function partOf(id) {
+    return db.get('SELECT repeat_part FROM expense WHERE id = ? AND household_id = ?', id, householdId)?.repeat_part ?? 0;
   }
 
   /**
@@ -106,8 +112,26 @@ export function createExpenses(db, { householdId, timeZone }) {
   }
 
   /**
+   * The ids of `finish_list`: the checked items of the shopping list that this
+   * expense finishes. Absent is none. A list that is no list of ids, too long
+   * or holding a repeated one is refused.
+   */
+  function finishIds(input) {
+    const given = input?.finish_list;
+    if (given === undefined || given === null) return [];
+    if (!Array.isArray(given) || given.length > 300 || !given.every(id => Number.isSafeInteger(id) && id >= 1) || new Set(given).size !== given.length) {
+      throw new ValidationError('finish_list', 'error.list.finish');
+    }
+    return given;
+  }
+
+  /**
    * Books an expense. `input` is `{ client_id, amount, purpose, day, category,
-   * paid_by, split, period }`; `period` is `{ from, to }` or absent. Returns `{ expense, created }`. A repeat of the same
+   * paid_by, split, period }`; `period` is `{ from, to }` or absent. With
+   * `finish_list` (ids of checked shopping-list items) the same transaction
+   * takes those items off the list once the expense is stored, so a cart is
+   * emptied exactly when its expense is saved and never before. Returns `{ expense, created }`
+   * and, with `finish_list`, `finished`: the ids that were taken off. A repeat of the same
    * `client_id` by the same member returns the stored expense with
    * `created: false` and writes nothing, so a double tap or a retry after a
    * lost answer cannot book twice. A repeat with other values is a
@@ -118,6 +142,7 @@ export function createExpenses(db, { householdId, timeZone }) {
     checkContext(ctx, db, householdId);
     const clientId = input?.client_id;
     if (typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) throw new ValidationError('client_id', 'error.booking.client_id');
+    const finish = finishIds(input);
     return db.transaction(() => {
       // Looked up before the other checks: the answer to a retry is the row
       // that was booked, even if its day has fallen out of the window since.
@@ -125,7 +150,7 @@ export function createExpenses(db, { householdId, timeZone }) {
       if (again) {
         const stored = load(again.id);
         if (!sameBody(stored, input)) throw new ConflictError('client_id', 'error.booking.saved_before');
-        return { expense: stored, created: false };
+        return { expense: stored, created: false, ...(finish.length > 0 ? { finished: [] } : {}) };
       }
       const f = checkFields(input, ctx, null);
       const { lastInsertRowid } = db.run(
@@ -137,7 +162,7 @@ export function createExpenses(db, { householdId, timeZone }) {
       insertShares(db, id, f.shares, f.stays);
       const expense = load(id);
       writeOp(db, householdId, ctx, { entity: 'expense', entityId: id, action: 'create', after: expense });
-      return { expense, created: true };
+      return { expense, created: true, ...(finish.length > 0 ? { finished: finishItems(db, householdId, ctx, finish) } : {}) };
     });
   }
 
@@ -154,6 +179,8 @@ export function createExpenses(db, { householdId, timeZone }) {
     return db.transaction(() => {
       const stored = load(id);
       guardStored({ stored, keys: KEYS, openMonth: requireHousehold(db, householdId).open_month, version, wantDeleted: false });
+      // The part of a direct fixed cost is paid by the person it belongs to (a CHECK says so): another payer is refused here, not left to the schema.
+      if (partOf(id) !== 0 && input?.paid_by !== stored.paid_by) throw new ValidationError('paid_by', 'error.expense.part_payer');
       const f = checkFields(input, ctx, stored);
       const { changes } = db.run(
         `UPDATE expense SET amount = ?, purpose = ?, day = ?, category = ?, paid_by = ?, split = ?, period_from = ?, period_to = ?, version = version + 1
@@ -227,5 +254,5 @@ export function createExpenses(db, { householdId, timeZone }) {
     return db.all('SELECT DISTINCT substr(day, 1, 7) AS month FROM expense WHERE household_id = ? AND deleted_at IS NULL ORDER BY month DESC', householdId).map(row => row.month);
   }
 
-  return { create, update, remove, restore, get, history, list, months };
+  return { create, update, remove, restore, get, history, list, months, partOf };
 }

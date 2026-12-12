@@ -198,3 +198,38 @@ test('every tool schema is a closed object, every read is read-only and no write
   // There is no tool that deletes, edits, settles or closes.
   assert.equal(tools.some(t => /delete|remove|edit|update|settle|close|restore/.test(t.name)), false);
 }, { auth: 'none' }));
+
+test('hushaut_expense_add without a split uses the household standard, says so, and falls back to equal when the saved percentages no longer fit', () => withAppAt(async ({ url, stores }) => {
+  const s = await session(envFor(url));
+  const plain = await s.tool('hushaut_expense_add', { amount: '10', purpose: 'Example_Plain' });
+  assert.deepEqual(dataOf(plain).expense.split, { mode: 'equal', members: ['Luca', 'Mara'] });
+  assert.match(wordsOf(plain), /Split: equal among the active members \(the household's standard\)/);
+  const ctx = { by: 1, now: new Date('2026-12-05T10:00:00Z') };
+  const bound = stores.forHousehold(1);
+  bound.household.setDefaultSplit({ version: 0, mode: 'percent', percent: { 1: 70, 2: 30 } }, ctx);
+  const standard = await s.tool('hushaut_expense_add', { amount: '10', purpose: 'Example_Standard' });
+  assert.ok(!standard.isError, wordsOf(standard));
+  assert.deepEqual(dataOf(standard).expense.split, { mode: 'percent', members: ['Luca', 'Mara'], percent: [{ member: 'Luca', percent: 70 }, { member: 'Mara', percent: 30 }] });
+  assert.match(wordsOf(standard), /standard split \(percent\)/);
+  // The shares are the percentages of the amount.
+  const full = dataOf(await s.tool('hushaut_expense', { id: dataOf(standard).expense.id })).expense;
+  assert.deepEqual(full.shares.map(x => [x.member, x.amount]), [['Luca', '7.00'], ['Mara', '3.00']]);
+  // A split that was asked for beats the standard, a percent one by name.
+  const asked = await s.tool('hushaut_expense_add', { amount: '10', purpose: 'Example_Asked', split: { members: ['Luca'] } });
+  assert.deepEqual(dataOf(asked).expense.split, { mode: 'equal', members: ['Luca'] });
+  const custom = await s.tool('hushaut_expense_add', { amount: '10', purpose: 'Example_Custom', split: { mode: 'percent', percent: [{ member: 'LU', percent: 25 }, { member: 'Mara', percent: 75 }] } });
+  assert.ok(!custom.isError, wordsOf(custom));
+  assert.deepEqual(dataOf(custom).expense.split.percent, [{ member: 'Luca', percent: 25 }, { member: 'Mara', percent: 75 }]);
+  for (const bad of [
+    { mode: 'percent' },
+    { mode: 'percent', members: ['Luca'], percent: [{ member: 'Luca', percent: 100 }] },
+    { mode: 'percent', percent: [{ member: 'Luca', percent: 50 }, { member: 'Luca', percent: 50 }] },
+    { mode: 'percent', percent: [{ member: 'Luca', percent: 50 }, { member: 'Mara', percent: 40 }] },
+    { mode: 'equal', percent: [{ member: 'Luca', percent: 100 }] },
+  ]) assert.equal((await s.tool('hushaut_expense_add', { amount: '1', purpose: 'Example_Bad', split: bad })).isError, true, JSON.stringify(bad));
+  // The standard no longer fits when somebody leaves: equal among those who are left, and the answer says why.
+  bound.members.setActive(2, { version: 1, active: false }, ctx);
+  const fell = await s.tool('hushaut_expense_add', { amount: '10', purpose: 'Example_Fell' });
+  assert.deepEqual(dataOf(fell).expense.split, { mode: 'equal', members: ['Luca'] });
+  assert.match(wordsOf(fell), /no longer fit/);
+}, { auth: 'none' }));

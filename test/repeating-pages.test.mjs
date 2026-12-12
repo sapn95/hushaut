@@ -58,7 +58,7 @@ test('the list: empty text, then each entry with its kind, rhythm, next booking 
   withHome(async ({ call, members }) => {
     people(members);
     const empty = await call('/repeating');
-    assert.match(empty.body, /Noch nichts Wiederkehrendes/);
+    assert.match(empty.body, /Noch keine Fixkosten/);
     assert.match(empty.body, /href="\/h\/1\/repeating\/new\?kind=expense"/);
     assert.match(empty.body, /href="\/h\/1\/repeating\/new\?kind=settlement"/);
     const a = data(await send(call, 'POST', '/api/repeating', rent()));
