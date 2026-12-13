@@ -117,10 +117,17 @@ async function restore(undo) {
   else report(list, result);
 }
 
+/** What each copy button said before the first copy, and the timer that puts it back. */
+const copyLabels = new WeakMap();
+const copyTimers = new WeakMap();
+/** The classes of the status line as the server wrote them: hidden for the eye, there for the ear. */
+const copyStatus = document.getElementById('copy-status');
+const quietClass = copyStatus ? copyStatus.className : '';
+
 /** Puts the amount on the clipboard as plain digits (TWINT does not take the thousands apostrophe). */
 async function copyAmount(button) {
-  const status = document.getElementById('copy-status');
-  const label = button.textContent;
+  // The label is read once: a second click while the button says "Copied" must not take that for the label.
+  if (!copyLabels.has(button)) copyLabels.set(button, button.textContent);
   let done = true;
   try {
     await navigator.clipboard.writeText(formatAmount(Number(button.dataset.amount)).replaceAll("'", ''));
@@ -128,10 +135,15 @@ async function copyAmount(button) {
     // No clipboard here (an insecure page, or the browser refused): the text says so.
     done = false;
   }
-  if (status) status.textContent = done ? root.dataset.msgCopied : root.dataset.msgCopyFailed;
+  if (copyStatus) {
+    copyStatus.textContent = done ? root.dataset.msgCopied : root.dataset.msgCopyFailed;
+    // A failure is for everybody to read, so the line leaves its screen-reader-only class; it stays the live region.
+    copyStatus.className = done ? quietClass : 'banner banner-error';
+  }
   if (done) {
     button.textContent = root.dataset.msgCopied;
-    setTimeout(() => { button.textContent = label; }, COPIED_MS);
+    clearTimeout(copyTimers.get(button));
+    copyTimers.set(button, setTimeout(() => { button.textContent = copyLabels.get(button); }, COPIED_MS));
   }
 }
 

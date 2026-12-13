@@ -45,7 +45,7 @@ function statementPage({ answer = () => ({ status: 200, json: async () => ({}) }
     close() { this.opened = false; },
   });
   const title = element();
-  const status = element();
+  const status = element({ className: 'sr-only' });
   const root = element({ dataset: { msgCopied: 'Amount copied', msgCopyFailed: 'Cannot copy', ...rootData } });
   const cancel = element();
   const restore = element();
@@ -329,9 +329,30 @@ test('copy amount without a clipboard says so and leaves the button alone', asyn
     const page = statementPage({ clipboard });
     await click(page.copy);
     assert.equal(page.status.textContent, 'Cannot copy');
+    assert.equal(page.status.className, 'banner banner-error', 'a failure is shown to everybody, not only read out');
     assert.equal(page.copy.textContent, 'Copy amount');
     assert.equal(page.timers.length, 0);
   }
+});
+
+test('a second copy while the button says copied keeps the real label', async () => {
+  const page = statementPage({ clipboard: { writeText: async () => {} } });
+  await click(page.copy);
+  await click(page.copy);
+  assert.equal(page.status.className, 'sr-only', 'a success stays for the ear only');
+  page.timers.at(-1)[0]();
+  assert.equal(page.copy.textContent, 'Copy amount');
+});
+
+test('a copy after a failed one hides the error again', async () => {
+  let refuse = true;
+  const page = statementPage({ clipboard: { writeText: async () => { if (refuse) throw new Error('refused'); } } });
+  await click(page.copy);
+  assert.equal(page.status.className, 'banner banner-error');
+  refuse = false;
+  await click(page.copy);
+  assert.equal(page.status.className, 'sr-only');
+  assert.equal(page.status.textContent, 'Amount copied');
 });
 
 test('cancel closes the dialog, also where the browser has no dialog element', async () => {
