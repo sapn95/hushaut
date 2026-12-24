@@ -434,7 +434,12 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   at that version, so a check made since, a late request of a tab whose claim
   ran out and a stale list read cannot be undone, and no device time is
   compared. The entry holds `base`, the version of the checked row the page
-  saw, and for an add `at`, the time it was added (only for the row's "today"
+  saw. A tick of the same queue moves it: when the tick leaves the queue and
+  the server says the item is checked by this member (`done_by`), the adds of
+  that text that still wait get the item's version as `base`, in the same
+  storage step (`dropEntry`). Nothing a replay learns about its own ticks is
+  kept in memory only, because the next replay starts without it. An add also
+  holds `at`, the time it was added (only for the row's "today"
   or "yesterday" after a restore: it is never sent, and entries stored before it existed have none). Only an answer the app itself gave (JSON with an `error` text) drops an
   entry or clears the queue; HTML or anything else, of any status, keeps it.
   Every replayed request carries `x-hushaut-writer` (`WRITER_HEADER`, same

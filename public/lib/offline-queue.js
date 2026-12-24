@@ -151,11 +151,25 @@ export async function clearQueue(storage, scope) {
   if (SCOPE.test(scope)) await storage.update(scope, () => undefined);
 }
 
-/** Takes one entry out, by id. Resolves with how many remain. */
-async function dropEntry(storage, scope, member, id) {
+/**
+ * Takes one entry out, by id. Resolves with how many remain.
+ *
+ * `ticked` is given when the entry was a tick that left its item checked by
+ * this member (`ownTick`). The adds of that text which still wait were written
+ * after the tick, on a row the page showed as checked by it, and the version
+ * they hold (`base`) is the one from before the tick, or none. They get the
+ * version the tick gave the item, in the same step that takes the tick out:
+ * a replay that is cut off right after it, and one that found the tick
+ * applied by a request whose answer was lost, still know what the add may
+ * reopen. Kept in memory for one replay, that knowledge was gone at the next
+ * one, and the add was counted as sent while the item stayed in the cart.
+ */
+async function dropEntry(storage, scope, member, id, ticked = null) {
   const record = await storage.update(scope, current => {
     if (current?.member !== member) return current;
-    const entries = entriesOf(current).filter(entry => entry.id !== id);
+    const entries = entriesOf(current)
+      .filter(entry => entry.id !== id)
+      .map(entry => (ticked && entry.op === 'add' && textKey(entry.text) === ticked.key ? { ...entry, base: ticked.version } : entry));
     return entries.length ? { ...current, entries } : undefined;
   });
   return entriesOf(record).length;
@@ -210,9 +224,18 @@ function judge({ status, data }) {
 
 /** The state of a replay: what the server told us about items so far, so later entries quote current versions. */
 function replayState() {
-  // `own` holds the keys of the items this replay itself wrote, `listed` says that `byKey` came from a read of the list.
-  return { versions: new Map(), byKey: new Map(), own: new Set(), listed: false };
+  // `listed` says that `byKey` came from a read of the list.
+  return { versions: new Map(), byKey: new Map(), listed: false };
 }
+
+/**
+ * What a tick of this queue left behind, for the adds that wait behind it:
+ * the text and the version of an item that is checked and was checked by
+ * `member`, or null. Who checked it is the server's word (`done_by`), so a
+ * tick that changed nothing because somebody else had checked the item
+ * already is not taken for one of this person's.
+ */
+const ownTick = (item, member) => (item.done && item.done_by === member ? { key: textKey(item.text), version: item.version } : null);
 
 /** Remembers an item the server returned. */
 function remember(state, item) {
@@ -236,13 +259,14 @@ async function readList(fetchImpl, scope, state) {
  * whose claim ran out) could undo a check made since. The list is read first,
  * once per replay, and the add says what it may reopen: the request carries
  * `reopen_version`, and the server reopens a checked item only when it is
- * still at that version. The version is the one read, and only when the add
- * was written on that very state (the page saw the item checked at that
- * version, `entry.base`) or this replay checked the item itself. Anything
- * else, a check by somebody else since, sends 0: nothing is reopened. Device
- * time is not used. The condition is the server's, so a list read that is
- * stale by the time of the request, or a request that arrives late, cannot
- * undo a newer check either.
+ * still at that version. The version is the one read, and only when it is
+ * the one the entry holds (`entry.base`): the version the page saw the item
+ * checked at, or the one a tick of this person from the same queue gave it
+ * since (`dropEntry` writes that into the entry). Anything else, a check by
+ * somebody else since, sends 0: nothing is reopened. Device time is not
+ * used. The condition is the server's, so a list read that is stale by the
+ * time of the request, or a request that arrives late, cannot undo a newer
+ * check either.
  */
 async function replayAdd(fetchImpl, scope, entry, state, ready) {
   if (!state.listed) {
@@ -254,8 +278,8 @@ async function replayAdd(fetchImpl, scope, entry, state, ready) {
   let reopenAt = 0;
   if (listedItem && !listedItem.removed) {
     if (!listedItem.done) return { kind: 'sent' };
-    // Checked. Reopen it only when this add was written on the state that is stored now, or when this replay checked it.
-    if (state.own.has(key) || listedItem.version === entry.base) reopenAt = listedItem.version;
+    // Checked. Reopen it only when this add was written on the state that is stored now.
+    if (listedItem.version === entry.base) reopenAt = listedItem.version;
     else return { kind: 'sent' };
   }
   if (!(await ready())) return { kind: 'skip' };
@@ -274,9 +298,11 @@ async function replayAdd(fetchImpl, scope, entry, state, ready) {
  * item open", and it is applied when it still makes sense: the item is on the
  * list. A stale version is answered by reading the item again; when it is in
  * the wanted state already, that is the end, and when it is not, the intent is
- * sent once more with the current version.
+ * sent once more with the current version. A tick that ends with the item
+ * checked by `member` says so (`ticked`), whether the server wrote it now or
+ * had it from a request whose answer never arrived.
  */
-async function replayToggle(fetchImpl, scope, entry, state, ready) {
+async function replayToggle(fetchImpl, scope, entry, state, ready, member) {
   const wantDone = entry.op === 'check';
   let id = entry.itemId ?? state.byKey.get(textKey(entry.text))?.id ?? null;
   if (id === null) {
@@ -293,8 +319,7 @@ async function replayToggle(fetchImpl, scope, entry, state, ready) {
     const answer = await ask(fetchImpl, scope, 'POST', `/api/list/${id}/${wantDone ? 'check' : 'uncheck'}`, { version: version ?? 1 });
     if (answer.status === 200 && isItem(answer.data)) {
       remember(state, answer.data);
-      state.own.add(textKey(answer.data.text));
-      return { kind: 'sent' };
+      return { kind: 'sent', ticked: ownTick(answer.data, member) };
     }
     if (answer.status === 200) return { kind: 'retry' };
     if ((answer.status !== 409 && answer.status !== 404) || !isAppError(answer.data)) return { kind: judge(answer), reason: 'refused' };
@@ -303,7 +328,7 @@ async function replayToggle(fetchImpl, scope, entry, state, ready) {
     if (read.verdict) return { kind: read.verdict };
     const current = read.items.find(item => item.id === id);
     if (!current) return { kind: 'drop', reason: 'gone' };
-    if (current.done === wantDone) return { kind: 'sent' };
+    if (current.done === wantDone) return { kind: 'sent', ticked: ownTick(current, member) };
     version = current.version;
   }
   return { kind: 'drop', reason: 'changed' };
@@ -328,8 +353,8 @@ async function replayToggle(fetchImpl, scope, entry, state, ready) {
  * leaves only after the server answered it, so a replay that is cut off (the
  * page closes, the network drops) repeats at most the entry it was on. A
  * check and an uncheck give the same result when repeated, and an add only
- * reopens what the server still finds at the version it was written on (see
- * `replayAdd`).
+ * reopens what the server still finds at the version it was written on, or at
+ * the one a tick of its own queue left (see `replayAdd` and `dropEntry`).
  */
 export async function flush(options) {
   const { storage, scope, member } = options;
@@ -379,7 +404,7 @@ async function replay({ storage, fetch: rawFetch, scope, member, onStep }, beat)
     const [entry] = entries;
     // True while this tab still holds the claim and the entry is still the head of the queue. It is asked right before every write.
     const ready = async () => (await beat()) && (await pendingOf(storage, scope, member))[0]?.id === entry.id;
-    const outcome = entry.op === 'add' ? await replayAdd(fetchImpl, scope, entry, state, ready) : await replayToggle(fetchImpl, scope, entry, state, ready);
+    const outcome = entry.op === 'add' ? await replayAdd(fetchImpl, scope, entry, state, ready) : await replayToggle(fetchImpl, scope, entry, state, ready, member);
     if (outcome.kind === 'denied') {
       await clearQueue(storage, scope);
       return { ...result, state: 'denied', left: 0 };
@@ -390,7 +415,7 @@ async function replay({ storage, fetch: rawFetch, scope, member, onStep }, beat)
     if (outcome.kind === 'skip') continue;
     if (outcome.kind === 'sent') result.sent += 1;
     else result.dropped.push({ op: entry.op, text: entry.text, reason: outcome.reason ?? 'refused' });
-    result.left = await dropEntry(storage, scope, member, entry.id);
+    result.left = await dropEntry(storage, scope, member, entry.id, outcome.ticked ?? null);
     onStep?.(result.left);
   }
 }
