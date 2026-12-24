@@ -743,3 +743,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
 - Migration 16 is the newest (0.19.0: the sign-in picture outcome; 15 is the payee account; 14 is the standard split, approximate and direct fixed costs; 13 is the receipt photo, 12 is Web Push). A new test of a table list (`db.test.mjs`) and
   the export key list (`export.test.mjs`, `acceptance.test.mjs`) need the new
   names.
+- A killed process whose parent is gone stays in the process table as a
+  zombie until whatever adopted it collects it, and a signal of 0 still
+  reaches it. A CI runner collects at once; a container whose first process
+  does not wait for children never does. A test that asks whether a process
+  is gone uses `running()` in `mcp/test/harness.mjs`, which reads the state
+  from `/proc` where there is one, never `process.kill(pid, 0)` alone.

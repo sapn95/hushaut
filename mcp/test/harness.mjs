@@ -63,6 +63,8 @@ export function tempDir(prefix = 'hushaut-mcp-test-') {
  * gone: on Linux its state in /proc is `Z`. Without /proc the signal decides.
  */
 export function running(pid) {
+  // An empty pid file reads as 0, and a signal to 0 goes to the caller's own group: the answer would be about no process at all.
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new TypeError(`not a process id: ${pid}`);
   try {
     process.kill(pid, 0);
   } catch (err) {
@@ -72,9 +74,11 @@ export function running(pid) {
   let stat;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  } catch {
-    // Collected between the two looks, where there is a /proc; elsewhere the signal was the answer.
-    return !existsSync('/proc/self/stat');
+  } catch (err) {
+    // Without a /proc the signal was the answer.
+    if (!existsSync('/proc/self/stat')) return true;
+    // With one, the process was collected between the two looks. Any other failure to read says nothing about it, so it counts as still there.
+    return err.code !== 'ENOENT' && err.code !== 'ESRCH';
   }
   // `<pid> (<name>) <state> ...`: the name may hold spaces and brackets, so the state is the letter after the last one.
   return stat[stat.lastIndexOf(')') + 2] !== 'Z';
