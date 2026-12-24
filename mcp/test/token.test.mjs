@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { EARLY_MS, MAX_KEEP_MS, SETTLE_AFTER_KILL_MS, TokenError, UNKNOWN_EXPIRY_KEEP_MS, createTokens, runTokenCommand } from '../src/token.mjs';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tempDir, tokenScript } from './harness.mjs';
+import { running, tempDir, tokenScript } from './harness.mjs';
 
 /** Builds a token string at run time: a JWT-shaped value with the given expiry (seconds), or one with none. */
 const jwt = exp => ['h', exp === undefined ? 'e30' : Buffer.from(JSON.stringify({ exp })).toString('base64url'), 's'].map(p => (p.length < 5 ? p.padEnd(5, 'x') : p)).join('.');
@@ -114,16 +114,6 @@ test('a failed run is not kept: the next call runs the command again', async () 
   assert.equal(await tokens.get(), stamp('ok', 2));
 });
 
-/** Whether a process is alive. */
-const alive = pid => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 test('a command that ignores SIGTERM and leaves a child behind is killed with its group at the time limit', async () => {
   const dir = tempDir();
   try {
@@ -141,8 +131,8 @@ setTimeout(() => {}, 15000);
     await assert.rejects(runTokenCommand([process.execPath, script], { timeoutMs: 1500 }), /timed out/);
     assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
     const kid = Number(readFileSync(pidFile, 'utf8'));
-    for (let i = 0; i < 20 && alive(kid); i += 1) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(alive(kid), false, 'the child of the command is gone too');
+    for (let i = 0; i < 20 && running(kid); i += 1) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(running(kid), false, 'the child of the command is gone too');
   } finally {
     dir.remove();
   }
