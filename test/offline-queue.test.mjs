@@ -468,6 +468,24 @@ test('the version a tick leaves goes only into the adds of that item: an add of 
   assert.deepEqual(Object.fromEntries((await listOf(call)).map(i => [i.text, [i.done, i.version]])), { Example_Milk: [true, 2], Example_Bread: [true, 2] });
 }));
 
+test('what a tick taught is written only by the tab that takes the tick out: a late answer does not replace what another tab learned since', async () => {
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk', itemId: 3, version: 1 });
+  await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk', base: 1 });
+  const net = fakeNetwork(async (method, url) => {
+    if (method === 'GET') return { status: 200, data: { items: [item(3, 'Example_Milk', { done: true, done_by: ME, version: 4 })], suggestions: [] } };
+    if (url.endsWith('/check')) {
+      // While this request is on its way, another tab took the queue over, sent the tick itself and more after it, and wrote the version it ended with into the add.
+      await storage.update(SCOPE, record => ({ ...record, entries: record.entries.filter(e => e.op !== 'check').map(e => ({ ...e, base: 4 })) }));
+      return { status: 200, data: item(3, 'Example_Milk', { done: true, done_by: ME, version: 2 }) };
+    }
+    return { status: 200, data: item(3, 'Example_Milk', { version: 5 }) };
+  });
+  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
+  assert.equal(result.state, 'done');
+  assert.deepEqual(net.sent.filter(r => r.method === 'POST' && r.url.endsWith('/api/list')).map(r => r.body.reopen_version), [4], 'the add quotes what the other tab wrote, not the older answer');
+});
+
 /** A stand-in for `navigator.locks`: requests with the same name run one after the other. */
 function fakeLocks() {
   const tails = new Map();
