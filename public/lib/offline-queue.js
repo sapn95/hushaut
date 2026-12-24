@@ -156,13 +156,16 @@ export async function clearQueue(storage, scope) {
  *
  * `ticked` is given when the entry was a tick that left its item checked by
  * this member (`ownTick`). The adds of that text which still wait were written
- * after the tick, on a row the page showed as checked by it, and the version
- * they hold (`base`) is the one from before the tick, or none. They get the
- * version the tick gave the item, in the same step that takes the tick out:
- * a replay that is cut off right after it, and one that found the tick
- * applied by a request whose answer was lost, still know what the add may
- * reopen. Kept in memory for one replay, that knowledge was gone at the next
- * one, and the add was counted as sent while the item stayed in the cart.
+ * after the tick, and the version they hold (`base`) is an older one, or none:
+ * the page showed the row as checked by the tick, at the version from before
+ * it. They get the version the tick gave the item, and the id of that item
+ * (`baseItem`), in the same step that takes the tick out: a replay that is cut
+ * off right after it, and one that found the tick applied by a request whose
+ * answer was lost, still know what the add may reopen. Kept in memory only,
+ * that knowledge was gone at the next replay, and the add was counted as sent
+ * while the item stayed in the cart. The id is there because a version is
+ * only a number: an item that was taken off the list and put on again by
+ * somebody else can stand at the same one.
  *
  * Only the step that finds the tick still waiting writes the version. When
  * another tab took the tick out meanwhile (this tab's claim ran out while its
@@ -176,7 +179,7 @@ async function dropEntry(storage, scope, member, id, ticked = null) {
     const learned = waiting.some(entry => entry.id === id) ? ticked : null;
     const entries = waiting
       .filter(entry => entry.id !== id)
-      .map(entry => (learned && entry.op === 'add' && textKey(entry.text) === learned.key ? { ...entry, base: learned.version } : entry));
+      .map(entry => (learned && entry.op === 'add' && textKey(entry.text) === learned.key ? { ...entry, base: learned.version, baseItem: learned.id } : entry));
     return entries.length ? { ...current, entries } : undefined;
   });
   return entriesOf(record).length;
@@ -231,18 +234,26 @@ function judge({ status, data }) {
 
 /** The state of a replay: what the server told us about items so far, so later entries quote current versions. */
 function replayState() {
-  // `listed` says that `byKey` came from a read of the list.
-  return { versions: new Map(), byKey: new Map(), listed: false };
+  // `listed` says that `byKey` came from a read of the list. `ticked` holds, by text, what the ticks of this replay left (`ownTick`).
+  return { versions: new Map(), byKey: new Map(), ticked: new Map(), listed: false };
 }
 
 /**
- * What a tick of this queue left behind, for the adds that wait behind it:
- * the text and the version of an item that is checked and was checked by
- * `member`, or null. Who checked it is the server's word (`done_by`), so a
+ * What a tick of this queue left behind, for the adds that come after it:
+ * the text, the id and the version of an item that is checked and was checked
+ * by `member`, or null. Who checked it is the server's word (`done_by`), so a
  * tick that changed nothing because somebody else had checked the item
- * already is not taken for one of this person's.
+ * already is not taken for one of this person's. The replay keeps it for its
+ * own run as well: an add that is typed while the replay is still sending is
+ * written with the version the row had before the tick, and no tick waits any
+ * more to hand it the new one.
  */
-const ownTick = (item, member) => (item.done && item.done_by === member ? { key: textKey(item.text), version: item.version } : null);
+function ownTick(state, item, member) {
+  if (!item.done || item.done_by !== member) return null;
+  const ticked = { key: textKey(item.text), id: item.id, version: item.version };
+  state.ticked.set(ticked.key, ticked);
+  return ticked;
+}
 
 /** Remembers an item the server returned. */
 function remember(state, item) {
@@ -267,13 +278,14 @@ async function readList(fetchImpl, scope, state) {
  * once per replay, and the add says what it may reopen: the request carries
  * `reopen_version`, and the server reopens a checked item only when it is
  * still at that version. The version is the one read, and only when it is
- * the one the entry holds (`entry.base`): the version the page saw the item
- * checked at, or the one a tick of this person from the same queue gave it
- * since (`dropEntry` writes that into the entry). Anything else, a check by
- * somebody else since, sends 0: nothing is reopened. Device time is not
- * used. The condition is the server's, so a list read that is stale by the
- * time of the request, or a request that arrives late, cannot undo a newer
- * check either.
+ * the one the entry holds (`entry.base`), which is the version the page saw
+ * the item checked at or the one a tick of this queue left since (`dropEntry`
+ * writes that into the entry, with the item's id), or the one a tick of this
+ * very replay left (`state.ticked`, for an add that was written after that
+ * tick had gone). Anything else, a check by somebody else since, sends 0:
+ * nothing is reopened. Device time is not used. The condition is the
+ * server's, so a list read that is stale by the time of the request, or a
+ * request that arrives late, cannot undo a newer check either.
  */
 async function replayAdd(fetchImpl, scope, entry, state, ready) {
   if (!state.listed) {
@@ -285,8 +297,11 @@ async function replayAdd(fetchImpl, scope, entry, state, ready) {
   let reopenAt = 0;
   if (listedItem && !listedItem.removed) {
     if (!listedItem.done) return { kind: 'sent' };
-    // Checked. Reopen it only when this add was written on the state that is stored now.
-    if (listedItem.version === entry.base) reopenAt = listedItem.version;
+    // Checked. Reopen it only when this add was written on the state that is stored now: at the version the entry holds (of the very item, where a tick wrote that version), or as a tick of this replay left it.
+    const held = listedItem.version === entry.base && (entry.baseItem === undefined || entry.baseItem === listedItem.id);
+    const left = state.ticked.get(key);
+    const own = left !== undefined && left.id === listedItem.id && left.version === listedItem.version;
+    if (held || own) reopenAt = listedItem.version;
     else return { kind: 'sent' };
   }
   if (!(await ready())) return { kind: 'skip' };
@@ -326,7 +341,7 @@ async function replayToggle(fetchImpl, scope, entry, state, ready, member) {
     const answer = await ask(fetchImpl, scope, 'POST', `/api/list/${id}/${wantDone ? 'check' : 'uncheck'}`, { version: version ?? 1 });
     if (answer.status === 200 && isItem(answer.data)) {
       remember(state, answer.data);
-      return { kind: 'sent', ticked: ownTick(answer.data, member) };
+      return { kind: 'sent', ticked: ownTick(state, answer.data, member) };
     }
     if (answer.status === 200) return { kind: 'retry' };
     if ((answer.status !== 409 && answer.status !== 404) || !isAppError(answer.data)) return { kind: judge(answer), reason: 'refused' };
@@ -335,7 +350,7 @@ async function replayToggle(fetchImpl, scope, entry, state, ready, member) {
     if (read.verdict) return { kind: read.verdict };
     const current = read.items.find(item => item.id === id);
     if (!current) return { kind: 'drop', reason: 'gone' };
-    if (current.done === wantDone) return { kind: 'sent', ticked: ownTick(current, member) };
+    if (current.done === wantDone) return { kind: 'sent', ticked: ownTick(state, current, member) };
     version = current.version;
   }
   return { kind: 'drop', reason: 'changed' };

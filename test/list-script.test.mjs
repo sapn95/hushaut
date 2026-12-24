@@ -943,6 +943,56 @@ test('an add typed with a space around the word still finds the row in the cart:
   }
 });
 
+test('an item added again while the replay that already sent its tick is still running is opened again', async () => {
+  const page = shop({ up: false, rows: [MILK, BREAD] });
+  await quiet();
+  // Two taps without a connection: the milk and the bread go into the cart, both kept on the device.
+  await page.tap(page.rows[0]);
+  await page.tap(page.rows[1]);
+  await quiet();
+  // A stand-in for the server that keeps its rules: a stale version is a 409, a check says who made it, and an add reopens a checked item only at `reopen_version`.
+  const items = new Map([
+    [1, { id: 1, text: 'Example_Milk', note: '2 l', done: false, done_by: null, done_at: null, version: 1, removed: false }],
+    [2, { id: 2, text: 'Example_Bread', note: '', done: false, done_by: null, done_at: null, version: 4, removed: false }],
+  ]);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let breadOnItsWay = false;
+  page.net.up = true;
+  const start = page.sent.length;
+  page.net.handler = async (url, method, body) => {
+    if (method === 'GET') return { status: 200, data: { items: [...items.values()].map(i => ({ ...i })), suggestions: [] } };
+    if (url.endsWith('/api/list')) {
+      const same = [...items.values()].find(i => i.text.toLowerCase() === body.text.toLowerCase());
+      if (same.done && body.reopen_version === same.version) Object.assign(same, { done: false, done_by: null, done_at: null, version: same.version + 1 });
+      return { status: 200, data: { ...same } };
+    }
+    const [, id, op] = /\/api\/list\/(\d+)\/(check|uncheck)$/.exec(url);
+    const stored = items.get(Number(id));
+    if (Number(id) === 2) {
+      breadOnItsWay = true;
+      await gate;
+    }
+    if (stored.version !== body.version) return { status: 409, data: { error: 'Stale.' } };
+    if (stored.done !== (op === 'check')) Object.assign(stored, { done: op === 'check', done_by: op === 'check' ? 7 : null, done_at: null, version: stored.version + 1 });
+    return { status: 200, data: { ...stored } };
+  };
+  page.windowEvents.online();
+  while (!breadOnItsWay) await settle();
+  // The milk's tick was answered and has left the queue; the bread's is on its way. The row of the milk still stands in the cart at the version from before the tick, and that is what the add is written with.
+  page.add.fields.text.value = 'Example_Milk';
+  await page.add.form.listeners.submit({ preventDefault() {} });
+  await quiet();
+  assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).filter(e => e.op === 'add').map(e => [e.text, e.base]), [['Example_Milk', 1]]);
+  release();
+  await quiet();
+  const adds = plain(page.sent.slice(start)).filter(r => r.method === 'POST' && r.url === '/h/1/api/list').map(r => r.body.reopen_version);
+  assert.deepEqual(adds, [2], 'the add is sent and quotes the version the tick of this replay left');
+  assert.equal(items.get(1).done, false, 'the last word for the milk was "on the list"');
+  assert.deepEqual([page.openList.children.map(r => r.dataset.text), page.doneList.children.map(r => r.dataset.text)], [['Example_Milk'], ['Example_Bread']]);
+  assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
+});
+
 test('the link to the expense is switched off while a tap is on its way, and on again once the server answered', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
