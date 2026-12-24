@@ -311,7 +311,10 @@ claim in the record). A check of an item that is checked already changes
 nothing. An add is not sent when the text is open on the list already. The
 server reopens a checked item, so an add quotes the version it may reopen
 (`reopen_version`): the version the person saw checked when they added it, or
-the one this replay checked itself. If somebody changed the item since, the
+the one a tick of their own from the same queue gave it since. That version is
+written into the waiting add when the tick leaves the queue, so a replay that
+is cut off between the two still knows it, and it is taken only from an item
+the server says this person checked. If somebody changed the item since, the
 server leaves it alone. No device time is compared. A stale version is answered by
 reading the item again: if it is in the wanted state the entry is done, else
 the intent is sent once more with the current version, and an item that is gone
