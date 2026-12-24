@@ -138,7 +138,7 @@ function personDialogs(person, { me, language, removable }) {
     id: `picture-${person.id}`,
     language,
     title: text('admin.picture_remove_title', { name: person.name }),
-    text: text('admin.picture_remove_text'),
+    text: text('admin.picture_remove_text', { name: person.name }),
     confirm: text('admin.picture_remove'),
     formData: ` data-picture="${esc(person.id)}"`,
   }) : '';
