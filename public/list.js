@@ -610,7 +610,7 @@ if (root) {
       // The text as the server would store it, used for the row, the entry and the look-up alike. A phone keyboard leaves a space after a word it suggested, and the rows hold their texts without one: looked up as typed, the checked row is not found and the add is kept without the version it may reopen.
       const text = input.text.trim();
       const note = input.note.trim();
-      // The version of the checked row the person saw: the replay reopens an item only if it is still at that version.
+      // The version of the checked row the person saw: the replay reopens an item only if it is still at that version, or at the one a tick of this person from the same queue has left since (the queue module sees to that).
       const seen = rowOfText(text);
       const base = seen && seen.dataset.done === '1' && serverId(seen) !== null ? Number(seen.dataset.version) : null;
       const at = new Date().toISOString();
