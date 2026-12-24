@@ -162,6 +162,22 @@ test('pages: a picture replaces the initials with an image and an alt text, and 
   assert.equal(/id="picture-2"|data-picture="2"/.test(admin), false, 'the administration can remove a picture only where there is one');
 }));
 
+test('administration: the dialog that removes somebody\'s picture names the person, in both languages', async () => {
+  const sentences = { de: 'Mara kann sp\u00e4ter ein neues Bild w\u00e4hlen.', en: 'Mara can choose a new picture later.' };
+  for (const [language, sentence] of Object.entries(sentences)) {
+    await withHome(async ({ call, members }) => {
+      members.create({ email: LUCA, name: 'Luca', short: 'LU', language });
+      members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+      await call('/api/picture', { method: 'PUT', jwt: MARA_JWT(), body: asBody(png()) });
+      const admin = (await call('/more/admin')).body;
+      assert.ok(admin.includes('id="picture-2"'), `${language}: the dialog for Mara's picture is on the page`);
+      assert.ok(admin.slice(admin.indexOf('id="picture-2"')).includes(sentence), `${language}: the sentence names Mara`);
+      // No text a person reads is left with a placeholder nobody filled. The templates the scripts fill themselves live in data- attributes.
+      assert.equal(/\{[a-z_]+\}/.test(admin.replace(/\sdata-[a-z-]+="[^"]*"/g, '')), false, `${language}: no unfilled placeholder`);
+    });
+  }
+});
+
 test('the log holds no picture, no size, no type', () => withHome(async ({ call, members, lines }) => {
   people(members);
   await call('/api/picture', { method: 'PUT', body: asBody(png()) });
