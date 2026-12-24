@@ -163,13 +163,20 @@ export async function clearQueue(storage, scope) {
  * applied by a request whose answer was lost, still know what the add may
  * reopen. Kept in memory for one replay, that knowledge was gone at the next
  * one, and the add was counted as sent while the item stayed in the cart.
+ *
+ * Only the step that finds the tick still waiting writes the version. When
+ * another tab took the tick out meanwhile (this tab's claim ran out while its
+ * request was on its way), that tab wrote what it learned, and it may have
+ * sent later entries since: the answer that arrives here late is older.
  */
 async function dropEntry(storage, scope, member, id, ticked = null) {
   const record = await storage.update(scope, current => {
     if (current?.member !== member) return current;
-    const entries = entriesOf(current)
+    const waiting = entriesOf(current);
+    const learned = waiting.some(entry => entry.id === id) ? ticked : null;
+    const entries = waiting
       .filter(entry => entry.id !== id)
-      .map(entry => (ticked && entry.op === 'add' && textKey(entry.text) === ticked.key ? { ...entry, base: ticked.version } : entry));
+      .map(entry => (learned && entry.op === 'add' && textKey(entry.text) === learned.key ? { ...entry, base: learned.version } : entry));
     return entries.length ? { ...current, entries } : undefined;
   });
   return entriesOf(record).length;
