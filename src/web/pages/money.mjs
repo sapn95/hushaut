@@ -37,16 +37,16 @@ export const nameOf = (members, viewer, language) => id => (id === viewer.id ? t
  * The balance of the person looking, as a sentence and a number: the sentence
  * is one key per case. With two active members it names the other one, with
  * more (or fewer) it says what the person gets or owes in total. The other one
- * is named only while the whole sum is between the two: a person who left
- * keeps their balance, and "Mara owes you" in front of a sum that Mara owes
- * half of would be a wrong sentence.
+ * is named only while the whole sum is between the two, which is while
+ * everybody else is even: a person who left keeps their balance, and "Mara
+ * owes you" in front of a sum that Mara owes half of would be a wrong sentence.
  */
 export function balanceSentence({ language, viewer, members, balances }) {
-  const of = id => balances.find(row => row.member === id)?.balance ?? 0;
-  const mine = of(viewer.id);
+  const mine = balances.find(row => row.member === viewer.id)?.balance ?? 0;
   const active = members.filter(m => m.active === 1);
   const pair = active.length === 2 && active.some(m => m.id === viewer.id) ? active.find(m => m.id !== viewer.id) : null;
-  const other = pair && of(pair.id) === -mine ? pair : null;
+  // Not "the two balances cancel": with two people who left, one owed and one owing, they cancel as well, and the ledger may still send the other one's money elsewhere.
+  const other = pair && balances.every(row => row.balance === 0 || row.member === viewer.id || row.member === pair.id) ? pair : null;
   let text;
   if (mine === 0) text = t(language, 'home.even');
   else if (other) text = t(language, mine > 0 ? 'home.owes_you' : 'home.you_owe', { name: other.name });
