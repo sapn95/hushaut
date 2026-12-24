@@ -96,6 +96,35 @@ test('the balance sentence has one key per case: even for two, and in total for 
     assert.match((await asLuca('/')).body, /<p class="lead-text">You are owed in total<\/p>/);
   }));
 
+test('a person who left with a balance: the two who stay are not told that the other one owes all of it', () =>
+  withHome(async app => {
+    const { asLuca, asMara } = await twoMembers(app, { luca: 'en', mara: 'en' });
+    const ctx = { by: 1, now: NOW };
+    const { members, expenses } = app.stores;
+    const nora = members.add({ name: 'Nora', short: 'NO', language: 'en' }, ctx);
+    const book = (amount, people) => expenses.create({
+      client_id: clientId(), amount, purpose: 'Example_Party', day: '2026-12-04', category: 'going_out', paid_by: 1, split: { mode: 'equal', members: people },
+    }, ctx);
+    const setActive = active => members.setActive(nora.id, { active, version: members.get(nora.id).version }, ctx);
+    const head = body => /<p class="lead-text">([^<]*)<\/p>\s*<div class="big-amount"><span class="amount[^"]*">([^<]*)<\/span>/.exec(body)?.slice(1);
+
+    // Somebody who left with nothing open changes nothing: the balance is between the two who stay, and the sentence names the other one.
+    setActive(false);
+    book(10000, [1, 2]);
+    assert.deepEqual(head((await asLuca('/')).body), ['Mara owes you', 'CHF 50.00']);
+    assert.deepEqual(head((await asMara('/')).body), ['You owe Luca', 'CHF 50.00']);
+
+    // Luca pays 300.00 for the three of them and Nora leaves owing her 100.00. Luca is owed 250.00, of which Mara owes 150.00.
+    setActive(true);
+    book(30000, [1, 2, nora.id]);
+    setActive(false);
+    assert.deepEqual(app.stores.ledger.balances().map(row => row.balance), [25000, -15000, -10000]);
+    for (const path of ['/', '/settle']) {
+      assert.deepEqual(head((await asLuca(path)).body), ['You are owed in total', 'CHF 250.00'], `${path}: two people owe the sum, so no name stands in front of it`);
+      assert.deepEqual(head((await asMara(path)).body), ['You owe in total', 'CHF 150.00'], `${path}: what Mara owes is not all that Luca is owed`);
+    }
+  }));
+
 test('the balance sentences exist in both languages and say the same thing as the plan words them', () => {
   assert.equal(de['home.owes_you'], '{name} schuldet dir');
   assert.equal(de['home.you_owe'], 'Du schuldest {name}');
