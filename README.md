@@ -406,7 +406,8 @@ a valid Cloudflare Access token, except two:
   else under `/cal/` need no sign-in. Calendar clients such as Google Calendar
   cannot sign in to Access, so a subscription link has to work on its own. The
   test file has no personal data. A feed is served to `GET` and `HEAD` for a
-  token that belongs to an active member. Every other path under `/cal/`, and
+  token that belongs to an active member. A member's link is deleted with
+  their last sign-in address. Every other path under `/cal/`, and
   a token nobody has, answers the same plain 404. The server matches the raw
   request path exactly and never normalises it, so `/cal/./test.ics` and `/cal/test.ics/` are 404 as
   well. A malformed request target gets 400, as it does anywhere else. The

@@ -14,7 +14,9 @@ Each member has at most one link, `/cal/<token>.ics`. The token is 32 random
 bytes in base64url, 43 characters. The server shows it once, in the answer to
 the call that makes it, and stores only its SHA-256. A lost link is replaced
 by a new one, which stops the old one in the same transaction. Turning the
-link off, or deactivating the member, stops it at once.
+link off, or deactivating the member, stops it at once. Removing a member's
+last sign-in address deletes the link: a person who cannot sign in cannot turn
+it off either. With an address again, they make a new one.
 
 The path is matched with one exact regular expression on the raw request
 path, before anything is looked up. A wrong token, a path of another shape and
