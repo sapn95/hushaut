@@ -51,7 +51,9 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the request that calls it carries only the token. A new table gets `household_id`, a trigger that refuses a
   cross-household row, and its store inside `forHousehold`. A query on a
   household table names `household_id`; `test/store-sql-net.test.mjs` fails
-  on one that does not.
+  on one that does not. The net reads its tables from the migrated schema
+  (every table with the column), and it also fails for such a table that no
+  file in `src/store/` reads or writes yet: a migration comes with its store.
 - Pages, API calls and links live under `/h/<id>/`. Build a link from
   `ctx.base` (server) or `go()` and `call()` in `public/lib/api.js`
   (browser), never from a bare path. A route's `scope` is `'household'` (the
