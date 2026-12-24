@@ -607,17 +607,20 @@ if (root) {
     }
     // No answer: keep the item on the device. An empty or too long text is no item, offline or not.
     if (unanswered(result.status) && storage) {
+      // The text as the server would store it, used for the row, the entry and the look-up alike. A phone keyboard leaves a space after a word it suggested, and the rows hold their texts without one: looked up as typed, the checked row is not found and the add is kept without the version it may reopen.
+      const text = input.text.trim();
+      const note = input.note.trim();
       // The version of the checked row the person saw: the replay reopens an item only if it is still at that version.
-      const seen = rowOfText(input.text);
+      const seen = rowOfText(text);
       const base = seen && seen.dataset.done === '1' && serverId(seen) !== null ? Number(seen.dataset.version) : null;
       const at = new Date().toISOString();
-      if (await keep('add', null, { ...input, base, at })) {
-        addedHere({ text: input.text.trim(), note: input.note.trim(), at });
+      if (await keep('add', null, { text, note, base, at })) {
+        addedHere({ text, note, at });
         if (tried) setOffline(true);
         return;
       }
-      if (!input.text.trim() || [...input.text.trim()].length > 80 || [...input.note.trim()].length > 80) {
-        report(addForm, { status: 400, data: { field: [...input.note.trim()].length > 80 ? 'note' : 'text', error: said('msgInvalid') } });
+      if (!text || [...text].length > 80 || [...note].length > 80) {
+        report(addForm, { status: 400, data: { field: [...note].length > 80 ? 'note' : 'text', error: said('msgInvalid') } });
         return;
       }
     }

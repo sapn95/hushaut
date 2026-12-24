@@ -929,6 +929,20 @@ test('an add of a text that is in the cart keeps the version of the row the pers
   assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base]), [['example_milk', 6], ['Example_Eggs', null]]);
 });
 
+test('an add typed with a space around the word still finds the row in the cart: a phone keyboard leaves one after a word it suggested', async () => {
+  // A space after the word, one before it, and a no-break space: the server trims all three before it compares, so the page must too.
+  for (const typed of ['Example_Milk ', ' Example_Milk', 'example_milk\u00a0']) {
+    const page = shop({ up: false, rows: [], doneRows: [{ ...MILK, version: 6 }] });
+    await quiet();
+    page.add.fields.text.value = typed;
+    await page.add.form.listeners.submit({ preventDefault() {} });
+    await quiet();
+    const label = JSON.stringify(typed);
+    assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base]), [[typed.trim(), 6]], `${label}: the entry may reopen the row the person saw`);
+    assert.deepEqual([page.openList.children.map(row => row.dataset.text), page.doneList.children.length], [['Example_Milk'], 0], `${label}: the row itself is shown open, not a second one`);
+  }
+});
+
 test('the link to the expense is switched off while a tap is on its way, and on again once the server answered', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
