@@ -4,7 +4,7 @@
 // a session that speaks the protocol to the server without a process in
 // between.
 import { createServer } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEV_EMAIL } from '../../src/config.mjs';
@@ -52,6 +52,32 @@ export async function withAppAt(body, { auth = 'access', now = '2026-12-05T14:05
 export function tempDir(prefix = 'hushaut-mcp-test-') {
   const path = mkdtempSync(join(tmpdir(), prefix));
   return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
+}
+
+/**
+ * Whether a process is still running. A killed process keeps its id until its
+ * parent has collected it, and a signal still reaches such a zombie without an
+ * error. An orphan is collected by whichever process adopts it: at once on
+ * most machines, a second later on some, and never in a container whose first
+ * process does not wait for children. A zombie runs nothing, so it counts as
+ * gone: on Linux its state in /proc is `Z`. Without /proc the signal decides.
+ */
+export function running(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    // No such process. Any other refusal (not ours to signal) means it is there.
+    return err.code !== 'ESRCH';
+  }
+  let stat;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch {
+    // Collected between the two looks, where there is a /proc; elsewhere the signal was the answer.
+    return !existsSync('/proc/self/stat');
+  }
+  // `<pid> (<name>) <state> ...`: the name may hold spaces and brackets, so the state is the letter after the last one.
+  return stat[stat.lastIndexOf(')') + 2] !== 'Z';
 }
 
 /**

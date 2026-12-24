@@ -10,7 +10,7 @@ import { MAX_LINE_BYTES, SUPPORTED_VERSIONS, createProtocol, serve } from '../sr
 import { TOOLS } from '../src/tools.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tempDir, tokenScript } from './harness.mjs';
+import { running, tempDir, tokenScript } from './harness.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/hushaut-mcp.mjs', import.meta.url));
 
@@ -251,11 +251,8 @@ test('the command: closing the input stops a running token command and ends the 
     assert.equal(await c.exited, 0);
     assert.ok(Date.now() - started < 6000, `took ${Date.now() - started} ms`);
     const pid = Number(readFileSync(pidFile, 'utf8'));
-    for (let i = 0; i < 20; i += 1) {
-      try { process.kill(pid, 0); } catch { break; }
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    for (let i = 0; i < 20 && running(pid); i += 1) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(running(pid), false, 'the token command is gone');
   } finally {
     dir.remove();
   }
