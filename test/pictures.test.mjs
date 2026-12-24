@@ -163,15 +163,17 @@ test('pages: a picture replaces the initials with an image and an alt text, and 
 }));
 
 test('administration: the dialog that removes somebody\'s picture names the person, in both languages', async () => {
-  const sentences = { de: 'Mara kann sp\u00e4ter ein neues Bild w\u00e4hlen.', en: 'Mara can choose a new picture later.' };
+  // The name carries markup: a name may, and the sentence of a dialog has to show it escaped like every other place.
+  const sentences = { de: 'Mara &lt;b&gt; kann sp\u00e4ter ein neues Bild w\u00e4hlen.', en: 'Mara &lt;b&gt; can choose a new picture later.' };
   for (const [language, sentence] of Object.entries(sentences)) {
     await withHome(async ({ call, members }) => {
       members.create({ email: LUCA, name: 'Luca', short: 'LU', language });
-      members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+      members.create({ email: MARA, name: 'Mara <b>', short: 'MA', language: 'en' });
       await call('/api/picture', { method: 'PUT', jwt: MARA_JWT(), body: asBody(png()) });
       const admin = (await call('/more/admin')).body;
       assert.ok(admin.includes('id="picture-2"'), `${language}: the dialog for Mara's picture is on the page`);
       assert.ok(admin.slice(admin.indexOf('id="picture-2"')).includes(sentence), `${language}: the sentence names Mara`);
+      assert.equal(admin.includes('Mara <b>'), false, `${language}: the name is nowhere on the page as markup`);
       // No text a person reads is left with a placeholder nobody filled. The templates the scripts fill themselves live in data- attributes.
       assert.equal(/\{[a-z_]+\}/.test(admin.replace(/\sdata-[a-z-]+="[^"]*"/g, '')), false, `${language}: no unfilled placeholder`);
     });
