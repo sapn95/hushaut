@@ -36,12 +36,17 @@ export const nameOf = (members, viewer, language) => id => (id === viewer.id ? t
 /**
  * The balance of the person looking, as a sentence and a number: the sentence
  * is one key per case. With two active members it names the other one, with
- * more (or fewer) it says what the person gets or owes in total.
+ * more (or fewer) it says what the person gets or owes in total. The other one
+ * is named only while the whole sum is between the two: a person who left
+ * keeps their balance, and "Mara owes you" in front of a sum that Mara owes
+ * half of would be a wrong sentence.
  */
 export function balanceSentence({ language, viewer, members, balances }) {
-  const mine = balances.find(row => row.member === viewer.id)?.balance ?? 0;
+  const of = id => balances.find(row => row.member === id)?.balance ?? 0;
+  const mine = of(viewer.id);
   const active = members.filter(m => m.active === 1);
-  const other = active.length === 2 && active.some(m => m.id === viewer.id) ? active.find(m => m.id !== viewer.id) : null;
+  const pair = active.length === 2 && active.some(m => m.id === viewer.id) ? active.find(m => m.id !== viewer.id) : null;
+  const other = pair && of(pair.id) === -mine ? pair : null;
   let text;
   if (mine === 0) text = t(language, 'home.even');
   else if (other) text = t(language, mine > 0 ? 'home.owes_you' : 'home.you_owe', { name: other.name });
