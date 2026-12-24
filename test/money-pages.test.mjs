@@ -101,7 +101,8 @@ const balanceHead = body => /<p class="lead-text">([^<]*)<\/p>\s*<div class="big
 
 test('a person who left with a balance: the two who stay are not told that the other one owes all of it', () =>
   withHome(async app => {
-    const { asLuca, asMara } = await twoMembers(app, { luca: 'en', mara: 'en' });
+    // Luca reads English and Mara German, so each sentence is read from a page in one of the two languages.
+    const { asLuca, asMara } = await twoMembers(app, { luca: 'en', mara: 'de' });
     const ctx = { by: 1, now: NOW };
     const { members, expenses } = app.stores;
     const nora = members.add({ name: 'Nora', short: 'NO', language: 'en' }, ctx);
@@ -114,7 +115,7 @@ test('a person who left with a balance: the two who stay are not told that the o
     setActive(false);
     book(10000, [1, 2]);
     assert.deepEqual(balanceHead((await asLuca('/')).body), ['Mara owes you', 'CHF 50.00']);
-    assert.deepEqual(balanceHead((await asMara('/')).body), ['You owe Luca', 'CHF 50.00']);
+    assert.deepEqual(balanceHead((await asMara('/')).body), ['Du schuldest Luca', 'CHF 50.00']);
 
     // Luca pays 300.00 for the three of them and Nora leaves owing her 100.00. Luca is owed 250.00, of which Mara owes 150.00.
     setActive(true);
@@ -123,13 +124,13 @@ test('a person who left with a balance: the two who stay are not told that the o
     assert.deepEqual(app.stores.ledger.balances().map(row => row.balance), [25000, -15000, -10000]);
     for (const path of ['/', '/settle']) {
       assert.deepEqual(balanceHead((await asLuca(path)).body), ['You are owed in total', 'CHF 250.00'], `${path}: two people owe the sum, so no name stands in front of it`);
-      assert.deepEqual(balanceHead((await asMara(path)).body), ['You owe in total', 'CHF 150.00'], `${path}: what Mara owes is not all that Luca is owed`);
+      assert.deepEqual(balanceHead((await asMara(path)).body), ['Du schuldest insgesamt', 'CHF 150.00'], `${path}: what Mara owes is not all that Luca is owed`);
     }
   }));
 
 test('two people who left, one owed and one owing: the balances of the two who stay cancel, and still no name stands in front of the sum', () =>
   withHome(async app => {
-    const { asLuca, asMara } = await twoMembers(app, { luca: 'en', mara: 'en' });
+    const { asLuca, asMara } = await twoMembers(app, { luca: 'de', mara: 'en' });
     const ctx = { by: 1, now: NOW };
     const { members, expenses, ledger } = app.stores;
     const [nora, noah, jan] = [['Nora', 'NR'], ['Noah', 'NH'], ['Jan', 'JA']].map(([name, short]) => members.add({ name, short, language: 'en' }, ctx).id);
@@ -143,7 +144,7 @@ test('two people who left, one owed and one owing: the balances of the two who s
     assert.deepEqual(ledger.balances().map(row => row.balance), [10000, -10000, 11000, -6000, -5000]);
     // The ledger pays the largest debt to the largest credit: Mara's 100.00 go to Nora, and Luca gets his from Noah and Jan.
     assert.deepEqual(ledger.transfers().map(({ from, to }) => [from, to]), [[2, nora], [noah, 1], [jan, 1], [jan, nora]]);
-    assert.deepEqual(balanceHead((await asLuca('/')).body), ['You are owed in total', 'CHF 100.00']);
+    assert.deepEqual(balanceHead((await asLuca('/')).body), ['Du bekommst insgesamt', 'CHF 100.00']);
     assert.deepEqual(balanceHead((await asMara('/')).body), ['You owe in total', 'CHF 100.00']);
   }));
 
