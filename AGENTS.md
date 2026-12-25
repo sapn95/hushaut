@@ -438,10 +438,16 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the server says the item is checked by this member (`done_by`), the adds of
   that text that still wait get the item's version as `base` and its id as
   `baseItem`, in the same storage step (`dropEntry`), because the next replay
-  starts with nothing in memory. The replay keeps the same note for its own
-  run (`state.ticked`): an add typed while it is still sending is written with
-  the row's old version, after the tick has left the queue. Both are compared
-  by id and version. An add also
+  starts with nothing in memory. An add typed after the tick has left holds
+  the row's version from before the tick, because the page rebuilds its rows
+  only after a whole replay. `replayAdd` then goes by who checked the item: it
+  reopens a check of this member when a tick of the same replay made or found
+  it (`state.ticked`, item ids), or when the item is exactly one change past
+  `base` (the replay that sent the tick was cut off, or the page is reading the
+  list again). One change and no more: a repeat of an add that was applied must
+  not undo a later check. Not covered is an add typed after a cut replay for an
+  item made on the device (its row has no version) or changed by the queue more
+  than once: the item stays in the cart. An add also
   holds `at`, the time it was added (only for the row's "today"
   or "yesterday" after a restore: it is never sent, and entries stored before it existed have none). Only an answer the app itself gave (JSON with an `error` text) drops an
   entry or clears the queue; HTML or anything else, of any status, keeps it.
