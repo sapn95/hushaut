@@ -918,7 +918,7 @@ test('a tap while the page reads the list again after the replay is kept, not se
   assert.deepEqual(await pendingOf(page.storage(), '/h/1', 7), []);
 });
 
-test('an add of a text that is in the cart keeps the version of the row the person saw, and one for a new text keeps none', async () => {
+test('an add of a text that is in the cart keeps the version and the item of the row the person saw, and one for a new text keeps neither', async () => {
   const page = shop({ up: false, rows: [], doneRows: [{ ...MILK, version: 6 }] });
   await quiet();
   for (const text of ['example_milk', 'Example_Eggs']) {
@@ -926,7 +926,7 @@ test('an add of a text that is in the cart keeps the version of the row the pers
     await page.add.form.listeners.submit({ preventDefault() {} });
     await quiet();
   }
-  assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base]), [['example_milk', 6], ['Example_Eggs', null]]);
+  assert.deepEqual((await pendingOf(page.storage(), '/h/1', 7)).map(e => [e.text, e.base, e.baseItem]), [['example_milk', 6, 1], ['Example_Eggs', null, undefined]]);
 });
 
 test('an add typed with a space around the word still finds the row in the cart: a phone keyboard leaves one after a word it suggested', async () => {
