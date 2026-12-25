@@ -312,7 +312,9 @@ nothing. An add is not sent when the text is open on the list already. The
 server reopens a checked item, so an add quotes the version it may reopen
 (`reopen_version`): the version the person saw checked when they added it, or
 the one the item has from a check of their own that a tick of the queue made
-or found. That version is written into the waiting add, with the item's id,
+or found. The version counts for one item, whose id the add keeps with it:
+another item of the same text that was put on the list since is left alone.
+The version a tick left is written into the waiting add, with the item's id,
 when the tick leaves the queue, so a replay that is cut off between the two
 still knows it. An add that is typed after the tick has gone (while the replay
 is still sending, after it was cut off, or while the page reads the list again)

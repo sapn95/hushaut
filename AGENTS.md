@@ -434,7 +434,12 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   at that version, so a check made since, a late request of a tab whose claim
   ran out and a stale list read cannot be undone, and no device time is
   compared. The entry holds `base`, the version of the checked row the page
-  saw. A tick of the same queue moves it: when the tick leaves the queue and
+  saw, and `baseItem`, the id of its item. The two belong together: a version
+  is only a number, and every item stands at 2 after its first tick, so without
+  the id another item of the same text, put on the list and ticked since, would
+  pass for the one the add was typed on (an entry stored before `baseItem`
+  existed has none and is taken to mean the listed one). A tick of the same
+  queue moves both: when the tick leaves the queue and
   the server says the item is checked by this member (`done_by`), the adds of
   that text that still wait get the item's version as `base` and its id as
   `baseItem`, in the same storage step (`dropEntry`), because the next replay
@@ -442,12 +447,15 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   the row's version from before the tick, because the page rebuilds its rows
   only after a whole replay. `replayAdd` then goes by who checked the item: it
   reopens a check of this member when a tick of the same replay made or found
-  it (`state.ticked`, item ids), or when the item is exactly one change past
-  `base` (the replay that sent the tick was cut off, or the page is reading the
-  list again). One change and no more: a repeat of an add that was applied must
-  not undo a later check. Not covered is an add typed after a cut replay for an
-  item made on the device (its row has no version) or changed by the queue more
-  than once: the item stays in the cart. An add also
+  it (`state.ticked`, item ids), or when the entry's own item is exactly one
+  change past `base` (the replay that sent the tick was cut off, or the page is
+  reading the list again). One change and no more: a repeat of an add that was
+  applied must not undo a later check. Not covered: an add typed after a cut
+  replay for an item made on the device (its row has no version) or changed
+  more than once since the page read it, by the queue or by somebody's edit of
+  its note (the item stays in the cart), and a change in the moment between the
+  replay's read of the list and its request, which carries the version and not
+  the item. An add also
   holds `at`, the time it was added (only for the row's "today"
   or "yesterday" after a restore: it is never sent, and entries stored before it existed have none). Only an answer the app itself gave (JSON with an `error` text) drops an
   entry or clears the queue; HTML or anything else, of any status, keeps it.

@@ -73,7 +73,7 @@ export function memoryStorage() {
 /**
  * The entry for a write, or null when the input is not one: `add` needs a
  * text and takes a note, `at` (when it was added, optional) and `base`, the version of the checked row the person
- * saw when they added it again (or null); `check` and `uncheck` need the item's text and
+ * saw when they added it again (or null), with `baseItem`, the id of that row's item; `check` and `uncheck` need the item's text and
  * either its id with the version the person saw, or no id (an item that was
  * added on the device and has none yet). Texts are trimmed and cut to what the
  * server takes; an empty text is no entry.
@@ -87,9 +87,11 @@ export function makeEntry(op, input) {
     if (chars(note) > NOTE_MAX) return null;
     const base = input.base ?? null;
     if (base !== null && !isId(base)) return null;
+    // The item goes with the version: a version is only a number, and every item stands at 2 after its first tick. Entries stored before it existed have none.
+    const baseItem = base !== null && isId(input.baseItem) ? { baseItem: input.baseItem } : {};
     // When the person added it, for the words "today" and "yesterday" on the row after a restore. Never sent, never used to order anything. Entries stored before it existed have none.
     const at = typeof input.at === 'string' && !Number.isNaN(Date.parse(input.at)) ? new Date(input.at).toISOString() : null;
-    return at ? { op, text, note, base, at } : { op, text, note, base };
+    return { op, text, note, base, ...baseItem, ...(at ? { at } : {}) };
   }
   const itemId = input.itemId ?? null;
   if (itemId !== null && !isId(itemId)) return null;
@@ -279,22 +281,26 @@ async function readList(fetchImpl, scope, state) {
  * still at that version. The version is the one read, and only when the
  * person knew of the check that is stored now when they wrote the add:
  *
- * - It is the check at the version the entry holds (`entry.base`): the page
- *   showed the item checked at it, or a tick of this queue left it there since
- *   (`dropEntry` writes that into the entry, with the item's id).
+ * - It is the check at the version the entry holds (`entry.base`), of the item
+ *   it holds it for (`entry.baseItem`): the page showed the item checked at it,
+ *   or a tick of this queue left it there since (`dropEntry` writes that into
+ *   the entry).
  * - It is this person's own (`done_by`), and either a tick of this very replay
- *   made or found it (`state.ticked`), or the item is exactly one change past
- *   the version the entry holds. A row that a tick put in the cart keeps the
+ *   made or found it (`state.ticked`), or that same item is exactly one change
+ *   past the version the entry holds. A row that a tick put in the cart keeps the
  *   version from before the tick until the page has rebuilt its list, so an
  *   add typed after the replay that sent the tick was cut off, or while the
  *   page reads the list again, holds that one and has no tick in its replay.
  *   One change and no more: a repeat of an add that had reopened the item is
- *   older than a check the person made after it.
+ *   older than a check the person made after it. And of that item only: every
+ *   item is one change past new once it is ticked, so another one of the same
+ *   text, put on the list since by this very add or by anybody, would pass for
+ *   it as soon as the person ticks it.
  *
  * Anything else, a check by somebody else since above all, sends 0: nothing is
  * reopened. Device time is not used. The condition is the server's, so a list
  * read that is stale by the time of the request, or a request that arrives
- * late, cannot undo a newer check either.
+ * late, cannot undo a newer check of that item either.
  */
 async function replayAdd(fetchImpl, scope, entry, state, ready, member) {
   if (!state.listed) {
@@ -306,7 +312,7 @@ async function replayAdd(fetchImpl, scope, entry, state, ready, member) {
   let reopenAt = 0;
   if (listedItem && !listedItem.removed) {
     if (!listedItem.done) return { kind: 'sent' };
-    // Checked. Reopen it only when this add was written after that check (see above). A version the page wrote names no item, one that a tick wrote does.
+    // Checked. Reopen it only when this add was written after that check (see above). An entry that an earlier version of the page stored names no item, and is taken to mean this one.
     const named = isId(entry.base) && (entry.baseItem === undefined || entry.baseItem === listedItem.id);
     const seen = named && listedItem.version === entry.base;
     const own = listedItem.done_by === member && (state.ticked.has(listedItem.id) || (named && listedItem.version === entry.base + 1));
