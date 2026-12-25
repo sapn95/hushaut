@@ -181,6 +181,40 @@ test('a rotated, a turned-off and an inactive member\'s link all answer 404, the
   }, { now: NOW });
 });
 
+test('a member whose last sign-in address is removed has no link any more, and losing one of two addresses changes nothing', async () => {
+  await withHome(async env => {
+    const { issue, add, fetchFeed } = await world(env);
+    await add();
+    const ctx = { by: 1, now: new Date(NOW) };
+    const signIns = () => env.members.adminList(ctx).find(m => m.id === 2).signIns;
+    const removeSignIn = id => env.call(`/api/signins/${id}/remove`, { method: 'POST', jwt, body: {} });
+    const lucas = await issue(jwt);
+    const hers = await issue(jwtMara);
+    assert.equal((await fetchFeed(hers)).status, 200);
+
+    // With a second address she can still sign in after losing one, so she can still turn the link off: it stays.
+    const second = env.members.attach(2, 'mara.private@example.com', ctx);
+    assert.equal((await removeSignIn(second.id)).status, 200);
+    assert.equal((await fetchFeed(hers)).status, 200);
+
+    // Her last address goes. She cannot sign in any more, and the link must not go on answering with what is entered from now on.
+    assert.equal(signIns().length, 1);
+    assert.equal((await removeSignIn(signIns()[0].id)).status, 200);
+    assert.equal((await env.call('/calendar/feed', { jwt: jwtMara })).status, 404, 'she cannot reach the page that turns a link off');
+    await add({ title: 'Example_After' });
+    const gone = await fetchFeed(hers);
+    assert.equal(gone.status, 404);
+    assert.equal(gone.body, (await fetchFeed('A'.repeat(43))).body, 'the same answer as for a link that never existed');
+    assert.equal(env.db.get('SELECT COUNT(*) AS n FROM cal_feed WHERE member_id = 2').n, 0);
+    assert.equal((await fetchFeed(lucas)).status, 200, 'nobody else loses a link');
+
+    // The link was deleted, not put to sleep: with an address again the old one stays dead, and she makes a new one.
+    env.members.attach(2, MARA, ctx);
+    assert.equal((await fetchFeed(hers)).status, 404);
+    assert.equal((await fetchFeed(await issue(jwtMara))).status, 200);
+  }, { now: NOW });
+});
+
 test('the log never holds a token, a path under /cal/, an address or a name, for a valid, a wrong, a malformed and a failing lookup', async () => {
   await withHome(async env => {
     const { issue, add, fetchFeed } = await world(env);

@@ -252,7 +252,9 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
 
   /**
    * Deletes one address by its id. An administrator cannot remove their own
-   * last one, and the household keeps an administrator who can sign in.
+   * last one, and the household keeps an administrator who can sign in. With
+   * a person's last address go what they could no longer switch off: their
+   * push subscriptions and their calendar link.
    */
   function detach(signInId, ctx) {
     checkContext(ctx, db, householdId);
@@ -263,8 +265,12 @@ export function createMembers(db, { householdId, timeZone = 'Europe/Zurich' }) {
       const member = get(row.member_id);
       if (member.id === ctx.by && member.addresses === 1) throw new ConflictError('member', 'error.member.self');
       keepAnAdmin(() => db.run('DELETE FROM member_email WHERE id = ? AND household_id = ?', row.id, householdId));
-      // Without an address nobody can sign in to switch the messages off, and a message shows names and amounts: the browsers go with the last address.
-      if (get(member.id).addresses === 0) db.run('DELETE FROM push_subscription WHERE member_id = ? AND household_id = ?', member.id, householdId);
+      if (get(member.id).addresses === 0) {
+        // Without an address nobody can sign in to switch the messages off, and a message shows names and amounts: the browsers go with the last address.
+        db.run('DELETE FROM push_subscription WHERE member_id = ? AND household_id = ?', member.id, householdId);
+        // The calendar link goes for the same reason. It needs no sign-in, so it would go on answering, with everything entered from now on, and the person could not turn it off.
+        db.run('DELETE FROM cal_feed WHERE member_id = ? AND household_id = ?', member.id, householdId);
+      }
       writeOp(db, householdId, ctx, { entity: 'member', entityId: member.id, action: 'detach', before: snapshot(member), after: snapshot(member) });
       return { id: row.id, member: member.id };
     });
