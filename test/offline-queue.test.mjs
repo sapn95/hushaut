@@ -401,37 +401,52 @@ async function tickThenAdd(member, listed) {
   return storage;
 }
 
-test('a tick and then an add of the same item: the add still reopens it when the replay is cut between the two', () => withHome(async ({ call, members }) => {
-  const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
-  const base = serverFetch(call);
-  const rice = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Rice' } })).body);
-  const storage = await tickThenAdd(me, rice);
-  // The tick is answered, then the connection is gone: the add waits for the next replay, which knows nothing of this one.
-  let up = true;
-  const cut = async (url, init) => {
-    if (!up) throw new TypeError('offline');
-    const response = await base(url, init);
-    if (init.method === 'POST') up = false;
-    return response;
-  };
-  const first = await flush({ storage, fetch: cut, scope: SCOPE, member: me });
-  assert.deepEqual([first.state, first.sent, first.left], ['waiting', 1, 1]);
-  assert.equal((await listOf(call))[0].done, true, 'the tick arrived');
-  const second = await flush({ storage, fetch: base, scope: SCOPE, member: me });
-  assert.deepEqual([second.state, second.sent, second.dropped], ['done', 1, []]);
-  assert.equal((await listOf(call))[0].done, false, 'the person\'s last word was the add');
-}));
+test('a tick and then an add of the same item: the add still reopens it when the replay is cut between the two', async () => {
+  // An item that is made on the device has no id and no version on its row, so the add behind its tick names none: what it may reopen, it has from the tick alone.
+  for (const made of ['on the list', 'on the device']) {
+    await withHome(async ({ call, members }) => {
+      const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
+      const base = serverFetch(call);
+      let storage = memoryStorage();
+      if (made === 'on the list') {
+        storage = await tickThenAdd(me, JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Rice' } })).body));
+      } else {
+        for (const op of ['add', 'check', 'add']) await enqueue(storage, SCOPE, me, op, { text: 'Example_Rice' });
+      }
+      // The tick is answered, then the connection is gone: the add waits for the next replay, which knows nothing of this one.
+      let up = true;
+      const cut = async (url, init) => {
+        if (!up) throw new TypeError('offline');
+        const response = await base(url, init);
+        if (url.endsWith('/check')) up = false;
+        return response;
+      };
+      const first = await flush({ storage, fetch: cut, scope: SCOPE, member: me });
+      assert.deepEqual([first.state, first.left], ['waiting', 1], made);
+      assert.equal((await listOf(call))[0].done, true, `${made}: the tick arrived`);
+      const second = await flush({ storage, fetch: base, scope: SCOPE, member: me });
+      assert.deepEqual([second.state, second.sent, second.dropped], ['done', 1, []], made);
+      assert.deepEqual((await listOf(call)).map(i => i.done), [false], `${made}: the person's last word was the add`);
+    });
+  }
+});
 
-test('a tick and then an add of the same item: the add still reopens it when the tick was applied by a request whose answer was lost', () => withHome(async ({ call, members }) => {
-  const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
-  const pasta = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Pasta' } })).body);
-  // The tap reached the server and its answer never reached the page, so the page queued the tick, and then the add.
-  await call(`/api/list/${pasta.id}/check`, { method: 'POST', body: { version: pasta.version } });
-  const storage = await tickThenAdd(me, pasta);
-  const result = await flush({ storage, fetch: serverFetch(call), scope: SCOPE, member: me });
-  assert.deepEqual([result.state, result.sent, result.dropped], ['done', 2, []]);
-  assert.equal((await listOf(call))[0].done, false, 'the check was this person\'s own, so the add behind it reopens the item');
-}));
+test('a tick and then an add of the same item: the add still reopens it when the tick was applied by a request whose answer was lost', async () => {
+  for (const changed of [false, true]) {
+    await withHome(async ({ call, members }) => {
+      const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
+      members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+      const pasta = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Pasta' } })).body);
+      // The tap reached the server and its answer never reached the page, so the page queued the tick, and then the add. The check stays this person's when Mara changes the note of the item after it.
+      await call(`/api/list/${pasta.id}/check`, { method: 'POST', body: { version: pasta.version } });
+      if (changed) await call(`/api/list/${pasta.id}`, { method: 'PUT', body: { text: 'Example_Pasta', note: '500 g', version: pasta.version + 1 }, jwt: MARA_TOKEN() });
+      const storage = await tickThenAdd(me, pasta);
+      const result = await flush({ storage, fetch: serverFetch(call), scope: SCOPE, member: me });
+      assert.deepEqual([result.state, result.sent, result.dropped], ['done', 2, []]);
+      assert.equal((await listOf(call))[0].done, false, `the check was this person's own, so the add behind it reopens the item (note changed since: ${changed})`);
+    });
+  }
+});
 
 test('a tick that finds the item checked by somebody else is not the queue\'s own: the add behind it leaves that check alone', () => withHome(async ({ call, members }) => {
   const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
@@ -452,21 +467,25 @@ test('a tick that finds the item checked by somebody else is not the queue\'s ow
   }
 }));
 
-test('the version a tick leaves goes only into the adds of that item: an add of another text behind it reopens nothing', () => withHome(async ({ call, members }) => {
-  const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
-  members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
-  const milk = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Milk' } })).body);
-  const bread = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Bread' } })).body);
-  // Mara checks the bread: it is at version 2, the version the milk gets from this person's tick.
-  await call(`/api/list/${bread.id}/check`, { method: 'POST', body: { version: bread.version }, jwt: MARA_TOKEN() });
-  const storage = memoryStorage();
-  await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Milk', itemId: milk.id, version: milk.version });
-  // The add of the bread was written on a page that still showed it open, so it names no version.
-  await enqueue(storage, SCOPE, me, 'add', { text: 'Example_Bread' });
-  const result = await flush({ storage, fetch: serverFetch(call), scope: SCOPE, member: me });
-  assert.deepEqual([result.state, result.sent, result.dropped], ['done', 2, []]);
-  assert.deepEqual(Object.fromEntries((await listOf(call)).map(i => [i.text, [i.done, i.version]])), { Example_Milk: [true, 2], Example_Bread: [true, 2] });
-}));
+test('what a tick leaves is for the adds of that item only: an add of another text behind it reopens nothing', async () => {
+  // Mara checks the bread, or this person does on another device: it is at version 2, the version the milk gets from the tick.
+  for (const elsewhere of [{ jwt: MARA_TOKEN() }, {}]) {
+    await withHome(async ({ call, members }) => {
+      const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
+      members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' });
+      const milk = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Milk' } })).body);
+      const bread = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Bread' } })).body);
+      await call(`/api/list/${bread.id}/check`, { method: 'POST', body: { version: bread.version }, ...elsewhere });
+      const storage = memoryStorage();
+      await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Milk', itemId: milk.id, version: milk.version });
+      // The add of the bread was written on a page that still showed it open, so it names no version.
+      await enqueue(storage, SCOPE, me, 'add', { text: 'Example_Bread' });
+      const result = await flush({ storage, fetch: serverFetch(call), scope: SCOPE, member: me });
+      assert.deepEqual([result.state, result.sent, result.dropped], ['done', 2, []]);
+      assert.deepEqual(Object.fromEntries((await listOf(call)).map(i => [i.text, [i.done, i.version]])), { Example_Milk: [true, 2], Example_Bread: [true, 2] }, elsewhere.jwt ? 'checked by Mara' : 'checked by this person');
+    });
+  }
+});
 
 test('an add written while the replay that already sent the item\'s tick is still running reopens the item', async () => {
   // The page takes `base` from the row, and the row keeps the version from before the tick until the list is rebuilt after the replay. No tick waits any more to hand the add the new version, so the replay has to remember what its own tick left.
@@ -496,6 +515,82 @@ test('an add written while the replay that already sent the item\'s tick is stil
     });
   }
 });
+
+test('an add written while the replay is still running goes by who checked the item: a changed note does not keep it in the cart, somebody else\'s check does', async () => {
+  const note = (call, id, version) => call(`/api/list/${id}`, { method: 'PUT', body: { text: 'Example_Milk', note: '3 l', version }, jwt: MARA_TOKEN() });
+  const cases = [
+    // Before the tick: the row is a change behind already, so the tick leaves the item two changes past the version the add holds.
+    { what: 'Mara had changed the note before the tick', before: note, stored: [false, null, 4] },
+    { what: 'Mara changes the note after the tick', after: note, stored: [false, null, 4] },
+    {
+      what: 'Mara opens the item again and checks it herself',
+      after: async (call, id, version) => {
+        await call(`/api/list/${id}/uncheck`, { method: 'POST', body: { version }, jwt: MARA_TOKEN() });
+        await call(`/api/list/${id}/check`, { method: 'POST', body: { version: version + 1 }, jwt: MARA_TOKEN() });
+      },
+      stored: [true, 'mara', 4],
+    },
+  ];
+  for (const { what, before, after, stored } of cases) {
+    await withHome(async ({ call, members }) => {
+      const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
+      const mara = members.create({ email: MARA, name: 'Mara', short: 'MA', language: 'en' }).id;
+      const milk = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Milk' } })).body);
+      const bread = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Bread' } })).body);
+      await before?.(call, milk.id, milk.version);
+      const storage = memoryStorage();
+      await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Milk', itemId: milk.id, version: milk.version });
+      await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Bread', itemId: bread.id, version: bread.version });
+      const base = serverFetch(call);
+      let written = false;
+      const fetch = async (url, init) => {
+        if (!written && url.endsWith(`/api/list/${bread.id}/check`)) {
+          // The milk's tick was answered and has left the queue. The add is typed on the row as the page still shows it.
+          written = true;
+          await after?.(call, milk.id, milk.version + 1);
+          await enqueue(storage, SCOPE, me, 'add', { text: 'Example_Milk', base: milk.version });
+        }
+        return base(url, init);
+      };
+      const result = await flush({ storage, fetch, scope: SCOPE, member: me });
+      assert.deepEqual([result.state, result.dropped], ['done', []], what);
+      const now = (await listOf(call)).find(i => i.id === milk.id);
+      assert.deepEqual([now.done, now.done_by, now.version], stored.map(value => (value === 'mara' ? mara : value)), what);
+    });
+  }
+});
+
+test('an add written after the replay that sent the item\'s tick was cut off reopens the item, and a repeat of that add does not undo a later check', () => withHome(async ({ call, members }) => {
+  const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
+  const milk = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Milk' } })).body);
+  const bread = JSON.parse((await call('/api/list', { method: 'POST', body: { text: 'Example_Bread' } })).body);
+  const stateOf = async () => (await listOf(call)).filter(i => i.id === milk.id).map(i => [i.done, i.version])[0];
+  const storage = memoryStorage();
+  await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Milk', itemId: milk.id, version: milk.version });
+  await enqueue(storage, SCOPE, me, 'check', { text: 'Example_Bread', itemId: bread.id, version: bread.version });
+  const base = serverFetch(call);
+  // The milk's tick is answered and the bread's is not. The page rebuilds its rows only after a whole replay, so the milk still stands in the cart at the version from before the tick when it is typed again.
+  const cut = async (url, init) => {
+    if (url.endsWith(`/api/list/${bread.id}/check`)) throw new TypeError('offline');
+    return base(url, init);
+  };
+  assert.equal((await flush({ storage, fetch: cut, scope: SCOPE, member: me })).state, 'waiting');
+  assert.deepEqual(await stateOf(), [true, 2]);
+  await enqueue(storage, SCOPE, me, 'add', { text: 'Example_Milk', base: milk.version });
+  // The next replay sends the rest. The server takes the add and its answer is lost.
+  const lost = async (url, init) => {
+    const response = await base(url, init);
+    if (init.method === 'POST' && url.endsWith('/api/list')) throw new TypeError('timed out');
+    return response;
+  };
+  assert.equal((await flush({ storage, fetch: lost, scope: SCOPE, member: me })).state, 'waiting');
+  assert.deepEqual(await stateOf(), [false, 3], 'the person\'s last word was the add');
+  // Now they buy the milk and tick it on another device. The add that is sent again is older than that check, although it is their own.
+  await call(`/api/list/${milk.id}/check`, { method: 'POST', body: { version: 3 } });
+  const last = await flush({ storage, fetch: base, scope: SCOPE, member: me });
+  assert.deepEqual([last.state, last.dropped], ['done', []]);
+  assert.deepEqual(await stateOf(), [true, 4], 'the repeat left the check alone');
+}));
 
 test('the version a tick left belongs to the item it ticked: another item of that text at the same version number is not reopened', () => withHome(async ({ call, members }) => {
   const me = members.create({ email: LUCA, name: 'Luca', short: 'LU', language: 'en' }).id;
@@ -553,17 +648,23 @@ test('what a tick taught is written only by the tab that takes the tick out: a l
   const storage = memoryStorage();
   await enqueue(storage, SCOPE, ME, 'check', { text: 'Example_Milk', itemId: 3, version: 1 });
   await enqueue(storage, SCOPE, ME, 'add', { text: 'Example_Milk', base: 1 });
+  let up = true;
   const net = fakeNetwork(async (method, url) => {
+    if (!up) throw new TypeError('offline');
     if (method === 'GET') return { status: 200, data: { items: [item(3, 'Example_Milk', { done: true, done_by: ME, version: 4 })], suggestions: [] } };
     if (url.endsWith('/check')) {
+      up = false;
       // While this request is on its way, another tab took the queue over, sent the tick itself and more after it, and wrote the version it ended with into the add.
       await storage.update(SCOPE, record => ({ ...record, entries: record.entries.filter(e => e.op !== 'check').map(e => ({ ...e, base: 4 })) }));
       return { status: 200, data: item(3, 'Example_Milk', { done: true, done_by: ME, version: 2 }) };
     }
     return { status: 200, data: item(3, 'Example_Milk', { version: 5 }) };
   });
-  const result = await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME });
-  assert.equal(result.state, 'done');
+  // The connection is gone right after the late answer: the next replay has nothing but what is stored.
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME })).state, 'waiting');
+  assert.deepEqual((await pendingOf(storage, SCOPE, ME)).map(e => [e.op, e.base]), [['add', 4]], 'what the other tab wrote is still there');
+  up = true;
+  assert.equal((await flush({ storage, fetch: net.fetch, scope: SCOPE, member: ME })).state, 'done');
   assert.deepEqual(net.sent.filter(r => r.method === 'POST' && r.url.endsWith('/api/list')).map(r => r.body.reopen_version), [4], 'the add quotes what the other tab wrote, not the older answer');
 });
 

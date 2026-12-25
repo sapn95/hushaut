@@ -314,12 +314,16 @@ server reopens a checked item, so an add quotes the version it may reopen
 the one the item has from a check of their own that a tick of the queue made
 or found. That version is written into the waiting add, with the item's id,
 when the tick leaves the queue, so a replay that is cut off between the two
-still knows it, and the replay remembers it while it runs, for an add that is
-typed meanwhile. Whose check it is, is the server's word: a tick that finds
-the item checked by somebody else teaches nothing, and one that finds it
-checked by the same person on another device counts as their own, because the
-server cannot tell that from a tick whose answer was lost. If somebody changed
-the item since, the server leaves it alone. No device time is compared. A stale version is answered by
+still knows it. An add that is typed after the tick has gone (while the replay
+is still sending, after it was cut off, or while the page reads the list again)
+holds the version from before the tick, because the row does until the list is
+rebuilt. It may reopen a check by the same person when a tick of the same
+replay made or found it, or when the item is exactly one change past that
+version. Whose check it is, is the server's word: a tick that finds the item
+checked by somebody else teaches nothing, and one that finds it checked by the
+same person on another device counts as their own, because the server cannot
+tell that from a tick whose answer was lost. In any other case, a check by
+somebody else since above all, the server leaves the item alone. No device time is compared. A stale version is answered by
 reading the item again: if it is in the wanted state the entry is done, else
 the intent is sent once more with the current version, and an item that is gone
 is dropped with one line that names it. A 401, 403 or 404 that the app itself
