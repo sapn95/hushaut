@@ -3,6 +3,7 @@
 // (from 64rem), and above them the onboarding card while the household is not
 // set up yet.
 import { formatAmount } from '../../../public/lib/money.js';
+import { viaNote } from '../../../public/lib/list-meta.js';
 import { t } from '../../i18n/index.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
 import { weekStart } from '../../cal/week.mjs';
@@ -196,7 +197,7 @@ function changeSentence(op, { member, language, members }) {
     what: op.entity === 'budget' ? categoryText(language, snapshot.category) : snapshot.purpose ?? '',
     amount: Number.isSafeInteger(snapshot.amount) ? formatAmount(snapshot.amount) : '',
   };
-  return t(language, keys[mine ? 1 : 0], values);
+  return t(language, keys[mine ? 1 : 0], values) + viaNote(op.via);
 }
 
 /** "Recent changes", newest first, each a link to the booking it is about. */

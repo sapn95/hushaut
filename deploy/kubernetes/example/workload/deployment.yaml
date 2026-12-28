@@ -1,0 +1,39 @@
+# The app's own token and the cluster CA, where the app looks for them, and the
+# two settings. The token is projected by hand, so that
+# automountServiceAccountToken stays false.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hushaut
+spec:
+  template:
+    spec:
+      serviceAccountName: hushaut
+      containers:
+        - name: hushaut
+          env:
+            # The audience the clients' tokens have to be made for.
+            - name: WORKLOAD_AUDIENCE
+              value: hushaut
+            - name: WORKLOAD_ACCOUNTS
+              valueFrom:
+                secretKeyRef:
+                  name: hushaut-workload
+                  key: accounts
+          volumeMounts:
+            - name: api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: api-access
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

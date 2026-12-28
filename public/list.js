@@ -21,7 +21,7 @@
 import { TIMEOUT_MS, baseOf, call, go, withBase } from './lib/api.js';
 import { report, send, values } from './lib/form.js';
 import { expenseHref, purposeOf, textKey } from './lib/list.js';
-import { whenWords } from './lib/list-meta.js';
+import { viaNote, whenWords } from './lib/list-meta.js';
 import { symbolOf } from './lib/list-symbols.js';
 import { SYNC_TAG, droppedNames, enqueue, flush, pendingOf } from './lib/offline-queue.js';
 import { indexedStorage } from './lib/queue-store.js';
@@ -192,7 +192,7 @@ function showMeta(row) {
     badge.className = person ? `cal-badge shop-badge cal-hue-${person.hue}` : 'cal-badge shop-badge';
   }
   row.querySelector('.shop-by').textContent = said(done ? 'msgByDone' : 'msgByAdded');
-  row.querySelector('.shop-who').textContent = person ? (root.dataset.msgMeta ?? '').replace('{name}', () => person.name).replace('{when}', () => when) : when;
+  row.querySelector('.shop-who').textContent = person ? (root.dataset.msgMeta ?? '').replace('{name}', () => `${person.name}${done ? '' : viaNote(row.dataset.via)}`).replace('{when}', () => when) : when;
 }
 
 /**
@@ -215,7 +215,7 @@ function showSymbol(row) {
 function fill(row, item) {
   Object.assign(row.dataset, {
     id: String(item.id), version: String(item.version), text: item.text, note: item.note, done: item.done ? '1' : '0',
-    addedBy: String(item.added_by ?? ''), created: item.created_at ?? '', doneBy: String(item.done_by ?? ''), doneAt: item.done_at ?? '',
+    addedBy: String(item.added_by ?? ''), created: item.created_at ?? '', doneBy: String(item.done_by ?? ''), doneAt: item.done_at ?? '', ...(item.via ? { via: item.via } : {}),
   });
   showSymbol(row);
   showMeta(row);

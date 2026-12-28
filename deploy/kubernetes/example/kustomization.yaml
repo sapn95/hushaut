@@ -17,6 +17,11 @@ resources:
   - service.yaml
   - networkpolicy.yaml
   - cronjob-dump.yaml
+# Workload tokens (optional, off without this): lets a program in the cluster
+# read and add as one member. See workload/kustomization.yaml and "Workload
+# tokens" in the README.
+# components:
+#   - workload
 configMapGenerator:
   - name: hushaut-config
     literals:

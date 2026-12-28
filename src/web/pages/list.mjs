@@ -5,7 +5,7 @@
 // textContent. The CSP allows no inline script or style, so the behaviour
 // reaches the script through data- attributes.
 import { expenseHref, purposeOf } from '../../../public/lib/list.js';
-import { whenWords } from '../../../public/lib/list-meta.js';
+import { whenWords, viaNote } from '../../../public/lib/list-meta.js';
 import { SYMBOL_PATHS, symbolOf } from '../../../public/lib/list-symbols.js';
 import { t } from '../../i18n/index.mjs';
 import { MAX_NOTE, MAX_TEXT } from '../../store/list.mjs';
@@ -45,7 +45,7 @@ function metaHtml(item, { language, people, now, timeZone }) {
   const at = item.done ? item.done_at : item.created_at;
   const who = people.get(by) ?? null;
   const when = at ? whenWords({ at, now, zone: timeZone, language, words: { today: t(language, 'list.today'), yesterday: t(language, 'list.yesterday') } }) : '';
-  const line = who ? t(language, 'list.meta', { name: who.name, when }) : when;
+  const line = who ? t(language, 'list.meta', { name: `${who.name}${item.done ? '' : viaNote(item.via)}`, when }) : when;
   const prefix = at ? t(language, item.done ? 'list.by_done' : 'list.by_added') : '';
   const badge = who
     ? `<span class="cal-badge shop-badge cal-hue-${who.hue}" aria-hidden="true">${esc(who.short)}</span>`
@@ -64,7 +64,7 @@ function itemRow(item, env) {
   const note = `<span class="shop-note"${item.note ? '' : ' hidden'}>${esc(item.note)}</span>`;
   // Shown by the script while a change of this item waits on the device; the words are there, colour is never the only sign.
   const pending = `<span class="shop-pending" hidden>${esc(t(language, 'list.pending'))}</span>`;
-  const data = `data-added-by="${item.added_by ?? ''}" data-created="${esc(item.created_at ?? '')}" data-done-by="${item.done_by ?? ''}" data-done-at="${esc(item.done_at ?? '')}"`;
+  const data = `data-added-by="${item.added_by ?? ''}" data-created="${esc(item.created_at ?? '')}" data-done-by="${item.done_by ?? ''}" data-done-at="${esc(item.done_at ?? '')}"${item.via ? ` data-via="${esc(item.via)}"` : ''}`;
   return `<li class="shop-item" data-id="${item.id}" data-version="${item.version}" data-text="${esc(item.text)}" data-note="${esc(item.note)}" data-done="${item.done ? 1 : 0}" ${data}>
 <button type="button" class="shop-tick" data-act="toggle" aria-pressed="${item.done}"><span class="shop-box" aria-hidden="true">${icon(TICK, 16)}</span>${symbolHtml(item.text)}<span class="shop-body"><span class="shop-text">${esc(item.text)}</span>${note}${metaHtml(item, env)}${pending}</span></button>
 <button type="button" class="shop-tool" data-act="edit" aria-label="${esc(text('list.edit_item'))}">${icon(PENCIL, 20)}</button>

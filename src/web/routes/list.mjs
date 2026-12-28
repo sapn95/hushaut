@@ -17,7 +17,7 @@ import { json, page } from '../answers.mjs';
 import { listPage } from '../pages/list.mjs';
 
 /** What a write needs to know about who is acting and when. */
-const writer = ({ member, now }) => ({ by: member.id, now });
+const writer = ({ member, now, via }) => ({ by: member.id, now, via });
 
 /** The id after `?removed=`, or null. Anything else is ignored: the page is only a read. */
 const removedId = query => (/^[1-9][0-9]{0,14}$/.test(query.get('removed') ?? '') ? Number(query.get('removed')) : null);

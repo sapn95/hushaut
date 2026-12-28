@@ -6,7 +6,7 @@
 import { createClient } from '../src/client.mjs';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { createProtocol, serve } from '../src/protocol.mjs';
-import { createTokens } from '../src/token.mjs';
+import { createFileTokens, createTokens } from '../src/token.mjs';
 import { TOOLS } from '../src/tools.mjs';
 
 const log = line => process.stderr.write(`${line}\n`);
@@ -20,7 +20,9 @@ try {
   process.exit(2);
 }
 
-const tokens = config.tokenCommand ? createTokens({ command: config.tokenCommand, timeoutMs: config.tokenTimeoutMs }) : null;
+let tokens = null;
+if (config.tokenCommand) tokens = createTokens({ command: config.tokenCommand, timeoutMs: config.tokenTimeoutMs });
+else if (config.tokenFile) tokens = createFileTokens({ file: config.tokenFile });
 const client = createClient({ config, tokens });
 const send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
 const protocol = createProtocol({ tools: TOOLS, ctx: { client, config }, send, log });
@@ -36,7 +38,7 @@ process.on('uncaughtException', err => {
 process.on('exit', () => tokens?.abort());
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, () => process.exit(0));
 
-log(`hushaut-mcp: ready${tokens ? ' (token command set)' : ' (no token command)'}`);
+log(`hushaut-mcp: ready (${config.tokenFile ? 'token file set' : tokens ? 'token command set' : 'no token command'})`);
 const { abandoned } = await serve({ input: process.stdin, send, protocol, log });
 log('hushaut-mcp: input closed');
 if (abandoned > 0) {

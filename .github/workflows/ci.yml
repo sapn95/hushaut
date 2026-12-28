@@ -58,6 +58,14 @@ jobs:
             | tar xz kubeconform
           kubectl kustomize deploy/kubernetes/example \
             | ./kubeconform -strict -summary -
+      # The optional component, switched on the way the README says it.
+      - name: kubeconform with workload tokens on
+        run: |
+          set -euo pipefail
+          sed -i -e 's/^# components:$/components:/' -e 's/^#   - workload$/  - workload/' deploy/kubernetes/example/kustomization.yaml
+          kubectl kustomize deploy/kubernetes/example > rendered.yaml
+          grep -q 'WORKLOAD_AUDIENCE' rendered.yaml
+          ./kubeconform -strict -summary rendered.yaml
 
   image:
     name: image builds

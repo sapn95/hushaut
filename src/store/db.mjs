@@ -51,6 +51,26 @@ function migrate(db, migrations) {
 }
 
 /**
+ * Columns that are added beside the numbered migrations, on every start where
+ * they are missing. They leave `user_version` alone, so the previous version of
+ * the program still opens the file after a rollback: it names the columns it
+ * writes and never learns of these. Only for a nullable column that nothing
+ * older depends on. A migration that rebuilds one of these tables has to carry
+ * the column over.
+ */
+const ADDED_COLUMNS = [
+  // Which program wrote a history row in the member's name; NULL for the person.
+  { table: 'op', column: 'via', type: 'TEXT CHECK (via IS NULL OR length(via) BETWEEN 1 AND 20)' },
+];
+
+function addColumns(db) {
+  for (const { table, column, type } of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    if (columns.length && !columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+
+/**
  * Opens (and creates) `dataDir/hushaut.db`, sets the pragmas and migrates.
  * `migrations` is a parameter so a test can feed a broken one.
  */
@@ -65,6 +85,7 @@ export function openDatabase(dataDir, migrations = MIGRATIONS) {
   db.exec('PRAGMA busy_timeout = 5000');
   try {
     migrate(db, migrations);
+    addColumns(db);
   } catch (err) {
     db.close();
     throw err;

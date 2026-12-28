@@ -11,7 +11,7 @@ import { CATEGORIES } from '../../store/expenses.mjs';
 import { cleanText, isLocked } from '../../store/shared.mjs';
 
 /** What a write needs to know about who is acting and when. */
-const writer = ({ member, now }) => ({ by: member.id, now });
+const writer = ({ member, now, via }) => ({ by: member.id, now, via });
 
 /** A query value that is there and not empty, or undefined. An empty `?category=` means no filter. */
 const given = (query, name) => query.get(name) || undefined;

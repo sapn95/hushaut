@@ -11,6 +11,10 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** The header the token is sent in when HUSHAUT_TOKEN_HEADER says nothing. Cloudflare Access accepts it on the edge. */
 export const DEFAULT_TOKEN_HEADER = 'cf-access-token';
 
+/** The header of a workload token (HUSHAUT_TOKEN_FILE), and the in-cluster names that may be reached over http with one. */
+export const WORKLOAD_HEADER = 'x-workload-token';
+const CLUSTER_HOST = /\.svc(\.cluster\.local)?$/;
+
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 export const DEFAULT_TOKEN_TIMEOUT_MS = 20_000;
 
@@ -85,8 +89,13 @@ export function loadConfig(env) {
   } catch {
     throw new ConfigError('HUSHAUT_URL must be a URL such as https://hushaut.example.com');
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname))) {
-    throw new ConfigError('HUSHAUT_URL must be an https address (http is accepted only for localhost, 127.0.0.1 and [::1])');
+  const tokenFile = env.HUSHAUT_TOKEN_FILE || null;
+  // Two ways to sign in at once would leave open which identity a request has.
+  if (tokenFile && env.HUSHAUT_TOKEN_COMMAND) throw new ConfigError('set HUSHAUT_TOKEN_FILE or HUSHAUT_TOKEN_COMMAND, not both');
+  if (tokenFile && env.HUSHAUT_TOKEN_HEADER) throw new ConfigError('HUSHAUT_TOKEN_HEADER belongs to HUSHAUT_TOKEN_COMMAND; a token from HUSHAUT_TOKEN_FILE goes in x-workload-token');
+  const cluster = Boolean(tokenFile) && CLUSTER_HOST.test(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && (LOCAL_HOSTS.has(url.hostname) || cluster))) {
+    throw new ConfigError('HUSHAUT_URL must be an https address (http is accepted only for localhost, 127.0.0.1 and [::1], and with HUSHAUT_TOKEN_FILE for names ending in .svc or .svc.cluster.local)');
   }
   if (url.username || url.password) throw new ConfigError('HUSHAUT_URL must not carry a user name or a password');
   if (url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) throw new ConfigError('HUSHAUT_URL must be the bare address of the instance, without a path, a query or a fragment');
@@ -105,7 +114,7 @@ export function loadConfig(env) {
       throw new ConfigError(`HUSHAUT_TOKEN_COMMAND: ${err.message}`);
     }
   }
-  const tokenHeader = (env.HUSHAUT_TOKEN_HEADER || DEFAULT_TOKEN_HEADER).toLowerCase();
+  const tokenHeader = tokenFile ? WORKLOAD_HEADER : (env.HUSHAUT_TOKEN_HEADER || DEFAULT_TOKEN_HEADER).toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(tokenHeader)) throw new ConfigError('HUSHAUT_TOKEN_HEADER must be a header name such as cf-access-token');
 
   return Object.freeze({
@@ -113,6 +122,7 @@ export function loadConfig(env) {
     household,
     tokenCommand: tokenCommand ? Object.freeze(tokenCommand) : null,
     tokenHeader,
+    tokenFile,
     requestTimeoutMs: number(env, 'HUSHAUT_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, 500, 120_000),
     tokenTimeoutMs: number(env, 'HUSHAUT_TOKEN_TIMEOUT_MS', DEFAULT_TOKEN_TIMEOUT_MS, 200, 120_000),
   });

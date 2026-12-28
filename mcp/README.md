@@ -90,10 +90,11 @@ All settings are environment variables.
 
 | Variable | Meaning |
 | --- | --- |
-| `HUSHAUT_URL` | Required. The address of the instance, `https://hushaut.example.com`. `http` only for `localhost`, `127.0.0.1` and `[::1]`. No path, no credentials. Only this origin is ever called. |
+| `HUSHAUT_URL` | Required. The address of the instance, `https://hushaut.example.com`. `http` only for `localhost`, `127.0.0.1` and `[::1]`, and with `HUSHAUT_TOKEN_FILE` also for names ending in `.svc` or `.svc.cluster.local`. No path, no credentials. Only this origin is ever called. |
 | `HUSHAUT_HOUSEHOLD` | Optional. The household id. Without it the server asks the app for the person's households and uses the only one. With several, the caller must pass `household` to the tool. With it set, a tool argument naming another household is refused. |
 | `HUSHAUT_TOKEN_COMMAND` | A command whose last output line is the sign-in token. See below. Leave it out only for an instance with `AUTH_MODE=none` on this machine. |
 | `HUSHAUT_TOKEN_HEADER` | The header the token is sent in. Default `cf-access-token`. |
+| `HUSHAUT_TOKEN_FILE` | A file that holds a workload token, read for every request and sent in `x-workload-token`. See below. It cannot be combined with `HUSHAUT_TOKEN_COMMAND` or `HUSHAUT_TOKEN_HEADER`. |
 | `HUSHAUT_REQUEST_TIMEOUT_MS` | Time limit per request. Default 15000, 500 to 120000. |
 | `HUSHAUT_TOKEN_TIMEOUT_MS` | Time limit of the token command. Default 20000, 200 to 120000. |
 
@@ -147,6 +148,23 @@ says so. Sign in again with step 1.
 A write also needs `Origin` to equal the instance's `PUBLIC_ORIGIN`, which this
 server sends from `HUSHAUT_URL`. Both must be the same address, as they are
 behind Access.
+
+### A workload in the same cluster
+
+The app can accept a Kubernetes service account token from a program in its
+own cluster (see "Workload tokens" in the [app's README](../README.md)). Mount
+a projected token with the audience the app expects and point the server at it:
+
+```text
+HUSHAUT_URL=http://hushaut.example.svc.cluster.local:8080
+HUSHAUT_TOKEN_FILE=/var/run/secrets/hushaut/token
+```
+
+The file is read for every request, because the kubelet replaces it before it
+expires. Its content goes to the configured origin only, and a redirect is not
+followed. The app lets such a caller read and add, nothing else. What it adds
+is stored under the member the account is configured for and shown "via" its
+label. In the answers of the tools, "the signed-in person" is that member.
 
 ### An instance with `AUTH_MODE=none`
 

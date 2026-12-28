@@ -7,6 +7,7 @@ import { log } from '../src/log.mjs';
 import { openDatabase } from '../src/store/db.mjs';
 import { createStores } from '../src/store/index.mjs';
 import { createAccessVerifier } from '../src/web/auth.mjs';
+import { createWorkloadVerifier } from '../src/web/workload.mjs';
 import { createNotifier } from '../src/push/notifier.mjs';
 import { generateVapidKeys } from '../src/push/crypto.mjs';
 import { createSender } from '../src/push/sender.mjs';
@@ -79,8 +80,10 @@ async function web() {
       teamDomain: config.teamDomain,
       audience: config.audience,
     });
+    const verifyWorkload = config.workload ? await createWorkloadVerifier(config.workload) : null;
     server = await startServer({
       verify,
+      verifyWorkload,
       stores,
       push,
       receiptReader: config.receiptModel ? createReader({ ...config.receiptModel, log }) : null,
@@ -111,6 +114,7 @@ async function web() {
   else if (config.vapidMissing.length) log(`push: off, ${config.vapidMissing.join(', ')} not set`);
   if (config.receiptModel) log('receipt reading: on, receipt photos are sent to the model of RECEIPT_MODEL_URL and nowhere else');
   else if (config.receiptModelMissing.length) log(`receipt reading: off, ${config.receiptModelMissing.join(', ')} not set`);
+  if (config.workload) log(`workload tokens: on, ${config.workload.accounts.length} account(s) may read and add`);
   if (config.signInPicture) log('sign-in picture: on, once a day per member, from Google and GitHub only');
   if (config.authMode === 'none') log('auth none: every request is one made-up member; for a laptop only');
   if (config.authMode === 'none' && !LOOPBACK.has(config.host)) log('INSECURE_NO_SIGN_IN is set: anybody who can reach this port is signed in');
