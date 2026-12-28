@@ -179,7 +179,8 @@ export function createFileTokens({ file }) {
         const handle = await open(file, 'r');
         try {
           const { buffer, bytesRead } = await handle.read(Buffer.alloc(8193), 0, 8193, 0);
-          text = buffer.toString('utf8', 0, bytesRead).trim();
+          // One byte more than a token may have: a longer file is refused, not cut.
+          text = bytesRead > 8192 ? '' : buffer.toString('utf8', 0, bytesRead).trim();
         } finally {
           await handle.close();
         }

@@ -176,7 +176,8 @@ export function createList(db, { householdId }) {
       );
       const item = load(Number(lastInsertRowid));
       writeOp(db, householdId, ctx, { entity: 'list', entityId: item.id, action: 'create', after: item });
-      return { item, created: true };
+      // Who added it is read off that history row, so it is there only now.
+      return { item: ctx.via ? load(item.id) : item, created: true };
     });
   }
 
