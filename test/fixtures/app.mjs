@@ -33,7 +33,7 @@ export const NORA = 'nora@example.com';
  * service for the app, `{ publicKey, notifier }`, the same way (off without it).
  * `receiptReader({ log })` builds the receipt reader (over a fake `fetch`), off without it.
  */
-export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, port: listenPort = 0, version = '0.0.0-test', routes, founders, signInPictures, push, receiptReader } = {}) {
+export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:09Z', origin = ORIGIN, port: listenPort = 0, version = '0.0.0-test', routes, founders, verifyWorkload, signInPictures, push, receiptReader } = {}) {
   // Without Access every request is the one made-up address, and that is the founder.
   const lines = [];
   founders ??= auth === 'none' ? [DEV_EMAIL] : [LUCA, MARA];
@@ -59,6 +59,7 @@ export async function withApp(body, { auth = 'access', now = '2026-12-05T14:05:0
       verify,
       stores,
       founders,
+      ...(verifyWorkload ? { verifyWorkload } : {}),
       ...(routes ? { routes } : {}),
       ...(signIn ? { signInPictures: signIn } : {}),
       ...(pushService ? { push: pushService } : {}),

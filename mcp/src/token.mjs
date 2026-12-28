@@ -6,6 +6,7 @@
 // line of its output is used, as the token, and nothing else of it leaves
 // this file.
 import { spawn } from 'node:child_process';
+import { open } from 'node:fs/promises';
 
 /** A token that could not be had. The message is fixed text, safe for the model and the log. */
 export class TokenError extends Error {}
@@ -162,5 +163,34 @@ export function createTokens({ command, timeoutMs, run = runTokenCommand, now = 
     abort() {
       stop.abort();
     },
+  };
+}
+
+/**
+ * The token of a file, such as a projected Kubernetes service account token.
+ * Read for every request and kept nowhere, because whoever writes the file
+ * replaces it before it expires. The same face as `createTokens`.
+ */
+export function createFileTokens({ file }) {
+  return {
+    async get() {
+      let text;
+      try {
+        const handle = await open(file, 'r');
+        try {
+          const { buffer, bytesRead } = await handle.read(Buffer.alloc(8193), 0, 8193, 0);
+          text = buffer.toString('utf8', 0, bytesRead).trim();
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        // The message of the error names the path.
+        throw new TokenError('the token file cannot be read');
+      }
+      if (!TOKEN.test(text)) throw new TokenError('the token file holds no usable token');
+      return text;
+    },
+    invalidate() {},
+    abort() {},
   };
 }

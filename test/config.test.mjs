@@ -25,6 +25,7 @@ test('access mode with everything set: defaults, normalisation, and a frozen res
   const config = loadConfig(ACCESS);
   assert.deepEqual({ ...config, allowedEmails: [...config.allowedEmails] }, {
     authMode: 'access',
+    workload: null,
     publicOrigin: 'https://hushaut.example.com',
     teamDomain: 'example-team.cloudflareaccess.com',
     audience: 'aud-tag',

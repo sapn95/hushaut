@@ -1,0 +1,16 @@
+# Workload tokens: a program in the cluster proves who it is with a short-lived
+# service account token, and reads and adds as one member. Off unless this
+# component is listed in ../kustomization.yaml. Before that, add by your own
+# means, and do not commit it:
+#
+#   hushaut-workload  key accounts: the JSON of WORKLOAD_ACCOUNTS. It holds a
+#                     sign-in address, so it is a secret and not a ConfigMap.
+#
+# Replace the placeholders in networkpolicy.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - rbac.yaml
+  - networkpolicy.yaml
+patches:
+  - path: deployment.yaml

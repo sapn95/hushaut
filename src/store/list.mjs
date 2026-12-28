@@ -15,12 +15,13 @@ export const MAX_ITEMS = 300;
 /** How many suggestions `suggestions` gives at most. */
 export const MAX_SUGGESTIONS = 12;
 
-const COLUMNS = 'id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version';
+const COLUMNS = `id, text, note, added_by, created_at, done, done_by, done_at, removed, removed_at, version,
+  (SELECT via FROM op WHERE op.entity = 'list' AND op.entity_id = list_item.id AND op.household_id = list_item.household_id AND op.action = 'create') AS via`;
 
 const KEYS = { removed: 'error.list.removed', not_removed: 'error.list.not_removed', exists: 'error.list.exists' };
 
-/** A stored row as a caller sees it: the two flags are booleans. */
-const out = row => ({ ...row, done: row.done === 1, removed: row.removed === 1 });
+/** A stored row as a caller sees it: the two flags are booleans, and `via` is only there when a program added the item. */
+const out = ({ via, ...row }) => ({ ...row, done: row.done === 1, removed: row.removed === 1, ...(via ? { via } : {}) });
 
 /** The note: missing, '' and a text of blanks are no note, anything else is clean text. */
 function parseNote(value) {

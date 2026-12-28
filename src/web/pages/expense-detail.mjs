@@ -3,6 +3,7 @@
 // the same page, read only, with the restore button in place of the others.
 import { formatAmount } from '../../../public/lib/money.js';
 import { periodDays } from '../../../public/lib/period.js';
+import { viaNote } from '../../../public/lib/list-meta.js';
 import { t } from '../../i18n/index.mjs';
 import { appPage, esc } from './layout.mjs';
 import { amount, banner, bannerSlot, button, card, formAttrs, leader, receipt, rule } from './parts.mjs';
@@ -62,7 +63,7 @@ function historyList({ history, who, language, timeZone }) {
   const items = [...history].reverse().map(op => {
     const when = formatDate(new Date(op.at), language, timeZone, 'rowTime');
     const sentences = changeSentences(op, { who, language }).map(s => `<li>${esc(s)}</li>`).join('');
-    return `<li class="history-item"><span class="history-meta"><time datetime="${esc(op.at)}">${esc(when)}</time> · ${esc(who.actor(op.by))}</span><ul class="history-lines">${sentences}</ul></li>`;
+    return `<li class="history-item"><span class="history-meta"><time datetime="${esc(op.at)}">${esc(when)}</time> · ${esc(who.actor(op.by) + viaNote(op.via))}</span><ul class="history-lines">${sentences}</ul></li>`;
   });
   return `<ol class="history">\n${items.join('\n')}\n</ol>`;
 }
@@ -124,8 +125,8 @@ ${leader({ label: text(deleted ? 'expenses.d_effect_restored' : 'expenses.d_effe
   const stamp = op => formatDate(new Date(op.at), language, timeZone, 'rowTime');
   // "by you" is its own text: German says "von dir", not "von Du".
   const byLine = (key, by, when) => (by === member.id ? t(language, `${key}_you`, { when }) : t(language, key, { name: who.actor(by), when }));
-  const lines = [byLine('expenses.entered_by', expense.created_by, stamp(created ?? { at: expense.created_at }))];
-  if (last && last.action !== 'create') lines.push(byLine(last.action === 'remove' ? 'expenses.deleted_by' : 'expenses.changed_by', last.by, stamp(last)));
+  const lines = [byLine('expenses.entered_by', expense.created_by, stamp(created ?? { at: expense.created_at })) + viaNote(created?.via)];
+  if (last && last.action !== 'create') lines.push(byLine(last.action === 'remove' ? 'expenses.deleted_by' : 'expenses.changed_by', last.by, stamp(last)) + viaNote(last.via));
 
   const month = expense.day.slice(0, 7);
   const fromEntry = expense.repeating_id

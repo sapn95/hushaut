@@ -24,10 +24,11 @@ export function checkContext(ctx, db, householdId) {
 /** Appends one row to the history of `householdId`. The caller is inside a transaction. */
 export function writeOp(db, householdId, ctx, { entity, entityId = null, action, before = null, after = null }) {
   db.run(
-    'INSERT INTO op (household_id, at, member_id, entity, entity_id, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO op (household_id, at, member_id, entity, entity_id, action, before, after, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     householdId, ctx.now.toISOString(), ctx.by, entity, entityId, action,
     before === null ? null : JSON.stringify(before),
     after === null ? null : JSON.stringify(after),
+    ctx.via ?? null,
   );
 }
 
@@ -42,6 +43,7 @@ export function parseOp(row) {
     action: row.action,
     before: row.before === null ? null : JSON.parse(row.before),
     after: row.after === null ? null : JSON.parse(row.after),
+    ...(row.via ? { via: row.via } : {}),
   };
 }
 

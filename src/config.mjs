@@ -101,6 +101,60 @@ function receiptModelSettings(env) {
   return { receiptModel: Object.freeze({ url, model: env.RECEIPT_MODEL, timeoutMs: timeoutS * 1000 }), missing: [] };
 }
 
+const SERVICE_ACCOUNT_DIR = '/var/run/secrets/kubernetes.io/serviceaccount';
+
+/** The accounts of WORKLOAD_ACCOUNTS, checked. No message repeats a value: the list holds an address. */
+function workloadAccounts(raw) {
+  const wrong = what => new ConfigError(`WORKLOAD_ACCOUNTS ${what}`);
+  let list;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    throw wrong('must be a JSON array');
+  }
+  if (!Array.isArray(list) || list.length < 1 || list.length > 20) throw wrong('must be a JSON array of 1 to 20 accounts');
+  const users = new Set();
+  return Object.freeze(list.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).sort().join() !== 'email,households,user,via') {
+      throw wrong('needs exactly "user", "email", "households" and "via" in every account');
+    }
+    const { user, email, households, via } = entry;
+    if (typeof user !== 'string' || !/^[^\s]{1,253}$/.test(user) || users.has(user)) throw wrong('needs a "user" that is a Kubernetes user name, each one once');
+    users.add(user);
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) throw wrong('needs an "email" that is the sign-in address of a member');
+    if (!Array.isArray(households) || !households.length || !households.every(id => Number.isSafeInteger(id) && id >= 1)) throw wrong('needs "households" that is a list of household numbers');
+    if (typeof via !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,19}$/.test(via)) throw wrong('needs a "via" of at most 20 lower-case letters, digits, - and _');
+    return Object.freeze({ user, email: email.toLowerCase(), households: Object.freeze([...households]), via });
+  }));
+}
+
+/**
+ * The settings of workload tokens. Nothing set is the normal case: `null`.
+ * Unlike push or the receipt model, a half-finished setup stops the start: it
+ * is about who gets in, and "off without a word" would be found out late.
+ */
+function workloadSettings(env, authMode) {
+  const names = ['WORKLOAD_AUDIENCE', 'WORKLOAD_ACCOUNTS', 'WORKLOAD_API_URL', 'WORKLOAD_API_TOKEN_FILE', 'WORKLOAD_API_CA_FILE'];
+  if (!names.some(name => env[name])) return null;
+  const audience = required(env, 'WORKLOAD_AUDIENCE');
+  const accounts = workloadAccounts(required(env, 'WORKLOAD_ACCOUNTS'));
+  if (authMode !== 'access') throw new ConfigError('workload tokens need AUTH_MODE=access');
+  let url;
+  try {
+    url = new URL(env.WORKLOAD_API_URL || 'https://kubernetes.default.svc');
+  } catch {
+    throw new ConfigError('WORKLOAD_API_URL must be an https URL');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new ConfigError('WORKLOAD_API_URL must be an https URL without a user name');
+  return Object.freeze({
+    audience,
+    accounts,
+    apiUrl: url.origin,
+    tokenFile: env.WORKLOAD_API_TOKEN_FILE || `${SERVICE_ACCOUNT_DIR}/token`,
+    caFile: env.WORKLOAD_API_CA_FILE || `${SERVICE_ACCOUNT_DIR}/ca.crt`,
+  });
+}
+
 /**
  * Turns `env` into the configuration, or throws a ConfigError. Pure: the
  * caller passes process.env, a test passes an object.
@@ -185,8 +239,11 @@ export function loadConfig(env) {
   const { vapid, missing: vapidMissing } = vapidSettings(env);
   const { receiptModel, missing: receiptModelMissing } = receiptModelSettings(env);
 
+  const workload = workloadSettings(env, authMode);
+
   return Object.freeze({
     authMode,
+    workload,
     publicOrigin,
     teamDomain,
     audience,

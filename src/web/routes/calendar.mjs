@@ -18,7 +18,7 @@ import { dayExtras } from '../pages/calendar-chores.mjs';
 import { gridOf } from '../pages/calendar-parts.mjs';
 
 /** What a write needs to know about who is acting and when. */
-const writer = ({ member, now }) => ({ by: member.id, now });
+const writer = ({ member, now, via }) => ({ by: member.id, now, via });
 
 const MONTH = /^[0-9]{4}-(?:0[1-9]|1[0-2])$/;
 

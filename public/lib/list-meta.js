@@ -43,3 +43,6 @@ export function whenWords({ at, now, zone, language, words }) {
   if (de) return `${parts.day}.${parts.month}.${sameYear ? '' : parts.year}`;
   return `${parts.day} ${parts.month}${sameYear ? '' : ` ${parts.year}`}`;
 }
+
+/** What stands after a name when a program wrote for the person, such as " (via crew)"; '' when the person did it. */
+export const viaNote = via => (via ? ` (via ${via})` : '');

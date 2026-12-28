@@ -475,6 +475,58 @@ the first application for the configuration. For everything else the app checks
 the token again and keeps its own allow list, so a wrong Access policy alone
 does not let anyone in.
 
+## Workload tokens
+
+A program in the same Kubernetes cluster, such as an assistant that runs the
+MCP server, can read and add without anybody's personal sign-in. It sends a
+short-lived service account token made for this app in `X-Workload-Token`. The
+app asks the API server whether the token is genuine (`TokenReview`) and looks
+the account up in its own list. This is off unless it is configured, and people
+still sign in through Access as before.
+
+| Setting | Meaning |
+| --- | --- |
+| `WORKLOAD_AUDIENCE` | The audience the token must be made for, such as `hushaut`. |
+| `WORKLOAD_ACCOUNTS` | JSON list of the accounts, each `{"user": "system:serviceaccount:<namespace>:<name>", "email": "<sign-in address of a member>", "households": [1], "via": "crew"}`. It holds an address, so keep it in a secret. |
+| `WORKLOAD_API_URL` | Default `https://kubernetes.default.svc`. |
+| `WORKLOAD_API_TOKEN_FILE` | The app's own token. Default `/var/run/secrets/kubernetes.io/serviceaccount/token`. |
+| `WORKLOAD_API_CA_FILE` | The cluster CA. Default `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`. |
+
+`WORKLOAD_AUDIENCE` and `WORKLOAD_ACCOUNTS` go together. One without the other,
+a wrong value, `AUTH_MODE=none` or a token or CA file that cannot be read stops
+the start.
+
+**What such a caller may do.** An allow list of routes: `GET /api/households`,
+under `/h/<id>` `GET /api/household`, `/api/balance`, `/api/expenses`,
+`/api/expenses/<id>`, `/api/list`, `/api/chores`, `/api/events`, and `POST
+/api/list`, `/api/expenses` (without `finish_list`), `/api/events`. Everything
+else is a 403, a new route included. It sees the households listed for it and
+no other household of that member.
+
+**Who did it.** The member stays the author, and the payer unless the booking
+names another. The history keeps the label in `via`, and the pages show "(via
+crew)" beside the name.
+
+**How it is checked.** A token is accepted only when the API server says it is
+authenticated, names the audience back and names a listed user. Anything else,
+an unreachable API server included, is a 403 with no other way in. A request
+that carries both this header and an Access assertion is refused. A yes or no
+is remembered for at most 30 seconds, never past the token's expiry, and
+unknown tokens are reviewed at most ten at once and then one a second. Only a
+verified token skips the same-origin check. A removed account keeps working for
+up to 30 seconds.
+
+**Kubernetes.** `deploy/kubernetes/example/workload/` is a kustomize component:
+a ServiceAccount, a ClusterRole with `create` on `tokenreviews` and nothing
+else, the projected token and CA, the two settings and the network rules.
+Uncomment `components` in `kustomization.yaml`, create the secret
+`hushaut-workload` and replace the placeholders in its `networkpolicy.yaml`.
+The client needs `automountServiceAccountToken: false` and a projected token
+of its own with the same audience.
+
+**Rollback.** The `via` column is added beside the numbered migrations, so an
+earlier version opens the same database and ignores it.
+
 ## Upgrading from 0.2
 
 The first start of 0.3 migrates the database: the existing people become

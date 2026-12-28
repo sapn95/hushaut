@@ -647,6 +647,13 @@ pinned in `cronjob-dump.yaml` are bumped by hand.
   anything else with a redirect. API calls send `X-Requested-With`.
 - `PRAGMA user_version` is the migration counter. A database newer than the
   program is refused, not downgraded.
+- A nullable column that nothing older depends on may go into `ADDED_COLUMNS`
+  in `src/store/db.mjs` instead: it does not move `user_version`, so a rollback
+  still starts. `op.via` is one. A migration that rebuilds its table has to
+  carry it over.
+- A new route is closed to workload tokens until it is in `WORKLOAD_ROUTES`
+  (`src/web/workload.mjs`). Only reads and adds belong there, and a GET on the
+  list returns no address, link or token.
 - A here-document in a YAML block scalar ends at the scalar's own left
   margin. In `cronjob-dump.yaml` the function that calls curl therefore sits
   at the top level of the script, where that margin is.

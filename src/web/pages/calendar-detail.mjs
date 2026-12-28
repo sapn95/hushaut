@@ -1,6 +1,7 @@
 // One event: when, where, whom it concerns, who added it, the history as
 // sentences, and the buttons (edit, delete, restore). A deleted event gets the
 // same page, read only, with the restore button in place of the others.
+import { viaNote } from '../../../public/lib/list-meta.js';
 import { t } from '../../i18n/index.mjs';
 import { addDays, localDate } from '../../cal/zone.mjs';
 import { daysBetween } from '../../cal/occurrences.mjs';
@@ -71,7 +72,7 @@ function historyList({ history, who, language, timeZone }) {
   const items = [...history].reverse().map(op => {
     const when = formatDate(new Date(op.at), language, timeZone, 'rowTime');
     const sentences = eventSentences(op, { who, language }).map(s => `<li>${esc(s)}</li>`).join('');
-    return `<li class="history-item"><span class="history-meta"><time datetime="${esc(op.at)}">${esc(when)}</time> · ${esc(who.actor(op.by))}</span><ul class="history-lines">${sentences}</ul></li>`;
+    return `<li class="history-item"><span class="history-meta"><time datetime="${esc(op.at)}">${esc(when)}</time> · ${esc(who.actor(op.by) + viaNote(op.via))}</span><ul class="history-lines">${sentences}</ul></li>`;
   });
   return `<ol class="history">\n${items.join('\n')}\n</ol>`;
 }
@@ -153,6 +154,7 @@ export function eventDetailPage({ member, language, version, nav, timeZone, now,
   const created = history[0];
   const when = stamp(created ?? { at: event.created_at });
   const byLine = event.created_by === member.id ? t(language, 'cal.created_by_you', { when }) : t(language, 'cal.created_by', { name: who.actor(event.created_by), when });
+  const through = viaNote(created?.via);
   const repeats = repeatText(event, language);
   const badgeData = { shorts: shortsOf(members), hues: hueMap(members), names: namesOf(members) };
   const concerned = badges(event, badgeData);
@@ -185,7 +187,7 @@ ${button({ label: text('cal.edit'), kind: 'primary', href: `${base}/calendar/${e
 ${live ? `${dayCard({ event, day, skip: event.skips.find(s => s.day === day), language, base })}\n` : ''}${card({ body: paper, className: `cal-detail-card cal-cat-${event.category}` })}
 ${hint}
 ${deleted ? '' : skipList({ event, today, language, base })}
-<div class="detail-meta"><p class="hint">${esc(byLine)}</p></div>
+<div class="detail-meta"><p class="hint">${esc(byLine + through)}</p></div>
 ${actions}`;
   const right = card({ title: text('cal.history'), body: historyList({ history, who, language, timeZone }) });
   return appPage({

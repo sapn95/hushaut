@@ -28,6 +28,8 @@ import { buildTable, lookup } from './router.mjs';
 import { ROUTES } from './routes/index.mjs';
 import { PUBLIC, cacheFor, listPublic, resolveStatic } from './static.mjs';
 import { className, mapStoreError } from './store-errors.mjs';
+import { WORKLOAD_HEADER, WORKLOAD_ROUTES } from './workload.mjs';
+import { viaNote } from '../../public/lib/list-meta.js';
 
 /** How much of a calendar client's name goes into a log line. */
 const CLIENT_NAME_MAX = 120;
@@ -184,7 +186,8 @@ function readJson(req, limit = BODY_LIMIT) {
 
 /**
  * Builds the request handler. `deps`: verify (the Access verifier, or null
- * for AUTH_MODE=none), stores (what createStores made: `access`, which looks
+ * for AUTH_MODE=none), verifyWorkload (what `createWorkloadVerifier` made, or
+ * null when workload tokens are off), stores (what createStores made: `access`, which looks
  * across households, and `forHousehold(id)`, which binds the stores a handler
  * gets), founders (the addresses that may start a household), allowedOrigin
  * (PUBLIC_ORIGIN for the same-origin check, and for the Secure flag of the
@@ -196,7 +199,7 @@ function readJson(req, limit = BODY_LIMIT) {
  * default; a test may pass its own).
  */
 export function createApp(deps) {
-  const { verify, stores, allowedOrigin, version, timeZone, log = console.log, now = () => new Date(), routes = ROUTES, signInPictures = null, push = null, receiptReader = null } = deps;
+  const { verify, verifyWorkload = null, stores, allowedOrigin, version, timeZone, log = console.log, now = () => new Date(), routes = ROUTES, signInPictures = null, push = null, receiptReader = null } = deps;
   const founders = new Set([...(deps.founders ?? [])].map(address => String(address).trim().toLowerCase()));
   const table = buildTable(routes);
   // The navigation shows an item only for a page that exists in a household.
@@ -212,6 +215,17 @@ export function createApp(deps) {
 
   /** `{ email }` for a request that may pass, `{ reason }` (fit for the log) for one that may not. */
   async function identify(req) {
+    // With workload tokens on, a request that carries the header is a workload's and nothing else: a bad token is not helped by an Access assertion, and a request with both is nobody's.
+    const token = req.headers[WORKLOAD_HEADER];
+    if (verifyWorkload && token !== undefined) {
+      if (req.headers['cf-access-jwt-assertion'] !== undefined) return { reason: 'both a workload token and an Access assertion' };
+      try {
+        const { email, households, via } = await verifyWorkload(token);
+        return { email, workload: { households, via } };
+      } catch (err) {
+        return { reason: err.message };
+      }
+    }
     if (!verify) return { email: DEV_EMAIL };
     try {
       return await verify(req.headers['cf-access-jwt-assertion']);
@@ -328,13 +342,18 @@ export function createApp(deps) {
     // What the route table is asked: the path without the household.
     const rest = prefix ? prefix[2] ?? '/' : path;
     const api = isApi(path);
-    const founder = founders.has(who.email);
+    // A workload starts no household, whatever its member may.
+    const founder = !who.workload && founders.has(who.email);
     /** Who is asking and for which household, once the path has named one and the address has a place in it. */
     let inside = null;
     let found;
     /** The households this address belongs to, looked up once. */
     const memberships = () => {
-      if (found === undefined) found = stores.access.memberships(who.email);
+      if (found === undefined) {
+        const all = stores.access.memberships(who.email);
+        // A workload sees only the households its configuration names.
+        found = who.workload ? all.filter(m => who.workload.households.includes(m.household)) : all;
+      }
       return found;
     };
     /** The language of the person in this household, or the browser's: an error page must not depend on the database. */
@@ -345,6 +364,20 @@ export function createApp(deps) {
     const refuse = (status, key, extra, as) => fail(res, { status, api, language: languageForFailure(), key, extra: sharing ? { ...extra, connection: 'close' } : extra, frame: frameForFailure(), as });
     // The 500 answer is made outside this function and needs the same language.
     at.language = languageForFailure;
+
+    const reads = req.method === 'GET' || req.method === 'HEAD';
+    const sharing = req.method === 'POST' && path === SHARE_PATH;
+
+    // 1b. A workload gets the routes on the allow list in the households named for it, and nothing else: no page, no file, no other method.
+    if (who.workload) {
+      const scope = prefix ? 'household' : 'person';
+      const pattern = lookup(table, req.method, prefix ? rest : path, scope)?.route?.pattern;
+      if (!WORKLOAD_ROUTES.has(`${req.method} ${scope} ${pattern}`)) {
+        log(`refused ${req.method} ${shownPath(path)}: not allowed for a workload`);
+        return refuse(403);
+      }
+      if (prefix && !who.workload.households.includes(Number(prefix[1]))) return refuse(404);
+    }
 
     // 2. Static files, the manifest and the worker. GET only.
     if (req.method === 'GET') {
@@ -368,9 +401,8 @@ export function createApp(deps) {
 
     // 3. A request that changes something must come from this site. This sits
     // before the lookup and applies to every path, so no route can opt out.
-    const reads = req.method === 'GET' || req.method === 'HEAD';
-    const sharing = req.method === 'POST' && path === SHARE_PATH;
-    if (!reads && !sharing && !sameOrigin(req)) return refuse(403, 'error.cross_site');
+    // A verified workload is no browser and sends no cookie, so there is nothing another site could make it send. Only the verification counts, never the header.
+    if (!reads && !sharing && !who.workload && !sameOrigin(req)) return refuse(403, 'error.cross_site');
 
     // 3b. A valid token is not a way in. An address with no household and no
     // right to start one gets the 403 page, and the log line says why without
@@ -436,6 +468,8 @@ export function createApp(deps) {
         return refuse(read.status, read.key, read.close ? { connection: 'close' } : undefined);
       }
       body = read.value;
+      // Booking can also take checked items off the shopping list, which is more than an add.
+      if (who.workload && body.finish_list !== undefined) return refuse(403);
       // The body may take a while, and an administrator may deactivate the
       // person, or take their address away, in that time. The member row is
       // still there, so the store would accept it. Look again, and keep the
@@ -452,7 +486,7 @@ export function createApp(deps) {
     // household handler gets the bound stores and never the address: only a
     // handler of a route without a household can read it.
     const language = languageForFailure();
-    const common = { req, language, params, query, body, now: now(), version, timeZone, log, signOut: Boolean(verify), signInPicture: signInPictures !== null, push: push ? { on: true, publicKey: push.publicKey } : { on: false }, receiptReader, t: (key, values) => t(language, key, values) };
+    const common = { req, ...(who.workload ? { via: who.workload.via } : {}), language, params, query, body, now: now(), version, timeZone, log, signOut: Boolean(verify), signInPicture: signInPictures !== null, push: push ? { on: true, publicKey: push.publicKey } : { on: false }, receiptReader, t: (key, values) => t(language, key, values) };
     const context = inside
       ? { ...common, member: inside.member, household: inside.household, base, memberships: mine, stores: stores.forHousehold(inside.household.id), nav: inside.nav }
       : { ...common, email: who.email, founder, memberships: mine, hint: hintFrom(req.headers.cookie), stores, nav };
@@ -464,7 +498,9 @@ export function createApp(deps) {
       // A write that was answered may tell somebody. The notifier only queues a job and is written never to throw, but the write is committed here: whatever it does, the answer stays the answer, and a failure is one fixed line.
       if (inside && push && !reads) {
         try {
-          push.notifier.afterWrite({ method: req.method, pattern: route.pattern, answer, member: inside.member, household: inside.household });
+          // The others are told that a program did it in the member's name.
+          const actor = { ...inside.member, name: `${inside.member.name}${viaNote(who.workload?.via)}` };
+          push.notifier.afterWrite({ method: req.method, pattern: route.pattern, answer, member: actor, household: inside.household });
         } catch {
           log('push: after-write failed');
         }

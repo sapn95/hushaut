@@ -1,0 +1,30 @@
+# Added to the rules of ../networkpolicy.yaml: the app to the API server, and
+# one client to the app. Replace every placeholder.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hushaut-workload
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hushaut
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The client, and nobody else in its namespace.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: example-client
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: example-client
+      ports:
+        - port: 8080
+  egress:
+    # The API server, at the address of its endpoint and not of the service:
+    # kubectl get endpointslices -n default
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.1/32
+      ports:
+        - port: 6443
