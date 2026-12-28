@@ -92,7 +92,7 @@ All settings are environment variables.
 | --- | --- |
 | `HUSHAUT_URL` | Required. The address of the instance, `https://hushaut.example.com`. `http` only for `localhost`, `127.0.0.1` and `[::1]`, and with `HUSHAUT_TOKEN_FILE` also for names ending in `.svc` or `.svc.cluster.local`. No path, no credentials. Only this origin is ever called. |
 | `HUSHAUT_HOUSEHOLD` | Optional. The household id. Without it the server asks the app for the person's households and uses the only one. With several, the caller must pass `household` to the tool. With it set, a tool argument naming another household is refused. |
-| `HUSHAUT_TOKEN_COMMAND` | A command whose last output line is the sign-in token. See below. Leave it out only for an instance with `AUTH_MODE=none` on this machine. |
+| `HUSHAUT_TOKEN_COMMAND` | A command whose last output line is the sign-in token. See below. Leave it out with `HUSHAUT_TOKEN_FILE`, or for an instance with `AUTH_MODE=none` on this machine. |
 | `HUSHAUT_TOKEN_HEADER` | The header the token is sent in. Default `cf-access-token`. |
 | `HUSHAUT_TOKEN_FILE` | A file that holds a workload token, read for every request and sent in `x-workload-token`. See below. It cannot be combined with `HUSHAUT_TOKEN_COMMAND` or `HUSHAUT_TOKEN_HEADER`. |
 | `HUSHAUT_REQUEST_TIMEOUT_MS` | Time limit per request. Default 15000, 500 to 120000. |

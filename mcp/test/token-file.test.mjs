@@ -62,7 +62,7 @@ test('a missing, empty or oversized file is a fixed message without the path', a
     const file = join(dir.path, 'token');
     const tokens = createFileTokens({ file });
     await assert.rejects(tokens.get(), { message: 'the token file cannot be read' });
-    for (const text of ['', 'x'.repeat(9000), 'two words that are long']) {
+    for (const text of ['', 'x'.repeat(9000), 'two words that are long', `${'x'.repeat(8192)}\nsecond`]) {
       writeFileSync(file, text);
       await assert.rejects(tokens.get(), { message: 'the token file holds no usable token' });
     }

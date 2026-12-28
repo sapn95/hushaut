@@ -79,6 +79,18 @@ for (const [name, answer] of Object.entries(REFUSALS)) {
   });
 }
 
+test('the app’s own token is read again for every review, because it is rotated', async () => {
+  const { verify, calls } = await verifier();
+  await verify(jwt(1));
+  writeFileSync(tokenFile, 'rotated-token\n');
+  try {
+    await verify(jwt(2));
+    assert.deepEqual(calls.map(c => c.headers.authorization), ['Bearer own-token', 'Bearer rotated-token']);
+  } finally {
+    writeFileSync(tokenFile, 'own-token\n');
+  }
+});
+
 test('a token that is no JWT, has no expiry, is too long or has expired is refused without asking', async () => {
   const { verify, calls } = await verifier();
   const noExp = `a.${Buffer.from('{}').toString('base64url')}.b`;
@@ -276,7 +288,9 @@ test('every other method and route is refused, new ones included', () => {
 });
 
 test('the three adds work, stay the member’s own, and say through whom they came', () => withWorkload(async ({ ask, call, db, stores }) => {
-  assert.equal((await ask('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } })).status, 201);
+  const listed = await ask('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } });
+  assert.equal(listed.status, 201);
+  assert.equal(JSON.parse(listed.body).via, 'crew');
   assert.equal((await ask('/h/1/api/expenses', { method: 'POST', body: EXPENSE })).status, 201);
   const event = await ask('/h/1/api/events', { method: 'POST', body: EVENT });
   assert.equal(event.status, 201, event.body);
