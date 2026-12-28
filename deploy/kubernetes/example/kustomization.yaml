@@ -39,4 +39,4 @@ configMapGenerator:
       - DUMP_BUCKET=hushaut-backup
 images:
   - name: ghcr.io/sapn95/hushaut
-    newTag: 0.20.0
+    newTag: 0.21.0
