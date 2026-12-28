@@ -84,7 +84,7 @@ function sentenceFor(res) {
   }
   if (status === 409) return 'Conflict: the entry has changed, or exists already.';
   if (status === 423) return 'The month is closed: the app books nothing into it.';
-  if (status === 503) return 'The household app cannot answer right now (HTTP 503). Wait a moment and try again.';
+  if (status === 503 && appSaid(res)) return 'The household app cannot answer right now (HTTP 503). Wait a moment and try again.';
   if (status === 429) return 'The app is limiting requests. Wait a little and try again.';
   if (status >= 500) return `The household app failed (HTTP ${status}).`;
   if (res.problem === 'unreadable') return SENTENCES.unreadable;
