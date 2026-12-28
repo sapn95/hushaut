@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createClient } from '../src/client.mjs';
 import { ConfigError, loadConfig } from '../src/config.mjs';
 import { createFileTokens } from '../src/token.mjs';
-import { tempDir } from './harness.mjs';
+import { session, stubApp, tempDir, wordsOf } from './harness.mjs';
 
 const load = env => loadConfig({ HUSHAUT_URL: 'http://hushaut.example.svc:8080', HUSHAUT_TOKEN_FILE: '/x/token', ...env });
 
@@ -68,5 +68,24 @@ test('a missing, empty or oversized file is a fixed message without the path', a
     }
   } finally {
     dir.remove();
+  }
+});
+
+test('a 503 of the app says try again, never that there is no household, and a write was not saved', async () => {
+  const stub = await stubApp(() => ({ status: 503, json: { error: 'x' } }));
+  const dir = tempDir();
+  try {
+    const file = join(dir.path, 'token');
+    writeFileSync(file, 'first-token-000000');
+    const s = await session({ HUSHAUT_URL: stub.url, HUSHAUT_TOKEN_FILE: file });
+    for (const [name, args] of [['hushaut_households', {}], ['hushaut_list', {}], ['hushaut_list_add', { name: 'Example_Tea', household: 1 }]]) {
+      const result = await s.tool(name, args);
+      assert.equal(result.isError, true, name);
+      assert.match(wordsOf(result), /try again/i, name);
+      assert.doesNotMatch(wordsOf(result), /no household|may or may not/i, name);
+    }
+  } finally {
+    dir.remove();
+    await stub.close();
   }
 });

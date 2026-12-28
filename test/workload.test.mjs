@@ -62,6 +62,7 @@ const REFUSALS = {
   'no audience in the status': () => yes({ audiences: undefined }),
   'authenticated false': () => yes({ authenticated: false }),
   'authenticated as a string': () => yes({ authenticated: 'true' }),
+  'audiences as a string': () => yes({ audiences: 'hushaut' }),
   'an account that is not listed': () => yes({ user: { username: 'system:serviceaccount:example:other' } }),
   'no user': () => yes({ user: undefined }),
   'the API server down': () => { throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); },
@@ -69,13 +70,13 @@ const REFUSALS = {
   'an answer that is not JSON': () => ({ status: 201, body: '<html>' }),
   'an answer without a status': () => ({ status: 201, body: '{}' }),
   'an answer of null': () => ({ status: 201, body: 'null' }),
-  'an oversized answer': () => ({ status: 201, body: yes().body + ' '.repeat(64 * 1024) }),
 };
 
 for (const [name, answer] of Object.entries(REFUSALS)) {
   test(`refused: ${name}`, async () => {
     const { verify } = await verifier(answer);
-    await assert.rejects(verify(jwt()), err => err.constructor.name === 'WorkloadError' && !err.message.includes(jwt()) && !err.message.includes(LUCA));
+    const unavailable = ['the API server down', 'a status of 500'].includes(name);
+    await assert.rejects(verify(jwt()), err => err.constructor.name === (unavailable ? 'WorkloadUnavailable' : 'WorkloadError') && !err.message.includes(jwt()) && !err.message.includes(LUCA));
   });
 }
 
@@ -135,6 +136,66 @@ test('unknown tokens are reviewed in a burst of ten and then one a second; a kno
   await mixed.verify(jwt(0));
 });
 
+test('one peer flooding junk locks out neither another peer nor the API server', async () => {
+  const { verify, calls, clock } = await verifier(n => (calls.at(-1).body.includes(jwt(0)) ? yes() : yes({ authenticated: false })));
+  let junk = 1;
+  for (let second = 0; second < 60; second += 1) {
+    clock.now += 1000;
+    // The flood has just used what this second gave.
+    for (let i = 0; i < 5; i += 1) await assert.rejects(verify(jwt(junk++), '10.0.0.1'));
+  }
+  assert.ok(calls.length <= 70, `the noisy peer got ${calls.length} reviews in a minute`);
+  assert.deepEqual((await verify(jwt(0), '10.0.0.2')).via, 'crew');
+});
+
+test('all peers together are bounded too', async () => {
+  const { verify, calls } = await verifier(() => yes({ authenticated: false }));
+  for (let n = 0; n < 500; n += 1) await assert.rejects(verify(jwt(n), `10.0.${n >> 8}.${n & 255}`));
+  assert.equal(calls.length, 50);
+});
+
+test('the table of peers is bounded: one pushed out starts again', async () => {
+  const { verify, calls, clock } = await verifier(() => yes({ authenticated: false }));
+  for (let n = 0; n < 10; n += 1) await assert.rejects(verify(jwt(n), 'first'));
+  for (let n = 0; n < 100; n += 1) await assert.rejects(verify(jwt(100 + n), `peer-${n}`));
+  // One second on, the peer that was dropped has a full burst again; a kept one would have a single review.
+  clock.now += 1000;
+  const before = calls.length;
+  for (let n = 0; n < 10; n += 1) await assert.rejects(verify(jwt(500 + n), 'first'));
+  assert.equal(calls.length - before, 10);
+});
+
+test('twenty requests with one fresh token at once, from several peers, share one review', async () => {
+  let answer;
+  const { verify, calls } = await verifier(() => new Promise(resolve => { answer = resolve; }));
+  const all = Array.from({ length: 20 }, (_, i) => verify(jwt(), `peer-${i % 3}`));
+  while (!answer) await new Promise(resolve => setImmediate(resolve));
+  answer(yes());
+  assert.equal((await Promise.all(all)).length, 20);
+  assert.equal(calls.length, 1);
+});
+
+test('the review is given three seconds and ends when they are over', async () => {
+  const over = new AbortController();
+  const asked = [];
+  let reached;
+  const posted = new Promise(resolve => { reached = resolve; });
+  const verify = await createWorkloadVerifier({
+    audience: 'hushaut', accounts: [ACCOUNT], apiUrl: 'https://kubernetes.default.svc', tokenFile, caFile, now: () => NOW,
+    timeout: ms => { asked.push(ms); return over.signal; },
+    // An API server that never answers: only the signal ends this.
+    post: (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+      reached();
+    }),
+  });
+  const result = assert.rejects(verify(jwt()), { name: 'WorkloadUnavailable' });
+  await posted;
+  over.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  await result;
+  assert.deepEqual(asked, [3000]);
+});
+
 test('the same token asked for twice at once is reviewed once, and the oldest of more than 100 is forgotten', async () => {
   const one = await verifier();
   await Promise.all([one.verify(jwt()), one.verify(jwt())]);
@@ -173,6 +234,14 @@ test('TLS is verified against the given CA, and a long answer is cut off', async
     const send = ca => postJson(url, { headers: {}, body: '{}', ca, signal: AbortSignal.timeout(3000) });
     assert.deepEqual(await send(mine.cert), { status: 201, body: 'xx' });
     await assert.rejects(send(other.cert), /self.signed|verify/i);
+    const before = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    try {
+      await assert.rejects(send(other.cert), /self.signed|verify/i, 'the environment cannot switch the check off');
+    } finally {
+      if (before === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      else process.env.NODE_TLS_REJECT_UNAUTHORIZED = before;
+    }
     size = 200 * 1024;
     await assert.rejects(send(mine.cert), /too large/);
     await assert.rejects(postJson(url, { headers: {}, body: '{}', ca: mine.cert, signal: AbortSignal.abort() }), { name: 'AbortError' });
@@ -206,6 +275,8 @@ test('half a setup or a wrong one stops the start, and no message repeats the ad
     { WORKLOAD_API_CA_FILE: '/x' },
     { ...ON, WORKLOAD_API_URL: 'http://kubernetes.default.svc' },
     { ...ON, WORKLOAD_API_URL: 'nonsense' },
+    { ...ON, WORKLOAD_API_URL: 'https://user@kubernetes.default.svc' },
+    { ...ON, WORKLOAD_API_URL: 'https://:secret@kubernetes.default.svc' },
     bad('{'), bad([]), bad({}), bad([null]),
     bad([{ user: USER, email: LUCA, households: [1] }]),
     bad([{ ...ACCOUNT, admin: true }]),
@@ -336,6 +407,44 @@ test('a header that does not verify opens nothing and skips no check, with or wi
   assert.doesNotMatch(lines.join('\n'), /eyJ/);
 }, { answer: () => yes({ authenticated: false }) }));
 
+test('no answer from the API server, or too many unknown tokens, is a 503 that says when to come back, and no other way in', () => withWorkload(async ({ ask, db }) => {
+  const res = await ask('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } });
+  assert.equal(res.status, 503);
+  assert.equal(res.headers['retry-after'], '5');
+  assert.equal(typeof JSON.parse(res.body).error, 'string');
+  for (let n = 0; n < 12; n += 1) await ask('/h/1/api/list', { token: jwt(n + 10) });
+  const limited = await ask('/h/1/api/list', { token: jwt(99) });
+  assert.equal(limited.status, 503);
+  assert.equal(limited.headers['retry-after'], '1');
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM list_item').n, 0);
+}, { answer: () => { throw Object.assign(new Error('x'), { code: 'ECONNREFUSED' }); } }));
+
+test('a status of 500 or 429 from the API server is a 503, a clear no stays a 403', async () => {
+  for (const [answer, status] of [[{ status: 500, body: '' }, 503], [{ status: 429, body: '' }, 503], [{ status: 403, body: '' }, 403], [yes({ authenticated: false }), 403]]) {
+    await withWorkload(async ({ ask }) => assert.equal((await ask('/h/1/api/list')).status, status), { answer: () => answer });
+  }
+});
+
+test('adding what somebody checked off opens it again, as a person’s add does, and the history says who did it', () => withWorkload(async ({ ask, call, db }) => {
+  await call('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } });
+  await call('/h/1/api/list/1/check', { method: 'POST', body: { version: 1 } });
+  const res = await ask('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } });
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(res.body).done, false);
+  assert.deepEqual({ ...db.get('SELECT action, member_id, via FROM op ORDER BY id DESC LIMIT 1') }, { action: 'uncheck', member_id: 1, via: 'crew' });
+}));
+
+// 4: the export
+test('the JSON export says which entries a program made', () => withWorkload(async ({ ask, call }) => {
+  await ask('/h/1/api/list', { method: 'POST', body: { text: 'Milk' } });
+  await ask('/h/1/api/expenses', { method: 'POST', body: EXPENSE });
+  await ask('/h/1/api/events', { method: 'POST', body: EVENT });
+  await call('/h/1/api/list', { method: 'POST', body: { text: 'Bread' } });
+  const data = JSON.parse((await call('/h/1/export/hushaut.json')).body);
+  assert.deepEqual([data.expenses[0].via, data.events[0].via, data.list[0].via], ['crew', 'crew', 'crew']);
+  assert.equal('via' in data.list[1], false);
+}));
+
 test('without the settings the header is nothing: Access decides, and the origin check stays', () => withApp(async ({ call, stores }) => {
   stores.access.createHousehold({ email: LUCA, household: 'Example_Home', name: 'Luca', short: 'LU', language: 'en' }, new Date(NOW));
   const headers = { 'x-workload-token': jwt() };
@@ -343,6 +452,14 @@ test('without the settings the header is nothing: Access decides, and the origin
   assert.equal((await call('/h/1/api/list', { headers })).status, 200);
   assert.equal((await call('/h/1/api/list', { method: 'POST', site: null, headers: { ...headers, 'content-type': 'application/json' }, body: { text: 'Milk' } })).status, 403);
 }));
+
+test('a founder’s account without a household of its own gets nothing, and no right to start one', async () => {
+  const { verify } = await verifier(undefined, { accounts: [{ ...ACCOUNT, households: [9] }] });
+  await withApp(async ({ call, stores }) => {
+    stores.access.createHousehold({ email: LUCA, household: 'Example_Home', name: 'Luca', short: 'LU', language: 'en' }, new Date(NOW));
+    assert.equal((await call('/api/households', { jwt: null, headers: { 'x-workload-token': jwt() } })).status, 403);
+  }, { verifyWorkload: verify });
+});
 
 test('an account whose address is no member gets nothing', async () => {
   const { verify } = await verifier(undefined, { accounts: [{ ...ACCOUNT, email: 'nora@example.com' }] });

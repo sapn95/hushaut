@@ -162,7 +162,9 @@ HUSHAUT_TOKEN_FILE=/var/run/secrets/hushaut/token
 
 The file is read for every request, because the kubelet replaces it before it
 expires. Its content goes to the configured origin only, and a redirect is not
-followed. The app lets such a caller read and add, nothing else. What it adds
+followed. The app lets such a caller read and add, nothing else. An add of an
+item that was checked off puts it back on the list. When the app cannot check
+the token it answers 503, and the tool says to try again. What it adds
 is stored under the member the account is configured for and shown "via" its
 label. In the answers of the tools, "the signed-in person" is that member.
 
@@ -236,6 +238,7 @@ fixed sentence, the HTTP status and the app's own `field` and message text:
 | 409 | Conflict: the entry changed or exists already. A 409 on the `request_id` says the first entry was saved, with other values. |
 | 423 | The month is closed. |
 | 429 | The app is limiting requests. |
+| 503 | The app cannot answer right now: try again. With the app's own JSON nothing was saved. |
 | 5xx | The app failed. |
 | no answer | Could not be reached, or did not answer in time. |
 

@@ -504,17 +504,25 @@ else is a 403, a new route included. It sees the households listed for it and
 no other household of that member.
 
 **Who did it.** The member stays the author, and the payer unless the booking
-names another. The history keeps the label in `via`, and the pages show "(via
-crew)" beside the name.
+names another. The history keeps the label in `via`, the pages show "(via
+crew)" beside the name, and the JSON export carries `via` on what the program
+made.
+
+Adding an item that somebody has checked off puts it back on the list, as a
+person's add does. No second item is made, the first author stays on it, and
+the history records the reopening with `via`.
 
 **How it is checked.** A token is accepted only when the API server says it is
-authenticated, names the audience back and names a listed user. Anything else,
-an unreachable API server included, is a 403 with no other way in. A request
-that carries both this header and an Access assertion is refused. A yes or no
-is remembered for at most 30 seconds, never past the token's expiry, and
-unknown tokens are reviewed at most ten at once and then one a second. Only a
-verified token skips the same-origin check. A removed account keeps working for
-up to 30 seconds.
+authenticated, names the audience back and names a listed user. Anything else
+is a 403 with no other way in. When the API server cannot be reached, or
+answers 429 or 5xx, or too many unknown tokens arrive, the answer is a 503 with
+`Retry-After`, again with no other way in. A request that carries both this
+header and an Access assertion is refused. A yes or no is remembered for at
+most 30 seconds, and an expired token is refused before that memory is asked.
+Unknown tokens are reviewed for one TCP peer at most ten at once and then one a
+second, and for all peers together fifty at once and then ten a second.
+Forwarded headers are not read for this. Only a verified token skips the
+same-origin check. A removed account keeps working for up to 30 seconds.
 
 **Kubernetes.** `deploy/kubernetes/example/workload/` is a kustomize component:
 a ServiceAccount, a ClusterRole with `create` on `tokenreviews` and nothing

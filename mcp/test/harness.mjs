@@ -13,7 +13,7 @@ import { token } from '../../test/fixtures/access.mjs';
 import { createClient } from '../src/client.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { createProtocol } from '../src/protocol.mjs';
-import { createTokens } from '../src/token.mjs';
+import { createFileTokens, createTokens } from '../src/token.mjs';
 import { TOOLS } from '../src/tools.mjs';
 
 export { LUCA, MARA, token };
@@ -116,7 +116,8 @@ else { process.stderr.write(step.stderr ?? ''); process.exit(step.exit ?? 1); }
  */
 export async function session(env, { tokenArgv, version = '2025-06-18' } = {}) {
   const config = loadConfig({ ...env, ...(tokenArgv ? { HUSHAUT_TOKEN_COMMAND: JSON.stringify(tokenArgv) } : {}) });
-  const tokens = config.tokenCommand ? createTokens({ command: config.tokenCommand, timeoutMs: config.tokenTimeoutMs }) : null;
+  let tokens = config.tokenFile ? createFileTokens({ file: config.tokenFile }) : null;
+  if (config.tokenCommand) tokens = createTokens({ command: config.tokenCommand, timeoutMs: config.tokenTimeoutMs });
   const client = createClient({ config, tokens });
   const sent = [];
   const logs = [];
