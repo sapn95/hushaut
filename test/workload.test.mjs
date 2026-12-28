@@ -137,7 +137,7 @@ test('unknown tokens are reviewed in a burst of ten and then one a second; a kno
 });
 
 test('one peer flooding junk locks out neither another peer nor the API server', async () => {
-  const { verify, calls, clock } = await verifier(n => (calls.at(-1).body.includes(jwt(0)) ? yes() : yes({ authenticated: false })));
+  const { verify, calls, clock } = await verifier(() => (calls.at(-1).body.includes(jwt(0)) ? yes() : yes({ authenticated: false })));
   let junk = 1;
   for (let second = 0; second < 60; second += 1) {
     clock.now += 1000;
@@ -191,7 +191,7 @@ test('the review is given three seconds and ends when they are over', async () =
   });
   const result = assert.rejects(verify(jwt()), { name: 'WorkloadUnavailable' });
   await posted;
-  over.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  over.abort(Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' }));
   await result;
   assert.deepEqual(asked, [3000]);
 });
