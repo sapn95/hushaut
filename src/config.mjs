@@ -115,7 +115,7 @@ function workloadAccounts(raw) {
   if (!Array.isArray(list) || list.length < 1 || list.length > 20) throw wrong('must be a JSON array of 1 to 20 accounts');
   const users = new Set();
   return Object.freeze(list.map(entry => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).sort().join() !== 'email,households,user,via') {
+    if (!entry || Object.keys(entry).sort().join() !== 'email,households,user,via') {
       throw wrong('needs exactly "user", "email", "households" and "via" in every account');
     }
     const { user, email, households, via } = entry;

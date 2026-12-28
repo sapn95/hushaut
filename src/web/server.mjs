@@ -28,7 +28,7 @@ import { buildTable, lookup } from './router.mjs';
 import { ROUTES } from './routes/index.mjs';
 import { PUBLIC, cacheFor, listPublic, resolveStatic } from './static.mjs';
 import { className, mapStoreError } from './store-errors.mjs';
-import { WORKLOAD_HEADER, WORKLOAD_ROUTES } from './workload.mjs';
+import { WORKLOAD_HEADER, WORKLOAD_ROUTES, WorkloadUnavailable } from './workload.mjs';
 import { viaNote } from '../../public/lib/list-meta.js';
 
 /** How much of a calendar client's name goes into a log line. */
@@ -90,6 +90,8 @@ const FAILURES = {
   413: { key: 'error.too_large', kind: null },
   415: { key: 'error.media_type', kind: null },
   500: { key: 'error.server', kind: 'server' },
+  // A workload token that could not be checked. Only programs see it.
+  503: { key: 'error.unavailable', kind: null },
 };
 
 /** The header that names the household and member ids of the person who asked, for the service worker (public/sw.js reads the same name). */
@@ -220,10 +222,12 @@ export function createApp(deps) {
     if (verifyWorkload && token !== undefined) {
       if (req.headers['cf-access-jwt-assertion'] !== undefined) return { reason: 'both a workload token and an Access assertion' };
       try {
-        const { email, households, via } = await verifyWorkload(token);
+        // The peer of the connection itself: a forwarded header is whatever the client says it is.
+        const { email, households, via } = await verifyWorkload(token, req.socket.remoteAddress);
         return { email, workload: { households, via } };
       } catch (err) {
-        return { reason: err.message };
+        // No answer is not a no: say when to come back. No other way in either way.
+        return { reason: err.message, ...(err instanceof WorkloadUnavailable ? { retryAfter: err.retryAfter } : {}) };
       }
     }
     if (!verify) return { email: DEV_EMAIL };
@@ -537,7 +541,8 @@ export function createApp(deps) {
           // cause, and no address and no token.
           log(`refused ${req.method} ${shownPath(path)}: ${who.reason}`);
           const unread = req.method === 'POST' && path === SHARE_PATH;
-          return fail(res, { status: 403, api: isApi(path), language: pickLanguage(req.headers['accept-language']), extra: unread ? { connection: 'close' } : undefined });
+          const extra = { ...(unread ? { connection: 'close' } : {}), ...(who.retryAfter ? { 'retry-after': String(who.retryAfter) } : {}) };
+          return fail(res, { status: who.retryAfter ? 503 : 403, api: isApi(path), language: pickLanguage(req.headers['accept-language']), extra });
         }
         await dispatch(req, res, who, path, new URLSearchParams(at < 0 ? '' : target.slice(at + 1)), target, where);
       } catch (err) {

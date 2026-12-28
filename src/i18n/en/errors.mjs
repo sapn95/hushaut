@@ -14,6 +14,7 @@ export default {
   'error.too_large': 'The details are too large. Shorten them and try again.',
   'error.media_type': 'The details have the wrong format. Reload the page and try again.',
   'error.stale': 'This was changed in the meantime. Reload the page and check the change.',
+  'error.unavailable': 'The sign-in cannot be checked right now. Try again in a moment.',
   'error.server': 'Something went wrong on the server. Try again later.',
   'page.home': 'Go to the overview',
   'page.back_more': 'Back to More',

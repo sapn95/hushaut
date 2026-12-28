@@ -14,6 +14,7 @@ export default {
   'error.too_large': 'Die Angaben sind zu gross. Kürze sie und versuche es nochmals.',
   'error.media_type': 'Die Angaben haben das falsche Format. Lade die Seite neu und versuche es nochmals.',
   'error.stale': 'Das wurde inzwischen geändert. Lade die Seite neu und prüfe die Änderung.',
+  'error.unavailable': 'Die Anmeldung kann gerade nicht geprüft werden. Versuche es gleich nochmals.',
   'error.server': 'Auf dem Server ist ein Fehler passiert. Versuche es später nochmals.',
   'page.home': 'Zur Übersicht',
   'page.back_more': 'Zurück zu Mehr',

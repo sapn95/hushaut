@@ -84,6 +84,7 @@ function sentenceFor(res) {
   }
   if (status === 409) return 'Conflict: the entry has changed, or exists already.';
   if (status === 423) return 'The month is closed: the app books nothing into it.';
+  if (status === 503) return 'The household app cannot answer right now (HTTP 503). Wait a moment and try again.';
   if (status === 429) return 'The app is limiting requests. Wait a little and try again.';
   if (status >= 500) return `The household app failed (HTTP ${status}).`;
   if (res.problem === 'unreadable') return SENTENCES.unreadable;
@@ -100,7 +101,9 @@ function sentenceFor(res) {
  */
 export function mapProblem(res, { write = false, repeat = '', retry } = {}) {
   // An answer of success with a body that cannot be read says nothing about what was saved.
-  const unknown = write && (res.status === 0 || res.status >= 500 || (res.status >= 200 && res.status < 300));
+  // The app's own 503 comes from the sign-in check, before anything is done. One of a proxy says nothing.
+  const notRun = res.status === 503 && appSaid(res);
+  const unknown = write && !notRun && (res.status === 0 || res.status >= 500 || (res.status >= 200 && res.status < 300));
   // A repeated request_id with other values: the first try is what was saved.
   const savedBefore = res.status === 409 && res.data?.field === 'client_id';
   const tail = !write || savedBefore ? '' : unknown ? ` The write may or may not have been saved. ${repeat}` : ' Nothing was saved.';
